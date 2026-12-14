@@ -239,70 +239,149 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
 
   function money(n) { return n == null || !isFinite(n) ? '-' : '£' + Math.round(n).toLocaleString('en-GB'); }
 
-  /** report: the AI report; meta: {address, date, model}. Returns the PDF as base64. */
-  function housePdf(report, meta) {
+  var MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  function day(iso) { var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso || ''); return m ? (+m[3]) + ' ' + MON[+m[2] - 1] + ' ' + m[1] : (iso || ''); }
+  function addr(s) { return [s.saon, s.paon, s.street, s.town].filter(Boolean).join(', '); }
+  var STEP = { postcode: 'Postcode', sales: 'Sale history', planning: 'Planning applications', designations: 'Designations', flood: 'Flood risk', landfill: 'Historic landfill', ai: 'Report' };
+
+  /** The data the checks collected, so every point in the report can be traced to its source. */
+  function appendix(d, data) {
+    var p = d.pdf;
+    d.newPage();
+    p.text('What the app found', M, d.y + 6, { size: 17, bold: true, color: INK });
+    d.y += 22;
+    d.para('The official data behind the report, as collected on ' + day(data.checkedAt) + '.', { size: 9, color: GREY, after: 6 });
+    var steps = data.steps || {};
+    d.rows(Object.keys(STEP).filter(function (k) { return steps[k] && k !== 'ai'; }).map(function (k) { return [STEP[k], (steps[k].state === 'fail' ? 'Failed: ' : '') + steps[k].text]; }));
+
+    var s = data.sales;
+    if (s) {
+      d.heading('Sales of this house (HM Land Registry)');
+      if (s.house.length) d.rows(s.house.map(function (x) { return [day(x.date) + ' · ' + [x.type, x.tenure, x.newBuild ? 'new build' : ''].filter(Boolean).join(', '), money(x.price)]; }));
+      else d.para('None matched. The house may not have sold since 1995, or its address is recorded differently.', { color: GREY });
+      d.heading('All sales in the postcode');
+      if (s.postcode.length) d.rows(s.postcode.slice(0, 40).map(function (x) { return [day(x.date) + ' · ' + addr(x), money(x.price) + (x.type ? ' · ' + x.type : '')]; }));
+      else d.para('None found.', { color: GREY });
+      if (s.byType.length) {
+        d.heading('Nearby sales, last 3 years (about 800 m)');
+        d.rows(s.byType.map(function (t) { return [t.type + ' · ' + t.count + ' sale' + (t.count > 1 ? 's' : ''), 'median ' + money(t.median) + ' (' + money(t.min) + ' to ' + money(t.max) + ')']; }));
+      }
+    }
+
+    var pl = data.planning;
+    if (pl) {
+      var app = function (a) {
+        var title = a.ref + ' · ' + (a.state || a.status || '?') + ' · ' + day(a.received) + (a.distanceM > 0 ? ' · ' + a.distanceM + ' m' : '');
+        d.point(title, [a.description, a.address, a.url].filter(Boolean).join('  |  '), a.state === 'Permitted' || a.state === 'Conditions' ? GOOD : a.state === 'Rejected' ? BAD : a.state === 'Undecided' ? WARN : NONE);
+      };
+      d.heading('Planning: this house');
+      if (pl.house.length) pl.house.forEach(app); else d.para('None matched in PlanIt. Older records may be missing: check the council register.', { color: GREY });
+      d.heading('Planning: rest of the postcode');
+      if (pl.postcode.length) pl.postcode.forEach(app); else d.para('None.', { color: GREY });
+      d.heading('Planning: neighbours within 250 m');
+      if (pl.nearby.length) pl.nearby.slice(0, 25).forEach(app); else d.para('None.', { color: GREY });
+      d.heading('Larger schemes within 2 km (8 years)');
+      if ((pl.major || []).length) pl.major.slice(0, 20).forEach(app); else d.para(pl.majorError ? 'Not available.' : 'None found.', { color: GREY });
+    }
+
+    var des = data.designations;
+    if (des) {
+      var line = function (e) { return e.label + (e.name ? ': ' + e.name : '') + (e.distanceM != null ? ' (' + e.distanceM + ' m)' : ''); };
+      d.heading('Designations');
+      d.para('At the house: ' + (des.here.length ? des.here.map(line).join('; ') : 'none found (coverage varies by council).'));
+      d.para('Within 250 m: ' + (des.near.length ? des.near.map(line).join('; ') : 'none found.'));
+    }
+
+    var f = data.flood;
+    if (f) {
+      d.heading('Flood risk (Environment Agency)');
+      d.rows([f.rivers, f.surface].filter(Boolean).map(function (x) {
+        return [x.source, x.band + (x.map ? ' · nearest mapped area ' + (x.map.nearestM == null ? 'none within 150 m' : x.map.nearestM + ' m') : '')];
+      }));
+      d.para('Flood warning or alert areas within 1.5 km: ' + (f.areas.length ? f.areas.map(function (a) { return a.name; }).join('; ') : 'none.'), { size: 9 });
+    }
+    if (data.landfill) {
+      d.heading('Historic landfill within 1 km');
+      d.para(data.landfill.length ? data.landfill.slice(0, 10).map(function (l) { return l.name + (l.distanceM != null ? ' (' + l.distanceM + ' m)' : ''); }).join('; ') : 'None found.');
+    }
+  }
+
+  /**
+   * report: the AI report, or null for a check with data only; meta: {address, date, model, sources};
+   * data: what the checks collected (added as an appendix). Returns the PDF as base64.
+   */
+  function housePdf(report, meta, data) {
     var d = new Doc(meta), p = d.pdf, r = report;
     // Title block
     p.text('Pre-offer house check', M, d.y + 6, { size: 20, bold: true, color: INK });
     d.y += 26;
     d.para(meta.address || '', { size: 12, bold: true });
     d.para('Checked ' + (meta.date || '') + (meta.model ? ' · ' + meta.model : ''), { size: 9, color: GREY, after: 8 });
-    var vc = VERDICT[r.verdict] || NONE;
-    var headLines = p.wrap(r.headline || '', W - 2 * M - 24, 11, false);
-    var boxH = 30 + headLines.length * 15;
-    d.need(boxH + 10);
-    p.rect(M, d.y - 4, W - 2 * M, boxH, { fill: '#F7F8FB', stroke: vc, lw: 1.2, r: 6 });
-    p.text(r.verdict + '  ·  confidence ' + String(r.confidence || '').toLowerCase(), M + 12, d.y + 12, { size: 12, bold: true, color: vc });
-    headLines.forEach(function (l, i) { p.text(l, M + 12, d.y + 30 + i * 15, { size: 11, color: INK }); });
-    d.y += boxH + 8;
+    if (!r) {
+      d.need(50);
+      p.rect(M, d.y - 4, W - 2 * M, 40, { fill: '#F7F8FB', stroke: NONE, lw: 1.2, r: 6 });
+      p.text('Data only: no AI report yet', M + 12, d.y + 12, { size: 12, bold: true, color: NONE });
+      p.text('Add an AI key in the app\'s Settings and tap Write the report for the pros and cons.', M + 12, d.y + 28, { size: 9.5, color: INK });
+      d.y += 48;
+    } else {
+      var vc = VERDICT[r.verdict] || NONE;
+      var headLines = p.wrap(r.headline || '', W - 2 * M - 24, 11, false);
+      var boxH = 30 + headLines.length * 15;
+      d.need(boxH + 10);
+      p.rect(M, d.y - 4, W - 2 * M, boxH, { fill: '#F7F8FB', stroke: vc, lw: 1.2, r: 6 });
+      p.text(r.verdict + '  ·  confidence ' + String(r.confidence || '').toLowerCase(), M + 12, d.y + 12, { size: 12, bold: true, color: vc });
+      headLines.forEach(function (l, i) { p.text(l, M + 12, d.y + 30 + i * 15, { size: 11, color: INK }); });
+      d.y += boxH + 8;
 
-    d.heading('Pros', GOOD);
-    if (!r.pros.length) d.para('None identified.');
-    r.pros.forEach(function (x) { d.point(x.title, x.detail + (x.source ? ' (' + x.source + ')' : ''), GOOD); });
-    d.heading('Cons', BAD);
-    if (!r.cons.length) d.para('None identified.');
-    r.cons.forEach(function (x) { d.point(x.title, x.detail + (x.source ? ' (' + x.source + ')' : ''), SEV[x.severity] || WARN, x.severity); });
+      d.heading('Pros', GOOD);
+      if (!r.pros.length) d.para('None identified.');
+      r.pros.forEach(function (x) { d.point(x.title, x.detail + (x.source ? ' (' + x.source + ')' : ''), GOOD); });
+      d.heading('Cons', BAD);
+      if (!r.cons.length) d.para('None identified.');
+      r.cons.forEach(function (x) { d.point(x.title, x.detail + (x.source ? ' (' + x.source + ')' : ''), SEV[x.severity] || WARN, x.severity); });
 
-    if (r.key_facts.length) {
-      d.heading('Key facts');
-      d.rows(r.key_facts.map(function (f) { return [f.label, f.value + (f.source ? ' (' + f.source + ')' : '')]; }));
-    }
-    if (r.price_history.length) {
-      d.heading('Price history');
-      d.rows(r.price_history.map(function (h) { return [h.date + ' · ' + h.event, (h.price || '') + (h.source ? ' (' + h.source + ')' : '')]; }));
-    }
-    if (r.value) {
-      d.heading('Indicative value');
-      if (r.value.low || r.value.high) d.para(money(r.value.low) + ' to ' + money(r.value.high) + (r.value.central ? ', central ' + money(r.value.central) : '') + ' · confidence ' + String(r.value.confidence || '').toLowerCase(), { bold: true });
-      d.para(r.value.basis || 'Not enough evidence for a range.');
-      d.para('Not a valuation: the lender\'s valuer and your surveyor give the formal figure.', { size: 8.5, color: GREY });
-    }
-
-    r.sections.forEach(function (s) {
-      d.heading(s.title);
-      p.text(s.rating, W - M, d.y - 22, { size: 9.5, bold: true, color: RATING[s.rating] || NONE, align: 'right' });
-      d.para(s.summary, { after: 5 });
-      s.findings.forEach(function (f) { d.para('• ' + f.text + (f.source ? ' (' + f.source + ')' : ''), { indent: 8, size: 9, color: '#333B4D', after: 2 }); });
-      if (s.title === 'Layout and floor plan' && r.rooms.length) {
-        d.y += 4;
-        d.rows(r.rooms.map(function (x) { return [x.room + (x.size ? ' · ' + x.size : ''), (x.area_m2 ? x.area_m2 + ' m²' : '') + (x.note ? ' ' + x.note : '')]; }));
+      if (r.key_facts.length) {
+        d.heading('Key facts');
+        d.rows(r.key_facts.map(function (f) { return [f.label, f.value + (f.source ? ' (' + f.source + ')' : '')]; }));
       }
-    });
+      if (r.price_history.length) {
+        d.heading('Price history');
+        d.rows(r.price_history.map(function (h) { return [h.date + ' · ' + h.event, (h.price || '') + (h.source ? ' (' + h.source + ')' : '')]; }));
+      }
+      if (r.value) {
+        d.heading('Indicative value');
+        if (r.value.low || r.value.high) d.para(money(r.value.low) + ' to ' + money(r.value.high) + (r.value.central ? ', central ' + money(r.value.central) : '') + ' · confidence ' + String(r.value.confidence || '').toLowerCase(), { bold: true });
+        d.para(r.value.basis || 'Not enough evidence for a range.');
+        d.para('Not a valuation: the lender\'s valuer and your surveyor give the formal figure.', { size: 8.5, color: GREY });
+      }
 
-    var q = r.questions;
-    [['Questions for the agent or seller', q.agent], ['Questions for your solicitor', q.solicitor], ['Questions for your surveyor', q.surveyor]].forEach(function (g) {
-      if (!g[1].length) return;
-      d.heading(g[0]);
-      g[1].forEach(function (t, i) { d.para((i + 1) + '. ' + t, { indent: 4, after: 2 }); });
-    });
-    if (r.still_needed.length) {
-      d.heading('Still needed from you', ACCENT);
-      r.still_needed.forEach(function (x) { d.point(x.item, [x.why, x.how && 'How: ' + x.how].filter(Boolean).join(' '), ACCENT); });
+      r.sections.forEach(function (s) {
+        d.heading(s.title);
+        p.text(s.rating, W - M, d.y - 22, { size: 9.5, bold: true, color: RATING[s.rating] || NONE, align: 'right' });
+        d.para(s.summary, { after: 5 });
+        s.findings.forEach(function (f) { d.para('• ' + f.text + (f.source ? ' (' + f.source + ')' : ''), { indent: 8, size: 9, color: '#333B4D', after: 2 }); });
+        if (s.title === 'Layout and floor plan' && r.rooms.length) {
+          d.y += 4;
+          d.rows(r.rooms.map(function (x) { return [x.room + (x.size ? ' · ' + x.size : ''), (x.area_m2 ? x.area_m2 + ' m²' : '') + (x.note ? ' ' + x.note : '')]; }));
+        }
+      });
+
+      var q = r.questions;
+      [['Questions for the agent or seller', q.agent], ['Questions for your solicitor', q.solicitor], ['Questions for your surveyor', q.surveyor]].forEach(function (g) {
+        if (!g[1].length) return;
+        d.heading(g[0]);
+        g[1].forEach(function (t, i) { d.para((i + 1) + '. ' + t, { indent: 4, after: 2 }); });
+      });
+      if (r.still_needed.length) {
+        d.heading('Still needed from you', ACCENT);
+        r.still_needed.forEach(function (x) { d.point(x.item, [x.why, x.how && 'How: ' + x.how].filter(Boolean).join(' '), ACCENT); });
+      }
     }
+    if (data) appendix(d, data);
     d.heading('Sources');
     (meta.sources || []).forEach(function (s) { d.para('• ' + s, { size: 8.5, color: GREY, after: 1 }); });
     d.y += 6;
-    d.para('This report was written by an AI from public data and the screenshots supplied, on the date shown. It can be wrong or incomplete. It is not a survey, a valuation, or legal or financial advice. Check anything important with your solicitor, surveyor, lender and the official sources.', { size: 8.5, color: GREY });
+    d.para((r ? 'This report was written by an AI from public data and the screenshots supplied, on the date shown. ' : 'This file lists public data collected on the date shown. ') + 'It can be wrong or incomplete. It is not a survey, a valuation, or legal or financial advice. Check anything important with your solicitor, surveyor, lender and the official sources.', { size: 8.5, color: GREY });
     return p.base64();
   }
 

@@ -323,3 +323,17 @@ test('Gemini: tries another request shape if the first is not recognised', async
   const limited = async () => ({ status: 429, body: '{"error":{"status":"RESOURCE_EXHAUSTED","message":"quota"}}' });
   await assert.rejects(AI.writeReportWith(limited, { provider: 'gemini', key: 'AIzaX' }, GEM_DATA, GEM_INPUT), /limit is used up/);
 });
+
+test('the PDF adds what the app found, and works for a data-only check', () => {
+  const data = { checkedAt: '2026-12-14T10:00:00Z', steps: { postcode: { state: 'ok', text: 'Kirtlington, Cherwell' }, landfill: { state: 'fail', text: 'error 500' } },
+    sales: C.summariseSales(C.parseSales(SPARQL), C.parseSales(SPARQL), { number: '4', name: 'The Dell' }),
+    planning: Object.assign(C.groupPlanning(PLANIT.records.map(C.cleanApp), { number: '4', name: 'The Dell', street: 'Ingleby Paddocks' }, 'OX5 3FE'), { major: [] }),
+    designations: { here: [], near: [{ label: 'Listed building', name: 'Enslow Bridge', distanceM: 135 }] },
+    flood: { rivers: { source: 'Rivers and the sea', band: 'Very low or none', map: { nearestM: 87 } }, surface: null, areas: [{ name: 'River Cherwell at Enslow' }] }, landfill: null };
+  const pdf = (r) => Buffer.from(P.housePdf(r, { address: '4 Ingleby Paddocks', date: '14 Dec 2026' }, data), 'base64').toString('binary');
+  const only = pdf(null);
+  assert.ok(only.startsWith('%PDF-1.4') && only.includes('(Data only: no AI report yet)'));
+  for (const t of ['(What the app found)', '(Sales of this house \\(HM Land Registry\\))', '(22/01903/F', 'Enslow Bridge', 'Failed: error 500']) assert.ok(only.includes(t), t);
+  const full = pdf(AI.tidyReport({ verdict: 'Looks good', headline: 'h', pros: [{ title: 'Big garden', detail: 'd' }] }));
+  assert.ok(full.includes('(Big garden)') && full.includes('(What the app found)'));
+});

@@ -387,6 +387,7 @@
     }
   }
   $('#runCheck').addEventListener('click', runCheck);
+  $('#repPdf').addEventListener('click', function () { if (current) savePdf(current); });
   $('#runDone').addEventListener('click', function () { show('form', true); });
 
   /* ------------------------------------------------------------------ the report screen */
@@ -454,7 +455,7 @@
       }
     }
     html += dataSection(d);
-    html += '<div class="row" style="margin-top:6px">' + (r ? '<button class="btn primary" id="pdfSave">Save PDF</button>' : '') + '<button class="btn" id="updateCheck">Update</button></div>';
+    html += '<div class="row" style="margin-top:6px"><button class="btn primary" id="pdfSave">Save PDF</button><button class="btn" id="updateCheck">Update</button></div>';
     html += '<div style="height:10px"></div><button class="btn danger" id="delCheck">Delete this check</button>';
     if (saved.usage && saved.usage.input_tokens) html += '<p class="footer-note">' + esc(modelName(saved.model || '')) + ' used ' + saved.usage.input_tokens.toLocaleString('en-GB') + ' input and ' + (saved.usage.output_tokens || 0).toLocaleString('en-GB') + ' output tokens.</p>';
     html += '<p class="footer-note">A desk assessment from public data and your screenshots, written by AI. It can be wrong or incomplete. It is not a survey, a valuation, or legal or financial advice.</p>';
@@ -464,7 +465,7 @@
     var am = $('#addMore'); if (am) am.addEventListener('click', function () { openForm(saved.input, saved.id); });
     $('#updateCheck').addEventListener('click', function () { openForm(saved.input, saved.id); });
     $('#delCheck').addEventListener('click', function () { confirmDelete(saved); });
-    var ps = $('#pdfSave'); if (ps) ps.addEventListener('click', function () { savePdf(saved); });
+    $('#pdfSave').addEventListener('click', function () { savePdf(saved); });
   }
 
   function modelName(id) { return AI.modelName(id); }
@@ -557,11 +558,11 @@
         'Contains HM Land Registry data © Crown copyright and database right ' + new Date(saved.created).getFullYear() + '. Licensed under the Open Government Licence v3.0.',
         'Planning applications: PlanIt (planit.org.uk), from council registers. Designations: planning.data.gov.uk (OGL).',
         'Flood risk, flood warning areas and historic landfill: © Environment Agency copyright and/or database right.',
-        'Screenshots supplied by the buyer: ' + KINDS.map(function (k) { return saved.input.images[k].length + ' ' + { listing: 'listing', floorplan: 'floor plan', epc: 'EPC', other: 'other' }[k]; }).join(', ') + '.'
+        (saved.report ? 'Report written by ' + modelName(saved.model || '') + '. ' : '') + 'Screenshots supplied by the buyer: ' + KINDS.map(function (k) { return saved.input.images[k].length + ' ' + { listing: 'listing', floorplan: 'floor plan', epc: 'EPC', other: 'other' }[k]; }).join(', ') + '.'
       ]
     };
     var b64;
-    try { b64 = HousePdf.housePdf(saved.report, meta); } catch (e) { toast('Could not make the PDF: ' + e.message); return; }
+    try { b64 = HousePdf.housePdf(saved.report, meta, saved.data); } catch (e) { toast('Could not make the PDF: ' + e.message); return; }
     var name = 'House check ' + saved.address.replace(/[^A-Za-z0-9 ,-]/g, '').slice(0, 60) + ' ' + saved.created.slice(0, 10) + '.pdf';
     call('savePdf', { name: name, data: b64 }).then(function (uri) {
       sheet('<h2 style="margin:0 0 6px">PDF saved</h2><p class="muted small" style="margin:0">In Downloads › My House Check</p><div class="grid"><button class="btn primary" id="pdfOpen">Open</button><button class="btn" id="pdfShare">Share</button></div>');
