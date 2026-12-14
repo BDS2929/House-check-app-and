@@ -139,6 +139,22 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
     this.op('q ' + num(w) + ' 0 0 ' + num(h) + ' ' + num(x) + ' ' + num(H - y - h) + ' cm /' + img.name + ' Do Q');
   };
 
+  /* Width and height of a JPEG (binary string), from its frame header; null if not a JPEG. */
+  function jpegSize(bin) {
+    if (!bin || bin.charCodeAt(0) !== 0xFF || bin.charCodeAt(1) !== 0xD8) return null;
+    var i = 2, b = function (k) { return bin.charCodeAt(k) & 0xFF; };
+    while (i + 9 < bin.length) {
+      if (b(i) !== 0xFF) return null;
+      var m = b(i + 1);
+      if (m === 0xD8 || m === 0x01 || (m >= 0xD0 && m <= 0xD7)) { i += 2; continue; }
+      if ((m >= 0xC0 && m <= 0xC3) || (m >= 0xC5 && m <= 0xC7) || (m >= 0xC9 && m <= 0xCB) || (m >= 0xCD && m <= 0xCF)) {
+        return { h: (b(i + 5) << 8) + b(i + 6), w: (b(i + 7) << 8) + b(i + 8) };
+      }
+      i += 2 + (b(i + 2) << 8) + b(i + 3);
+    }
+    return null;
+  }
+
   /* The finished file as base64. */
   Pdf.prototype.base64 = function () {
     var objs = [], self = this;
@@ -223,6 +239,27 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
     if (detail) this.para(detail, { indent: 14, color: '#333B4D', size: 9 });
     this.y += 2;
   };
+  /* A screenshot (JPEG data address), scaled to fit; starts a new page if it would not fit. */
+  Doc.prototype.picture = function (dataUrl, maxW, maxH, caption) {
+    var m = /^data:image\/jpe?g;base64,(.*)$/.exec(dataUrl || '');
+    if (!m) return;
+    var bin = atob(m[1]), size = jpegSize(bin);
+    if (!size || !size.w || !size.h) return;
+    var k = Math.min(maxW / size.w, maxH / size.h), w = size.w * k, h = size.h * k;
+    var extra = caption ? 26 : 10, room = H - M - this.y - extra;
+    if (h > room) {
+      if (room > 0.7 * h) { k = room / size.h; w = size.w * k; h = room; }   // shrink a little to fit what is left of the page
+      else { this.newPage(); room = H - M - this.y - extra; if (h > room) { k = room / size.h; w = size.w * k; h = room; } }
+    }
+    var img = this.pdf.addJpeg(dataUrl, size.w, size.h);
+    var x = M + (W - 2 * M - w) / 2;
+    this.pdf.rect(x - 0.5, this.y - 0.5, w + 1, h + 1, { stroke: LINE, lw: 0.6 });
+    this.pdf.image(img, x, this.y, w, h);
+    this.y += h + 6;
+    if (caption) this.para(caption, { size: 8, color: GREY, after: 4 });
+    this.y += 4;
+  };
+
   Doc.prototype.rows = function (rows) {
     var p = this.pdf, self = this;
     rows.forEach(function (r, i) {
@@ -307,7 +344,8 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
   }
 
   /**
-   * report: the AI report, or null for a check with data only; meta: {address, date, model, sources};
+   * report: the AI report, or null for a check with data only; meta: {address, date, model, sources,
+   * pictures: {photo: [], floorplan: [], epc: []} as JPEG data addresses};
    * data: what the checks collected (added as an appendix). Returns the PDF as base64.
    */
   function housePdf(report, meta, data) {
@@ -317,12 +355,17 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
     d.y += 26;
     d.para(meta.address || '', { size: 12, bold: true });
     d.para('Checked ' + (meta.date || '') + (meta.model ? ' · ' + meta.model : ''), { size: 9, color: GREY, after: 8 });
+    var pics = meta.pictures || {};
+    if (pics.photo && pics.photo.length) d.picture(pics.photo[0], W - 2 * M, 230);
+    var shots = function (list, caption) { (list || []).forEach(function (u, i) { d.picture(u, W - 2 * M, 560, caption + (list.length > 1 ? ' (' + (i + 1) + ' of ' + list.length + ')' : '')); }); };
     if (!r) {
       d.need(50);
       p.rect(M, d.y - 4, W - 2 * M, 40, { fill: '#F7F8FB', stroke: NONE, lw: 1.2, r: 6 });
       p.text('Data only: no AI report yet', M + 12, d.y + 12, { size: 12, bold: true, color: NONE });
       p.text('Add an AI key in the app\'s Settings and tap Write the report for the pros and cons.', M + 12, d.y + 28, { size: 9.5, color: INK });
       d.y += 48;
+      if ((pics.floorplan || []).length) { d.heading('Floor plan'); shots(pics.floorplan, 'Floor plan, from your screenshot'); }
+      if ((pics.epc || []).length) { d.heading('EPC'); shots(pics.epc, 'EPC, from your screenshot'); }
     } else {
       var vc = VERDICT[r.verdict] || NONE;
       var headLines = p.wrap(r.headline || '', W - 2 * M - 24, 11, false);
@@ -364,6 +407,8 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
           d.y += 4;
           d.rows(r.rooms.map(function (x) { return [x.room + (x.size ? ' · ' + x.size : ''), (x.area_m2 ? x.area_m2 + ' m²' : '') + (x.note ? ' ' + x.note : '')]; }));
         }
+        if (s.title === 'Layout and floor plan') shots(pics.floorplan, 'Floor plan, from your screenshot');
+        if (s.title === 'Energy and construction') shots(pics.epc, 'EPC, from your screenshot');
       });
 
       var q = r.questions;
@@ -385,7 +430,7 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
     return p.base64();
   }
 
-  var api = { Pdf: Pdf, housePdf: housePdf, widthOf: widthOf };
+  var api = { Pdf: Pdf, housePdf: housePdf, widthOf: widthOf, jpegSize: jpegSize };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else window.HousePdf = api;
 })();

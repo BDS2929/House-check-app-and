@@ -185,7 +185,7 @@
 
   /* ------------------------------------------------------------------ the request */
 
-  var KIND_LABEL = { listing: 'listing (Rightmove/Zoopla)', floorplan: 'floor plan', epc: 'EPC', other: 'other' };
+  var KIND_LABEL = { photo: 'photo of the house', listing: 'listing (Rightmove/Zoopla)', floorplan: 'floor plan', epc: 'EPC', other: 'other' };
 
   function imageBlock(dataUrl) {
     var m = /^data:(image\/[a-z+]+);base64,(.*)$/.exec(dataUrl || '');
@@ -197,7 +197,7 @@
   function buildRequest(data, input, model) {
     var content = [{ type: 'text', text: 'Here is everything collected for this house.\n\n' + compactData(data, input) }];
     var n = 0;
-    ['listing', 'floorplan', 'epc', 'other'].forEach(function (kind) {
+    ['photo', 'listing', 'floorplan', 'epc', 'other'].forEach(function (kind) {
       ((input.images || {})[kind] || []).forEach(function (img) {
         var b = imageBlock(img.data || img);
         if (!b) return;

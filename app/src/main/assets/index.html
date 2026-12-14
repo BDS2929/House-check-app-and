@@ -146,6 +146,16 @@
   .warn { background: rgba(255,181,71,.12); border: 1px solid rgba(255,181,71,.35); color: #FFD59A; border-radius: 12px; padding: 10px 12px; font-size: 14px; margin-bottom: 12px; }
   .err { background: rgba(255,107,107,.12); border: 1px solid rgba(255,107,107,.4); color: #FFC2C2; border-radius: 12px; padding: 10px 12px; font-size: 14px; margin-bottom: 12px; }
 
+  /* pictures in the report */
+  .hero-photo { width: 100%; max-height: 260px; object-fit: cover; border-radius: var(--radius); margin-bottom: 12px; display: block; border: 1px solid var(--line); }
+  .shots { display: grid; gap: 10px; margin: 10px 0 4px; }
+  .shots img { width: 100%; border-radius: 10px; background: #fff; display: block; border: 1px solid var(--line); }
+  .shots .cap { font-size: 12px; color: var(--muted); margin-top: -4px; }
+  #viewer { position: fixed; inset: 0; background: rgba(0,0,0,.92); z-index: 70; display: none; overflow: auto; padding: calc(16px + var(--safe-top)) 10px calc(16px + var(--safe-bottom)); }
+  #viewer.on { display: block; }
+  #viewer img { width: 100%; display: block; border-radius: 8px; background: #fff; }
+  #viewer .x { position: fixed; top: calc(12px + var(--safe-top)); right: 12px; width: 44px; height: 44px; border-radius: 50%; border: 0; background: rgba(255,255,255,.15); color: #fff; font-size: 24px; }
+
   /* sheet */
   #sheet { position: fixed; inset: 0; background: rgba(0,0,0,.55); display: none; align-items: flex-end; z-index: 50; }
   #sheet.on { display: flex; }
@@ -209,6 +219,12 @@
     <label class="f" for="fLink">Listing link (optional)</label><input class="t" id="fLink" autocomplete="off" placeholder="Paste or share a Rightmove or Zoopla link">
   </div>
 
+  <div class="card shot" data-kind="photo">
+    <h2>House photo <span class="count" hidden></span></h2>
+    <div class="hint">One picture for the top of the report: a screenshot of the main listing photo, or a photo you took.</div>
+    <div class="thumbs"></div>
+    <div class="row"><button class="btn small add">+ Add the photo</button></div>
+  </div>
   <div class="card shot" data-kind="listing">
     <h2>Listing screenshots <span class="count" hidden></span></h2>
     <div class="hint">The listing page, key features, description, and the price history. On Rightmove, the sold prices page for the postcode shows past listings and prices.</div>
@@ -315,6 +331,7 @@
 </section>
 
 <div id="sheet"><div class="in" id="sheetIn"></div></div>
+<div id="viewer"><button class="x" aria-label="Close">×</button><img alt=""></div>
 <div id="toast"></div>
 
 <script src="checks.js"></script>

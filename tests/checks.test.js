@@ -337,3 +337,16 @@ test('the PDF adds what the app found, and works for a data-only check', () => {
   const full = pdf(AI.tidyReport({ verdict: 'Looks good', headline: 'h', pros: [{ title: 'Big garden', detail: 'd' }] }));
   assert.ok(full.includes('(Big garden)') && full.includes('(What the app found)'));
 });
+
+const JPEG_40x20 = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAoHBwgHBgoICAgLCgoLDhgQDg0NDh0VFhEYIx8lJCIfIiEmKzcvJik0KSEiMEExNDk7Pj4+JS5ESUM8SDc9Pjv/2wBDAQoLCw4NDhwQEBw7KCIoOzs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozv/wgARCAAUACgDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAL/xAAVAQEBAAAAAAAAAAAAAAAAAAAABf/aAAwDAQACEAMQAAABsSqYAAAAH//EABQQAQAAAAAAAAAAAAAAAAAAADD/2gAIAQEAAQUCf//EABQRAQAAAAAAAAAAAAAAAAAAACD/2gAIAQMBAT8BX//EABQRAQAAAAAAAAAAAAAAAAAAACD/2gAIAQIBAT8BX//EABQQAQAAAAAAAAAAAAAAAAAAADD/2gAIAQEABj8Cf//EABQQAQAAAAAAAAAAAAAAAAAAADD/2gAIAQEAAT8hf//aAAwDAQACAAMAAAAQAAAAAA//xAAUEQEAAAAAAAAAAAAAAAAAAAAg/9oACAEDAQE/EF//xAAUEQEAAAAAAAAAAAAAAAAAAAAg/9oACAECAQE/EF//xAAUEAEAAAAAAAAAAAAAAAAAAAAw/9oACAEBAAE/EH//2Q==';
+
+test('the PDF shows the house photo, floor plan and EPC pictures', () => {
+  assert.deepEqual(P.jpegSize(Buffer.from(JPEG_40x20.split(',')[1], 'base64').toString('binary')), { w: 40, h: 20 });
+  assert.equal(P.jpegSize('not a jpeg'), null);
+  const meta = { address: 'x', date: 'd', pictures: { photo: [JPEG_40x20], floorplan: [JPEG_40x20, JPEG_40x20], epc: ['data:image/png;base64,AAAA'] } };
+  const withReport = Buffer.from(P.housePdf(AI.tidyReport({ verdict: 'Looks good', sections: [{ title: 'Layout and floor plan', rating: 'Good', summary: 's' }] }), meta), 'base64').toString('binary');
+  assert.equal((withReport.match(/\/Subtype \/Image/g) || []).length, 3, 'photo and two floor plans; the PNG is skipped');
+  assert.ok(withReport.includes('(Floor plan, from your screenshot \\(1 of 2\\))'));
+  const dataOnly = Buffer.from(P.housePdf(null, meta, null), 'base64').toString('binary');
+  assert.equal((dataOnly.match(/\/Subtype \/Image/g) || []).length, 3);
+});

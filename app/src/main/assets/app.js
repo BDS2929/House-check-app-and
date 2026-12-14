@@ -99,6 +99,7 @@
   }
   var running = false;
   window.onBack = function () {
+    if ($('#viewer').classList.contains('on')) { $('#viewer').classList.remove('on'); return true; }
     if ($('#sheet').classList.contains('on')) { closeSheet(); return true; }
     if (running) { toast('The check is still running. It will finish in a moment.'); return true; }
     var prev = history.pop();
@@ -134,10 +135,11 @@
 
   /* ------------------------------------------------------------------ the form */
 
-  var KINDS = ['listing', 'floorplan', 'epc', 'other'];
+  var KINDS = ['photo', 'listing', 'floorplan', 'epc', 'other'];
+  var KIND_NAME = { photo: 'House photo', listing: 'Listing', floorplan: 'Floor plan', epc: 'EPC', other: 'Something else' };
   var input = null, editingId = null;
 
-  function blankInput() { return { house: { number: '', name: '', street: '' }, postcode: '', link: '', notes: '', images: { listing: [], floorplan: [], epc: [], other: [] } }; }
+  function blankInput() { return { house: { number: '', name: '', street: '' }, postcode: '', link: '', notes: '', images: { photo: [], listing: [], floorplan: [], epc: [], other: [] } }; }
 
   function openForm(from, id) {
     input = from ? JSON.parse(JSON.stringify(from)) : blankInput();
@@ -207,7 +209,9 @@
     if (!files.length) return;
     toast('Adding ' + files.length + ' screenshot' + (files.length > 1 ? 's' : '') + '…', 1500);
     Promise.all(files.map(function (f) { return readFileAsDataUrl(f).then(shrink).catch(function () { return null; }); })).then(function (list) {
-      list.filter(Boolean).forEach(function (d) { input.images[pickKind].push({ data: d }); });
+      list = list.filter(Boolean);
+      if (pickKind === 'photo') input.images.photo = list.slice(0, 1).map(function (d) { return { data: d }; });   // one photo only
+      else list.forEach(function (d) { input.images[pickKind].push({ data: d }); });
       renderThumbs();
     });
   });
@@ -275,11 +279,12 @@
     else if (text && !imgs.length) { $('#fNotes').value = ($('#fNotes').value ? $('#fNotes').value + '\n' : '') + text; }
     if (!imgs.length) { toast(url ? 'Listing link added.' : 'Text added to your notes.'); return; }
     sheet('<h2 style="margin:0">' + imgs.length + ' screenshot' + (imgs.length > 1 ? 's' : '') + ' received</h2><p class="muted small" style="margin:6px 0 0">What do they show?</p>' +
-      '<div class="grid">' + KINDS.map(function (k) { return '<button class="btn" data-kind="' + k + '">' + { listing: 'Listing', floorplan: 'Floor plan', epc: 'EPC', other: 'Something else' }[k] + '</button>'; }).join('') + '</div>');
+      '<div class="grid">' + KINDS.map(function (k) { return '<button class="btn" data-kind="' + k + '">' + KIND_NAME[k] + '</button>'; }).join('') + '</div>');
     $$('#sheetIn [data-kind]').forEach(function (b) {
       b.addEventListener('click', function () {
         var k = b.getAttribute('data-kind');
-        imgs.forEach(function (d) { input.images[k].push({ data: d }); });
+        if (k === 'photo') input.images.photo = [{ data: imgs[0] }];
+        else imgs.forEach(function (d) { input.images[k].push({ data: d }); });
         closeSheet();
         renderThumbs();
         toast('Added to ' + b.textContent.toLowerCase() + '.');
@@ -408,10 +413,16 @@
     var r = saved.report, d = saved.data || {}, html = '';
     $('#repTitle').innerHTML = esc(saved.address) + '<small>' + esc(niceDate(saved.created)) + (saved.model ? ' · ' + esc(modelName(saved.model)) : '') + '</small>';
 
+    var pics = picturesOf(saved);
+    if (pics.photo.length) html += '<img class="hero-photo zoom" src="' + pics.photo[0] + '" alt="The house">';
+    var shotsHtml = function (list, cap) {
+      return list.length ? '<div class="shots">' + list.map(function (u, i) { return '<img class="zoom" src="' + u + '" alt=""><div class="cap">' + cap + (list.length > 1 ? ' (' + (i + 1) + ' of ' + list.length + ')' : '') + ' · tap to enlarge</div>'; }).join('') + '</div>' : '';
+    };
     if (!r) {
       html += '<div class="warn">' + (saved.aiError ? 'The report could not be written: ' + esc(saved.aiError) + '<br><br>' : '') +
         'This check has the data only. ' + (aiKey() ? 'Tap "Write the report" to try again.' : 'Add a free Google Gemini key in Settings, then tap "Write the report".') + '</div>';
       html += '<button class="btn primary" id="writeNow">Write the report</button><div style="height:12px"></div>';
+      if (pics.floorplan.length || pics.epc.length) html += '<div class="card"><h2>Floor plan and EPC</h2>' + shotsHtml(pics.floorplan, 'Floor plan') + shotsHtml(pics.epc, 'EPC') + '</div>';
     } else {
       html += '<div class="verdict" style="border-left-color:' + (VERDICT_COLOUR[r.verdict] || 'var(--none)') + '"><div class="v" style="color:' + (VERDICT_COLOUR[r.verdict] || 'var(--ink)') + '">' + esc(r.verdict) + '</div>' +
         '<div class="c">Confidence: ' + esc(String(r.confidence).toLowerCase()) + (r.identified_as ? ' · ' + esc(r.identified_as) : '') + '</div><div class="h">' + esc(r.headline) + '</div></div>';
@@ -440,7 +451,8 @@
           return '<tr><td>' + esc(x.room) + (x.note ? '<div class="src">' + esc(x.note) + '</div>' : '') + '</td><td>' + esc(x.size || '') + '</td><td class="n">' + (x.area_m2 != null ? esc(x.area_m2) : '') + '</td></tr>';
         }) + '</table>' : '';
         return '<details class="sec"><summary><span class="ttl">' + esc(s.title) + '</span><span class="chip ' + chipClass(s.rating) + '">' + esc(s.rating) + '</span></summary><div class="body"><p>' + esc(s.summary) + '</p>' +
-          (s.findings.length ? '<ul class="find">' + list(s.findings, function (f) { return '<li>' + esc(f.text) + (f.source ? ' <span class="src">(' + esc(f.source) + ')</span>' : '') + '</li>'; }) + '</ul>' : '') + rooms + '</div></details>';
+          (s.findings.length ? '<ul class="find">' + list(s.findings, function (f) { return '<li>' + esc(f.text) + (f.source ? ' <span class="src">(' + esc(f.source) + ')</span>' : '') + '</li>'; }) + '</ul>' : '') + rooms +
+          (s.title === 'Layout and floor plan' ? shotsHtml(pics.floorplan, 'Floor plan') : s.title === 'Energy and construction' ? shotsHtml(pics.epc, 'EPC') : '') + '</div></details>';
       });
       var q = r.questions;
       [['Questions for the agent or seller', q.agent], ['Questions for your solicitor', q.solicitor], ['Questions for your surveyor', q.surveyor]].forEach(function (g) {
@@ -465,10 +477,18 @@
     var am = $('#addMore'); if (am) am.addEventListener('click', function () { openForm(saved.input, saved.id); });
     $('#updateCheck').addEventListener('click', function () { openForm(saved.input, saved.id); });
     $('#delCheck').addEventListener('click', function () { confirmDelete(saved); });
+    $$('#repBody img.zoom').forEach(function (im) { im.addEventListener('click', function () { $('#viewer img').src = im.src; $('#viewer').classList.add('on'); $('#viewer').scrollTop = 0; }); });
     $('#pdfSave').addEventListener('click', function () { savePdf(saved); });
   }
 
   function modelName(id) { return AI.modelName(id); }
+
+  /** The buyer's photo, floor plan and EPC screenshots of a saved check, as data addresses. */
+  function picturesOf(saved) {
+    var im = (saved.input && saved.input.images) || {}, get = function (k) { return (im[k] || []).map(function (x) { return x.data || x; }).filter(Boolean); };
+    return { photo: get('photo').slice(0, 1), floorplan: get('floorplan'), epc: get('epc') };
+  }
+  $('#viewer').addEventListener('click', function () { $('#viewer').classList.remove('on'); });
 
   /* What the app found, so every point can be checked against its source */
   function dataSection(d) {
@@ -553,12 +573,12 @@
 
   function savePdf(saved) {
     var meta = {
-      address: saved.address, date: niceDate(saved.created), model: saved.model ? modelName(saved.model) : '',
+      address: saved.address, date: niceDate(saved.created), model: saved.model ? modelName(saved.model) : '', pictures: picturesOf(saved),
       sources: [
         'Contains HM Land Registry data © Crown copyright and database right ' + new Date(saved.created).getFullYear() + '. Licensed under the Open Government Licence v3.0.',
         'Planning applications: PlanIt (planit.org.uk), from council registers. Designations: planning.data.gov.uk (OGL).',
         'Flood risk, flood warning areas and historic landfill: © Environment Agency copyright and/or database right.',
-        (saved.report ? 'Report written by ' + modelName(saved.model || '') + '. ' : '') + 'Screenshots supplied by the buyer: ' + KINDS.map(function (k) { return saved.input.images[k].length + ' ' + { listing: 'listing', floorplan: 'floor plan', epc: 'EPC', other: 'other' }[k]; }).join(', ') + '.'
+        (saved.report ? 'Report written by ' + modelName(saved.model || '') + '. ' : '') + 'Screenshots supplied by the buyer: ' + KINDS.map(function (k) { return (saved.input.images[k] || []).length + ' ' + { photo: 'house photo', listing: 'listing', floorplan: 'floor plan', epc: 'EPC', other: 'other' }[k]; }).join(', ') + '.'
       ]
     };
     var b64;
