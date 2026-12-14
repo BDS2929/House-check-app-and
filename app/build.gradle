@@ -1,0 +1,68 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'uk.myhousecheck.app'
+    compileSdk 36
+
+    defaultConfig {
+        applicationId 'uk.myhousecheck.app'
+        minSdk 26
+        targetSdk 36
+        versionCode Integer.parseInt(System.getenv('GITHUB_RUN_NUMBER') ?: '1')
+        versionName "1.0." + (System.getenv('GITHUB_RUN_NUMBER') ?: '1')
+    }
+
+    buildFeatures {
+        buildConfig true
+    }
+
+    // Two versions from the same code:
+    //  dev  - the GitHub releases (test version): updates itself from GitHub.
+    //  play - the Google Play version: updated by Play, App Bundle.
+    // Different package names, so both can be installed on the same phone.
+    flavorDimensions 'channel'
+    productFlavors {
+        dev {
+            dimension 'channel'
+            applicationId 'uk.myhousecheck.dev'
+            buildConfigField 'boolean', 'STORE', 'false'
+        }
+        play {
+            dimension 'channel'
+            applicationId 'uk.myhousecheck.app'
+            buildConfigField 'boolean', 'STORE', 'true'
+        }
+    }
+
+    // One fixed key, so each new build installs over the previous one. For Google Play it is the upload key.
+    signingConfigs {
+        shared {
+            storeFile file('house-check.keystore')
+            storePassword 'house-check'
+            keyAlias 'house'
+            keyPassword 'house-check'
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.shared
+        }
+        debug {
+            signingConfig signingConfigs.shared
+        }
+    }
+
+    lint {
+        checkReleaseBuilds false
+        abortOnError false
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}

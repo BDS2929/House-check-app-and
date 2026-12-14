@@ -1,0 +1,53 @@
+name: Build APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Test the checks and the report
+        run: node --test tests/*.test.js
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+
+      - name: Build the APK
+        run: gradle --no-daemon assembleDevRelease bundlePlayRelease
+
+      - name: Name the APK
+        run: |
+          cp app/build/outputs/apk/dev/release/app-dev-release.apk my-house-check.apk
+          cp app/build/outputs/bundle/playRelease/app-play-release.aab my-house-check-play.aab
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: my-house-check-apk
+          path: |
+            my-house-check.apk
+            my-house-check-play.aab
+
+      - name: Publish as the "latest" release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release delete latest --yes --cleanup-tag || true
+          gh release create latest my-house-check.apk my-house-check-play.aab \
+            --target "$GITHUB_SHA" \
+            --title "My House Check - build ${GITHUB_RUN_NUMBER}" \
+            --notes "Test version: open this page on your Android phone, tap my-house-check.apk under Assets, then open the download to install. my-house-check-play.aab is the Google Play version, to upload in Play Console."

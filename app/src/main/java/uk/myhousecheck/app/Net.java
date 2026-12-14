@@ -1,0 +1,93 @@
+package uk.myhousecheck.app;
+
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.Iterator;
+
+/**
+ * HTTPS requests for the page (data sources and the Claude API). Made here rather than in the
+ * page so that sites without cross-origin headers still work.
+ */
+final class Net {
+    private Net() {}
+
+    static final String UA = "MyHouseCheck/1.0 (Android; https://github.com/BDS2929/House-check-app-and)";
+
+    /** Plain GET returning {"status": code, "body": text}. */
+    static String get(String url) throws Exception {
+        JSONObject spec = new JSONObject();
+        spec.put("url", url);
+        return request(spec.toString());
+    }
+
+    /**
+     * spec: {"url", "method" (GET/POST), "headers": {..}, "body": text, "binary": true/false, "timeout": seconds}.
+     * Returns {"status", "body"} for text, or {"status", "type", "base64"} for binary answers.
+     * Throws only if the request could not be made at all.
+     */
+    static String request(String specJson) throws Exception {
+        JSONObject spec = new JSONObject(specJson);
+        String url = spec.getString("url");
+        if (!url.startsWith("https://")) throw new IllegalArgumentException("Only https addresses are allowed");
+        String method = spec.optString("method", "GET").toUpperCase(java.util.Locale.ROOT);
+        boolean binary = spec.optBoolean("binary", false);
+        int timeout = Math.max(10, Math.min(900, spec.optInt("timeout", 60)));
+        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+        try {
+            c.setConnectTimeout(20000);
+            c.setReadTimeout(timeout * 1000);
+            c.setRequestMethod(method);
+            c.setRequestProperty("User-Agent", UA);
+            c.setRequestProperty("Accept", binary ? "*/*" : "application/json");
+            JSONObject headers = spec.optJSONObject("headers");
+            if (headers != null) {
+                Iterator<String> keys = headers.keys();
+                while (keys.hasNext()) {
+                    String k = keys.next();
+                    c.setRequestProperty(k, headers.getString(k));
+                }
+            }
+            if (spec.has("body") && !"GET".equals(method)) {
+                byte[] body = spec.getString("body").getBytes(StandardCharsets.UTF_8);
+                c.setDoOutput(true);
+                c.setFixedLengthStreamingMode(body.length);
+                try (OutputStream os = c.getOutputStream()) {
+                    os.write(body);
+                }
+            }
+            int code = c.getResponseCode();
+            InputStream in = code >= 400 ? c.getErrorStream() : c.getInputStream();
+            byte[] bytes = in == null ? new byte[0] : read(in);
+            JSONObject o = new JSONObject();
+            o.put("status", code);
+            if (binary && code < 400) {
+                o.put("type", c.getContentType() == null ? "" : c.getContentType());
+                o.put("base64", android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP));
+            } else {
+                o.put("body", new String(bytes, StandardCharsets.UTF_8));
+            }
+            return o.toString();
+        } finally {
+            c.disconnect();
+        }
+    }
+
+    private static byte[] read(InputStream in) throws Exception {
+        try (InputStream s = in) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[16384];
+            int n;
+            while ((n = s.read(buf)) > 0) {
+                out.write(buf, 0, n);
+                if (out.size() > 12_000_000) throw new IllegalStateException("Response too large");
+            }
+            return out.toByteArray();
+        }
+    }
+}

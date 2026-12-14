@@ -1,0 +1,48 @@
+# My House Check
+
+An Android app for a pre-offer check of a house you might buy. Enter the house number or name and the postcode, add screenshots of the listing, floor plan and EPC, and the app:
+
+1. checks free official data about the house and its surroundings, and
+2. sends it with the screenshots to Claude, which writes a report with the **pros and cons first**, then the detail.
+
+The method follows the Ingleby Paddocks pre-offer assessment: sale and listing history, layout and floor plan (room table, bedroom sizes against the national space standard), energy and construction, planning at the house and around the postcode, flood risk, ground and environment, designations, value and market, and fit with what you are looking for. It ends with questions for the agent, solicitor and surveyor, and a "still needed from you" list with phone steps.
+
+## Install (test version)
+
+1. On your Android phone, open https://github.com/BDS2929/House-check-app-and/releases/tag/latest
+2. Tap **my-house-check.apk** under **Assets**, then open the download.
+3. If Android asks, allow installs from your browser.
+
+The test version is called **My House dev** on the phone. Each time it opens it checks GitHub for a newer build and offers it.
+
+## Set up
+
+- **Claude API key** (for the report): create one at https://platform.claude.com/settings/keys after adding credit at https://platform.claude.com/settings/billing, then paste it into the app's Settings. Without a key the app still collects the data, and you can write the report later.
+- **What you are looking for** (optional, in Settings): your brief, so each house is checked against it.
+
+## Where the data comes from
+
+| Check | Source | Licence |
+|---|---|---|
+| Postcode position, parish, council | postcodes.io (ONS / OS data) | Open Government Licence |
+| Sale history of the house, the postcode and nearby sales (3 years, about 800 m) | HM Land Registry Price Paid Data (SPARQL) | Open Government Licence; attribution required |
+| Planning applications: the house, the postcode, neighbours within 250 m, larger schemes within 2 km | PlanIt (planit.org.uk), from council registers | See planit.org.uk; rate limited |
+| Conservation areas, listed buildings, Article 4, TPOs, green belt, flood zones and more | planning.data.gov.uk | Open Government Licence |
+| Flood risk from rivers and the sea, and from surface water, at the house and within 150 m | Environment Agency NaFRA maps (WMS) | © Environment Agency |
+| Flood warning and alert areas within 1.5 km | Environment Agency flood monitoring API | Open Government Licence |
+| Historic landfill within 1 km | Environment Agency historic landfill (OGC API) | Environment Agency Conditional Licence |
+| Listing, floor plan, EPC, council register pages | The buyer's own screenshots | – |
+
+Rightmove and Zoopla are never contacted by the app: their terms do not allow automated access. The buyer adds screenshots instead, or shares them into the app from the Android share menu.
+
+## Before going public
+
+- Move the Claude key to a small server, so users don't need their own and each report can be paid for (Google Play Billing).
+- Check the licences for paid use: Environment Agency conditional licence (historic landfill), PlanIt's terms and rate limits, and the EPC data licence if the EPC API is added.
+- Keep the disclaimer on the welcome screen and in the PDF.
+
+## Development
+
+- `app/src/main/assets/`: the app (HTML and JavaScript). `checks.js` gathers the data, `ai.js` builds the Claude request and reads the report, `pdf.js` writes the PDF, `app.js` runs the screens.
+- `app/src/main/java/`: the Android shell (web screen, web requests, files, sharing, PDF saving, self-update).
+- Tests: `node --test tests/*.test.js`. GitHub Actions runs them, builds the APK and the Play bundle, and publishes them as the `latest` release.

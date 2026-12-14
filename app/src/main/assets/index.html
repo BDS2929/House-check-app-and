@@ -1,0 +1,314 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>My House Check</title>
+<style>
+  :root {
+    --safe-top: 0px; --safe-bottom: 0px; --safe-left: 0px; --safe-right: 0px;
+    --bg: #0B0F1A; --ink: #F4F6FB; --muted: #9AA6BF; --line: rgba(255,255,255,0.10);
+    --card: #121A2B; --card2: #18223A; --accent: #FACC15; --accent-ink: #1B1300;
+    --good: #43D17A; --watch: #FFB547; --bad: #FF6B6B; --none: #8A93A6; --blue: #5AB0FF;
+    --radius: 16px;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  [hidden] { display: none !important; }
+  html, body { margin: 0; min-height: 100%; background: var(--bg); color: var(--ink);
+    font: 15px/1.45 Roboto, "Segoe UI", system-ui, sans-serif; }
+  button, input, select, textarea { font: inherit; color: inherit; }
+  a { color: var(--blue); text-decoration: none; }
+  .screen { display: none; padding: calc(14px + var(--safe-top)) calc(16px + var(--safe-right)) calc(28px + var(--safe-bottom)) calc(16px + var(--safe-left)); }
+  .screen.on { display: block; }
+
+  /* top bar */
+  .top { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; min-height: 44px; }
+  .top h1 { flex: 1; margin: 0; font-size: 20px; line-height: 1.2; }
+  .top h1 small { display: block; font-size: 12.5px; font-weight: 400; color: var(--muted); margin-top: 2px; }
+  .iconbtn { width: 44px; height: 44px; flex: none; display: grid; place-items: center; border-radius: 12px;
+    background: var(--card); border: 1px solid var(--line); }
+  .iconbtn svg { width: 22px; height: 22px; stroke: var(--ink); fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
+  /* buttons */
+  .btn { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-height: 50px; padding: 12px 16px;
+    border-radius: 14px; border: 1px solid var(--line); background: var(--card2); font-weight: 600; cursor: pointer; }
+  .btn.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+  .btn.small { min-height: 40px; width: auto; padding: 8px 14px; font-size: 14px; border-radius: 12px; }
+  .btn.danger { color: var(--bad); }
+  .btn:disabled { opacity: .5; }
+  .row { display: flex; gap: 10px; }
+  .row > * { flex: 1; }
+
+  /* cards */
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px; margin-bottom: 12px; }
+  .card h2 { margin: 0 0 8px; font-size: 16.5px; }
+  .card h3 { margin: 12px 0 6px; font-size: 14.5px; color: var(--muted); font-weight: 600; }
+  .muted { color: var(--muted); }
+  .small { font-size: 13px; }
+  .hint { font-size: 13px; color: var(--muted); margin: 4px 0 10px; }
+
+  /* form */
+  label.f { display: block; font-size: 13px; color: var(--muted); margin: 10px 0 5px; }
+  input.t, textarea.t, select.t { width: 100%; padding: 12px; border-radius: 12px; border: 1px solid var(--line);
+    background: #0E1525; outline: none; }
+  input.t:focus, textarea.t:focus { border-color: var(--accent); }
+  textarea.t { min-height: 84px; resize: vertical; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .thumbs { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+  .thumb { position: relative; width: 74px; height: 98px; border-radius: 10px; overflow: hidden; background: #0E1525; border: 1px solid var(--line); }
+  .thumb img { width: 100%; height: 100%; object-fit: cover; }
+  .thumb button { position: absolute; top: 3px; right: 3px; width: 24px; height: 24px; border-radius: 50%; border: 0;
+    background: rgba(0,0,0,.7); color: #fff; font-size: 15px; line-height: 24px; padding: 0; }
+  .shot h2 { display: flex; align-items: center; gap: 8px; }
+  .count { font-size: 12px; font-weight: 600; color: var(--accent-ink); background: var(--accent); border-radius: 999px; padding: 1px 8px; }
+  .links { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+  .links a { font-size: 13px; padding: 6px 10px; border-radius: 10px; background: #0E1525; border: 1px solid var(--line); }
+
+  /* home */
+  .hero { padding: 6px 2px 12px; }
+  .hero p { margin: 6px 0 0; color: var(--muted); }
+  .item { display: flex; gap: 12px; align-items: center; padding: 12px; border-radius: 14px; background: var(--card);
+    border: 1px solid var(--line); margin-bottom: 10px; }
+  .item .dot { width: 12px; height: 12px; border-radius: 50%; flex: none; }
+  .item .t1 { font-weight: 600; }
+  .item .t2 { font-size: 13px; color: var(--muted); }
+
+  /* run */
+  .steps { list-style: none; margin: 0; padding: 0; }
+  .steps li { display: flex; gap: 12px; padding: 11px 0; border-bottom: 1px solid var(--line); }
+  .steps li:last-child { border-bottom: 0; }
+  .steps .ic { width: 24px; height: 24px; flex: none; border-radius: 50%; display: grid; place-items: center; font-size: 14px; font-weight: 700;
+    border: 2px solid var(--line); color: var(--muted); }
+  .steps .run .ic { border-color: var(--accent); border-top-color: transparent; animation: spin 0.9s linear infinite; }
+  .steps .ok .ic { background: var(--good); border-color: var(--good); color: #06240F; }
+  .steps .fail .ic { background: var(--bad); border-color: var(--bad); color: #2B0505; }
+  .steps .skip .ic { border-style: dashed; }
+  .steps .lbl { font-weight: 600; }
+  .steps .txt { font-size: 13px; color: var(--muted); }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* report */
+  .verdict { border-radius: var(--radius); padding: 16px; margin-bottom: 12px; background: var(--card); border: 1px solid var(--line); border-left: 6px solid var(--none); }
+  .verdict .v { font-size: 19px; font-weight: 700; }
+  .verdict .c { font-size: 13px; color: var(--muted); margin-top: 2px; }
+  .verdict .h { margin-top: 10px; font-size: 15.5px; }
+  .pc { list-style: none; margin: 0; padding: 0; }
+  .pc li { padding: 10px 0; border-bottom: 1px solid var(--line); }
+  .pc li:last-child { border-bottom: 0; }
+  .pc .ttl { font-weight: 600; display: flex; gap: 8px; align-items: flex-start; }
+  .pc .ttl .mk { flex: none; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; font-size: 13px; font-weight: 800; margin-top: 1px; }
+  .pros .mk { background: var(--good); color: #06240F; }
+  .cons .mk { background: var(--bad); color: #2B0505; }
+  .pc .det { font-size: 14px; color: #D3D9E6; margin: 3px 0 0 28px; }
+  .src { font-size: 12px; color: var(--muted); }
+  .chip { display: inline-block; font-size: 11.5px; font-weight: 700; border-radius: 999px; padding: 1px 8px; white-space: nowrap; }
+  .chip.High, .chip.Concern, .chip.Rejected { background: rgba(255,107,107,.18); color: var(--bad); }
+  .chip.Medium, .chip.Watch, .chip.Undecided { background: rgba(255,181,71,.18); color: var(--watch); }
+  .chip.Low { background: rgba(230,210,90,.16); color: #E6D25A; }
+  .chip.Good, .chip.Permitted, .chip.Conditions { background: rgba(67,209,122,.16); color: var(--good); }
+  .chip.Notchecked, .chip.Withdrawn, .chip.Other, .chip.Unresolved, .chip.Referred { background: rgba(138,147,166,.18); color: var(--none); }
+  .facts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .fact { background: #0E1525; border-radius: 12px; padding: 9px 10px; }
+  .fact .l { font-size: 12px; color: var(--muted); }
+  .fact .v { font-weight: 600; font-size: 14px; }
+  .tl { list-style: none; margin: 0; padding: 0 0 0 14px; border-left: 2px solid var(--line); }
+  .tl li { position: relative; padding: 4px 0 8px 10px; }
+  .tl li::before { content: ''; position: absolute; left: -20px; top: 10px; width: 10px; height: 10px; border-radius: 50%; background: var(--accent); }
+  .tl .d { font-size: 12.5px; color: var(--muted); }
+  details.sec { background: var(--card); border: 1px solid var(--line); border-radius: 14px; margin-bottom: 10px; }
+  details.sec > summary { list-style: none; display: flex; gap: 10px; align-items: center; padding: 13px 14px; font-weight: 600; }
+  details.sec > summary::-webkit-details-marker { display: none; }
+  details.sec > summary .ttl { flex: 1; }
+  details.sec > summary::after { content: '›'; font-size: 20px; color: var(--muted); transform: rotate(90deg); transition: transform .15s; }
+  details.sec[open] > summary::after { transform: rotate(-90deg); }
+  details.sec .body { padding: 0 14px 14px; }
+  details.sec .body p { margin: 0 0 8px; }
+  ul.find { margin: 0; padding-left: 18px; }
+  ul.find li { margin: 0 0 6px; font-size: 14px; }
+  table.t { width: 100%; border-collapse: collapse; font-size: 13px; }
+  table.t td, table.t th { padding: 6px 4px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+  table.t th { color: var(--muted); font-weight: 600; }
+  table.t td.n { text-align: right; white-space: nowrap; }
+  .app { padding: 9px 0; border-bottom: 1px solid var(--line); font-size: 13.5px; }
+  .app:last-child { border-bottom: 0; }
+  .app .a1 { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .app .ref { font-weight: 600; }
+  .app .desc { color: #D3D9E6; margin-top: 3px; }
+  .need { border-color: rgba(250,204,21,.45); }
+  .need li { margin-bottom: 8px; }
+  .floodimg { display: flex; gap: 10px; }
+  .floodimg figure { margin: 0; flex: 1; text-align: center; }
+  .floodimg .box { position: relative; width: 100%; aspect-ratio: 1; border-radius: 10px; background: #E8EDF4; overflow: hidden; }
+  .floodimg img { width: 100%; height: 100%; image-rendering: pixelated; }
+  .floodimg .pin { position: absolute; left: 50%; top: 50%; width: 12px; height: 12px; margin: -6px 0 0 -6px; border-radius: 50%; background: #E0313B; border: 2px solid #fff; }
+  .floodimg .ring { position: absolute; left: 50%; top: 50%; width: 33.3%; height: 33.3%; transform: translate(-50%, -50%); border: 1.5px dashed #333; border-radius: 50%; }
+  .floodimg figcaption { font-size: 12px; color: var(--muted); margin-top: 4px; }
+  .warn { background: rgba(255,181,71,.12); border: 1px solid rgba(255,181,71,.35); color: #FFD59A; border-radius: 12px; padding: 10px 12px; font-size: 14px; margin-bottom: 12px; }
+  .err { background: rgba(255,107,107,.12); border: 1px solid rgba(255,107,107,.4); color: #FFC2C2; border-radius: 12px; padding: 10px 12px; font-size: 14px; margin-bottom: 12px; }
+
+  /* sheet */
+  #sheet { position: fixed; inset: 0; background: rgba(0,0,0,.55); display: none; align-items: flex-end; z-index: 50; }
+  #sheet.on { display: flex; }
+  #sheet .in { width: 100%; background: var(--card); border-radius: 20px 20px 0 0; padding: 18px 16px calc(18px + var(--safe-bottom)); }
+  #sheet .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }
+  #toast { position: fixed; left: 16px; right: 16px; bottom: calc(20px + var(--safe-bottom)); background: #2A3550; color: #fff; padding: 12px 14px;
+    border-radius: 12px; z-index: 60; display: none; box-shadow: 0 6px 22px rgba(0,0,0,.4); }
+  #toast.on { display: block; }
+  .radio { display: flex; gap: 10px; align-items: flex-start; padding: 10px; border-radius: 12px; border: 1px solid var(--line); margin-bottom: 8px; background: #0E1525; }
+  .radio input { margin-top: 4px; accent-color: var(--accent); }
+  .footer-note { font-size: 12px; color: var(--muted); margin-top: 14px; }
+</style>
+</head>
+<body>
+
+<!-- first launch -->
+<section id="welcome" class="screen">
+  <div class="hero" style="padding-top:24px">
+    <svg width="64" height="64" viewBox="0 0 108 108"><rect width="108" height="108" rx="24" fill="#0D1321"/><path fill="#FACC15" d="M54,27L81,51L75,51L75,79L33,79L33,51L27,51Z"/><path fill="#FACC15" d="M66,31h6v13l-6,-5.3z"/><path fill="none" stroke="#0D1321" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" d="M42,62L51,70L67,53"/></svg>
+    <h1 style="font-size:26px;margin:14px 0 4px">My House Check</h1>
+    <p>A pre-offer check of a house you might buy: its sale history, planning applications at the house and around it, flood risk, landfill and designations, then the pros and cons in plain English.</p>
+  </div>
+  <div class="card">
+    <h2>How it works</h2>
+    <ol style="margin:0;padding-left:20px">
+      <li>Enter the house number or name and the postcode.</li>
+      <li>Add screenshots of the listing, floor plan and EPC (optional, but they make the report much better).</li>
+      <li>The app checks free official data, then Claude writes the report.</li>
+    </ol>
+  </div>
+  <div class="warn"><b>Please note.</b> This is a desk check from public data and your screenshots. It can be wrong or incomplete. It is not a survey, a valuation, or legal or financial advice. Always use a solicitor and a surveyor.</div>
+  <button class="btn primary" id="welcomeGo">Start</button>
+</section>
+
+<!-- home -->
+<section id="home" class="screen">
+  <div class="top">
+    <h1>My House Check<small id="homeSub">Pre-offer house checks</small></h1>
+    <button class="iconbtn" id="openSettings" aria-label="Settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3h0a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8v0a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
+  </div>
+  <div id="keyWarn"></div>
+  <button class="btn primary" id="newCheck">+ Check a house</button>
+  <h3 class="muted" style="margin:22px 2px 10px;font-size:14px">Your checks</h3>
+  <div id="reportList"></div>
+</section>
+
+<!-- new check -->
+<section id="form" class="screen">
+  <div class="top">
+    <button class="iconbtn" data-back aria-label="Back"><svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg></button>
+    <h1 id="formTitle">Check a house</h1>
+  </div>
+  <div class="card">
+    <h2>The house</h2>
+    <div class="two">
+      <div><label class="f" for="fNumber">House number</label><input class="t" id="fNumber" inputmode="text" autocomplete="off" placeholder="e.g. 4"></div>
+      <div><label class="f" for="fPostcode">Postcode</label><input class="t" id="fPostcode" autocomplete="off" autocapitalize="characters" placeholder="e.g. OX5 3FE"></div>
+    </div>
+    <label class="f" for="fName">House name (if it has one)</label><input class="t" id="fName" autocomplete="off" placeholder="e.g. The Dell">
+    <label class="f" for="fStreet">Street (helps match records)</label><input class="t" id="fStreet" autocomplete="off" placeholder="e.g. Ingleby Paddocks">
+    <label class="f" for="fLink">Listing link (optional)</label><input class="t" id="fLink" autocomplete="off" placeholder="Paste or share a Rightmove or Zoopla link">
+  </div>
+
+  <div class="card shot" data-kind="listing">
+    <h2>Listing screenshots <span class="count" hidden></span></h2>
+    <div class="hint">The listing page, key features, description, and the price history. On Rightmove, the sold prices page for the postcode shows past listings and prices.</div>
+    <div class="thumbs"></div>
+    <div class="row"><button class="btn small add">+ Add screenshots</button></div>
+    <div class="links" data-links="listing"></div>
+  </div>
+  <div class="card shot" data-kind="floorplan">
+    <h2>Floor plan <span class="count" hidden></span></h2>
+    <div class="hint">Open the floor plan in the listing and zoom in so room sizes are readable, then screenshot it.</div>
+    <div class="thumbs"></div>
+    <div class="row"><button class="btn small add">+ Add screenshots</button></div>
+  </div>
+  <div class="card shot" data-kind="epc">
+    <h2>EPC <span class="count" hidden></span></h2>
+    <div class="hint">From the official register: the rating, the floor area, the features table (walls, roof, heating) and the recommendations.</div>
+    <div class="thumbs"></div>
+    <div class="row"><button class="btn small add">+ Add screenshots</button></div>
+    <div class="links" data-links="epc"></div>
+  </div>
+  <div class="card shot" data-kind="other">
+    <h2>Anything else <span class="count" hidden></span></h2>
+    <div class="hint">Council planning register pages, the Environment Agency flood map, a survey, notes from a viewing.</div>
+    <div class="thumbs"></div>
+    <div class="row"><button class="btn small add">+ Add screenshots</button></div>
+    <div class="links" data-links="other"></div>
+  </div>
+  <div class="card">
+    <h2>Your notes on this house</h2>
+    <textarea class="t" id="fNotes" placeholder="Optional: asking price, what the agent said, what you noticed at the viewing…"></textarea>
+  </div>
+  <div id="formMsg"></div>
+  <button class="btn primary" id="runCheck">Check this house</button>
+  <p class="footer-note" id="runNote"></p>
+  <input type="file" id="filePick" accept="image/*" multiple hidden>
+</section>
+
+<!-- running -->
+<section id="run" class="screen">
+  <div class="top"><h1>Checking<small id="runAddr"></small></h1></div>
+  <div class="card"><ul class="steps" id="steps"></ul></div>
+  <div id="runMsg"></div>
+  <p class="footer-note">Keep the app open. The data checks take under a minute; writing the report takes one to three minutes.</p>
+  <button class="btn" id="runDone" hidden>Back</button>
+</section>
+
+<!-- report -->
+<section id="report" class="screen">
+  <div class="top">
+    <button class="iconbtn" data-back aria-label="Back"><svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg></button>
+    <h1 id="repTitle"></h1>
+  </div>
+  <div id="repBody"></div>
+</section>
+
+<!-- settings -->
+<section id="settings" class="screen">
+  <div class="top">
+    <button class="iconbtn" data-back aria-label="Back"><svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg></button>
+    <h1>Settings</h1>
+  </div>
+  <div class="card">
+    <h2>Claude API key</h2>
+    <div class="hint">Needed for the pros and cons. Create one at <a href="https://platform.claude.com/settings/keys">platform.claude.com/settings/keys</a> (add credit under <a href="https://platform.claude.com/settings/billing">Billing</a> first). It stays on this phone and is only sent to Anthropic.</div>
+    <div class="row"><input class="t" id="sKey" type="password" autocomplete="off" placeholder="sk-ant-…"><button class="btn small" id="sKeyShow" style="flex:none">Show</button></div>
+    <div class="row" style="margin-top:10px"><button class="btn small" id="sKeySave">Save key</button><button class="btn small danger" id="sKeyClear">Remove</button></div>
+  </div>
+  <div class="card">
+    <h2>AI model</h2>
+    <div id="sModels"></div>
+  </div>
+  <div class="card">
+    <h2>What you are looking for</h2>
+    <div class="hint">Used to check each house against your brief. Optional.</div>
+    <textarea class="t" id="sCriteria" placeholder="e.g. Detached or semi, 4 bedrooms with an en suite, up to £740k, within 5 miles of Woodstock, good primary school, garden facing south or west."></textarea>
+  </div>
+  <div class="card">
+    <h2>About</h2>
+    <p class="small muted" id="sVersion"></p>
+    <button class="btn small" id="sUpdate">Check for updates</button>
+    <h3>Where the data comes from</h3>
+    <ul class="small muted" style="padding-left:18px;margin:0">
+      <li>Contains HM Land Registry data © Crown copyright and database right. Licensed under the Open Government Licence v3.0.</li>
+      <li>Postcodes: postcodes.io, using ONS and Ordnance Survey data (OGL).</li>
+      <li>Planning applications: PlanIt (planit.org.uk), from council planning registers.</li>
+      <li>Designations: planning.data.gov.uk (OGL).</li>
+      <li>Flood risk, flood warning areas and historic landfill: © Environment Agency copyright and/or database right. All rights reserved.</li>
+      <li>Reports are written by Claude (Anthropic) from this data and your screenshots.</li>
+    </ul>
+    <h3>Privacy</h3>
+    <p class="small muted" style="margin:0">The address goes to the data sources above. When you run a check, the data and your screenshots go to Anthropic's Claude API to write the report. Reports are saved only on this phone.</p>
+  </div>
+</section>
+
+<div id="sheet"><div class="in" id="sheetIn"></div></div>
+<div id="toast"></div>
+
+<script src="checks.js"></script>
+<script src="ai.js"></script>
+<script src="pdf.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
