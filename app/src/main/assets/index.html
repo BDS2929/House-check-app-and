@@ -151,6 +151,14 @@
   .warn { background: rgba(255,181,71,.12); border: 1px solid rgba(255,181,71,.35); color: #FFD59A; border-radius: 12px; padding: 10px 12px; font-size: 14px; margin-bottom: 12px; }
   .err { background: rgba(255,107,107,.12); border: 1px solid rgba(255,107,107,.4); color: #FFC2C2; border-radius: 12px; padding: 10px 12px; font-size: 14px; margin-bottom: 12px; }
 
+  /* flood map */
+  .fmap { width: 100%; height: 340px; border-radius: 12px; overflow: hidden; background: #0E1525; margin: 10px 0 8px; display: grid; place-items: center; color: var(--muted); font-size: 13px; text-align: center; }
+  .seg { display: flex; gap: 6px; margin-top: 8px; }
+  .seg button { flex: 1; min-height: 38px; border-radius: 10px; border: 1px solid var(--line); background: #0E1525; font-size: 13px; font-weight: 600; }
+  .seg button.on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+  .legend { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 6px; }
+  .legend img { background: #fff; border-radius: 6px; padding: 4px; max-width: 48%; }
+
   /* EPC chart */
   .epc { margin: 6px 0 10px; }
   .epc .er { display: flex; align-items: center; gap: 8px; margin: 3px 0; }
@@ -336,6 +344,12 @@
     <div id="sModels"></div>
   </div>
   <div class="card">
+    <h2>Google Maps key (for the flood map)</h2>
+    <div class="hint">Shows the Environment Agency flood map over Google Maps. You can use the same key as My Solar Project. It needs <b>Maps JavaScript API</b> (the map on screen) and <b>Maps Static API</b> (the map in the PDF) turned on: open <a href="https://console.cloud.google.com/apis/library/static-maps-backend.googleapis.com">Maps Static API</a>, choose your project and tap <b>Enable</b>. If the key has <b>API restrictions</b>, tick both APIs. If it has a <b>website restriction</b>, it must include <b>https://appassets.androidplatform.net/*</b>. A key restricted to Android apps will not work here.</div>
+    <div class="row"><input class="t" id="sGoogleKey" type="password" autocomplete="off" placeholder="AIza…"><button class="btn small" data-show="sGoogleKey" style="flex:none">Show</button></div>
+    <div class="row" style="margin-top:10px"><button class="btn small" id="sGoogleSave">Save key</button><button class="btn small danger" id="sGoogleClear">Remove</button></div>
+  </div>
+  <div class="card">
     <h2>EPC key (free, from the government)</h2>
     <div class="hint">Lets the app look up the house's EPC itself. Open <a href="https://get-energy-performance-data.communities.gov.uk/">get-energy-performance-data.communities.gov.uk</a>, tap <b>Start now</b> and sign in (or create an account) with GOV.UK One Login. Then open <b>My account</b>, copy the <b>API key</b> (bearer token) and paste it here. Without it, add EPC screenshots instead.</div>
     <div class="row"><input class="t" id="sEpcKey" type="password" autocomplete="off" placeholder="Bearer token"><button class="btn small" data-show="sEpcKey" style="flex:none">Show</button></div>
@@ -358,6 +372,7 @@
       <li>Designations: planning.data.gov.uk (OGL).</li>
       <li>EPCs: Get energy performance of buildings data (MHCLG), when you add an EPC key.</li>
       <li>Flood risk, flood warning areas and historic landfill: © Environment Agency copyright and/or database right. All rights reserved.</li>
+      <li>Flood map: Environment Agency flood risk layers over Google Maps (Map data © Google).</li>
       <li>Reports are written by the AI you choose (Google Gemini or Anthropic's Claude) from this data and your screenshots.</li>
     </ul>
     <h3>Privacy</h3>
@@ -372,6 +387,7 @@
 <script src="checks.js"></script>
 <script src="ai.js"></script>
 <script src="pdf.js"></script>
+<script src="floodmap.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

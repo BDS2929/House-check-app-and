@@ -425,6 +425,39 @@
       '&width=' + size + '&height=' + size + (extra || '');
   }
 
+  /* Web Mercator (EPSG:3857), the projection of Google maps, so flood layers line up with them. */
+  var MERC = 20037508.342789244;
+  function merc(lat, lng) {
+    return { x: lng * MERC / 180, y: Math.log(Math.tan((90 + lat) * Math.PI / 360)) * 6378137 };
+  }
+  /** The EPSG:3857 box of a Google map tile (x, y, zoom). */
+  function tileBox(x, y, z) {
+    var size = 2 * MERC / Math.pow(2, z), minx = -MERC + x * size, maxy = MERC - y * size;
+    return { minx: minx, miny: maxy - size, maxx: minx + size, maxy: maxy };
+  }
+  /** The EPSG:3857 box of a Google static map of w x h (logical) pixels at a zoom, centred on a point. */
+  function staticBox(lat, lng, zoom, w, h) {
+    var res = 2 * MERC / 256 / Math.pow(2, zoom), c = merc(lat, lng);
+    return { minx: c.x - w / 2 * res, miny: c.y - h / 2 * res, maxx: c.x + w / 2 * res, maxy: c.y + h / 2 * res, res: res };
+  }
+  function unmerc(x, y) {
+    return { lng: x * 180 / MERC, lat: (2 * Math.atan(Math.exp(y / 6378137)) - Math.PI / 2) * 180 / Math.PI };
+  }
+  /**
+   * A flood layer picture (transparent PNG) covering an EPSG:3857 box. It is asked for in
+   * longitude/latitude (CRS:84), which the EA service is known to answer; over a few hundred
+   * metres the difference from Google's projection is far below a pixel.
+   */
+  function wmsBox(src, b, w, h) {
+    var sw = unmerc(b.minx, b.miny), ne = unmerc(b.maxx, b.maxy);
+    return src.base + '?service=WMS&version=1.3.0&request=GetMap&layers=' + src.layer + '&styles=&crs=CRS:84' +
+      '&bbox=' + [sw.lng, sw.lat, ne.lng, ne.lat].map(function (v) { return v.toFixed(7); }).join(',') +
+      '&width=' + w + '&height=' + h + '&format=image/png&transparent=true';
+  }
+  function legendUrl(src) {
+    return src.base + '?service=WMS&version=1.3.0&request=GetLegendGraphic&format=image/png&layer=' + src.layer;
+  }
+
   /** The likelihood band in a GetFeatureInfo answer, whatever the field is called. */
   function bandFrom(props) {
     var found = '';
@@ -580,13 +613,34 @@
 
   async function epcLookup(net, key, postcode, house) {
     var headers = { Authorization: 'Bearer ' + key, Accept: 'application/json' }, pc = normPostcode(postcode);
-    var res = await net({ url: EPC_API + '/domestic/search?postcode=' + enc(pc), headers: headers, timeout: 60 });
-    if (res.status === 401 || res.status === 403) throw new Error('the EPC key was not accepted: check it in Settings');
-    var j = parseJson(res, 'EPC search');
+    // The register's exact address form is tried in turn; what each answered is kept to show if none works
+    var forms = [
+      EPC_API + '/domestic/search?postcode=' + enc(pc),
+      EPC_API + '/domestic/search?postcode=' + enc(pc.replace(' ', '')),
+      EPC_API + '/domestic/search?postcodes=' + enc(pc),
+      EPC_API + '/domestic/search?address=' + enc(pc)
+    ];
+    var res = null, tried = [];
+    for (var f = 0; f < forms.length; f++) {
+      res = await net({ url: forms[f], headers: headers, timeout: 60 });
+      if (res.status === 401 || res.status === 403) throw new Error('the EPC key was not accepted (' + res.status + ': ' + String(res.body || '').slice(0, 160) + ')');
+      tried.push(res.status + ' ' + forms[f].replace(EPC_API, '') + (res.status === 200 ? '' : ' → ' + String(res.body || '').replace(/\s+/g, ' ').slice(0, 160)));
+      if (res.status === 200) break;
+      if (res.status !== 400 && res.status !== 404 && res.status !== 422) break;
+    }
+    if (!res || res.status !== 200) {
+      var e = new Error('the register did not answer as expected: ' + tried.join(' | '));
+      e.tried = tried;
+      throw e;
+    }
+    var j;
+    try { j = JSON.parse(res.body); } catch (x) { return { raw: 'Not JSON: ' + String(res.body || '').slice(0, 1200), house: [], count: 0 }; }
     var all = epcRecords(j).map(cleanEpc);
     if (!all.length && !Array.isArray(j) && !epcRecords(j).length && Object.keys(j || {}).length) {
       return { raw: JSON.stringify(j).slice(0, 1500), house: [], count: 0 };
     }
+    // Certificates found but none with a readable address: show one, so the reading can be fixed
+    if (all.length && !all.some(function (c) { return c.address; })) return { raw: 'Address not found in: ' + JSON.stringify(epcRecords(j)[0]).slice(0, 1400), house: [], count: all.length };
     var mine = all.filter(function (c) { return matchesHouse(c.address, house); }).sort(function (a, b) { return (b.date || '').localeCompare(a.date || ''); });
     var latest = mine[0] || null;
     // The full certificate (walls, roof, heating…) when the search gave only a summary
@@ -729,7 +783,8 @@
     cleanApp: cleanApp, groupPlanning: groupPlanning, planitUrl: planitUrl, cleanEntity: cleanEntity, LABELS: LABELS,
     bandFrom: bandFrom, parseFloodInfo: parseFloodInfo, parseLandfill: parseLandfill, wmsUrl: wmsUrl, EA: EA,
     links: links, runAll: runAll, lookupPostcode: lookupPostcode, UA_NOTE: UA_NOTE, titleCase: titleCase, isMajor: isMajor,
-    epcRecords: epcRecords, cleanEpc: cleanEpc, epcLookup: epcLookup, bandOf: bandOf
+    epcRecords: epcRecords, cleanEpc: cleanEpc, epcLookup: epcLookup, bandOf: bandOf,
+    merc: merc, tileBox: tileBox, staticBox: staticBox, unmerc: unmerc, wmsBox: wmsBox, legendUrl: legendUrl
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Checks = api;

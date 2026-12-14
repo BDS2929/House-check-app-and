@@ -31,6 +31,17 @@ The test version is called **My House dev** on the phone. Each time it opens it 
 - Without a key the app still collects the data, and you can write the report later.
 - **What you are looking for** (optional, in Settings): your brief, so each house is checked against it.
 
+### Google Maps key (optional, for the flood map)
+
+The report can show the Environment Agency flood layers over Google Maps, with the house and 50 m and 150 m rings, and the PDF gets the same map as a picture.
+
+1. Use the key from My Solar Project or create one at [Credentials](https://console.cloud.google.com/apis/credentials).
+2. Turn on [Maps JavaScript API](https://console.cloud.google.com/apis/library/maps-backend.googleapis.com) (the map on screen) and [Maps Static API](https://console.cloud.google.com/apis/library/static-maps-backend.googleapis.com) (the map in the PDF).
+3. If the key has API restrictions, tick both. If it has a website restriction, include `https://appassets.androidplatform.net/*`. A key restricted to Android apps will not work.
+4. Paste it in the app: Settings → Google Maps key.
+
+Without the key the app still checks flood risk and puts the plain EA flood maps in the PDF.
+
 ## Where the data comes from
 
 | Check | Source | Licence |
@@ -50,6 +61,8 @@ Rightmove and Zoopla are never contacted by the app automatically: their terms d
 With a free key from the government's Get energy performance of buildings data service (GOV.UK One Login, then My account), the app looks up the house's EPC itself: rating, score, potential, floor area, walls, roof, heating, with an EPC chart in the report and the PDF.
 
 ## Before going public
+
+- Google Maps: check Google Maps Platform terms for keeping static map images in saved PDFs, and show the Google attribution (the app does). Each map load and static map counts against the key's free monthly allowance.
 
 - Move the AI keys to a small server, so users don't need their own and each report can be paid for (Google Play Billing).
 - Google's Gemini API terms allow only its paid service for apps offered to users in the UK, the EEA or Switzerland, so the public free version needs paid Gemini (cheap Flash models) or another provider.

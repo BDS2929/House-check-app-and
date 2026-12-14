@@ -541,6 +541,7 @@
         }) + '</ul><div style="height:10px"></div><button class="btn small" id="addMore">+ Add screenshots and update</button></div>';
       }
     }
+    html += floodCard(d);
     html += dataSection(d);
     html += '<div class="row" style="margin-top:6px"><button class="btn primary" id="pdfSave">Save PDF</button><button class="btn" id="updateCheck">Update</button></div>';
     html += '<div style="height:10px"></div><button class="btn danger" id="delCheck">Delete this check</button>';
@@ -552,11 +553,70 @@
     var am = $('#addMore'); if (am) am.addEventListener('click', function () { openForm(saved.input, saved.id); });
     $('#updateCheck').addEventListener('click', function () { openForm(saved.input, saved.id); });
     $('#delCheck').addEventListener('click', function () { confirmDelete(saved); });
+    startFloodMap(d);
     $$('#repBody img.zoom').forEach(function (im) { im.addEventListener('click', function () { $('#viewer img').src = im.src; $('#viewer').classList.add('on'); $('#viewer').scrollTop = 0; }); });
     $('#pdfSave').addEventListener('click', function () { savePdf(saved); });
   }
 
   function modelName(id) { return AI.modelName(id); }
+
+  /* ------------------------------------------------------------------ flood map on Google Maps */
+
+  function floodCard(d) {
+    if (!d || !d.location || !d.flood) return '';
+    var near = [d.flood.rivers, d.flood.surface].filter(Boolean).map(function (f) {
+      return (f.source === 'Surface water' ? 'surface water ' : 'rivers and sea ') + (f.map && f.map.nearestM != null ? f.map.nearestM + ' m' : 'none within 150 m');
+    }).join(' · ');
+    var h = '<div class="card"><h2>Flood map</h2><div class="hint">Environment Agency flood risk over Google Maps. Red dot: the house. White ring: 50 m. Yellow ring: 150 m. Coloured areas are where the maps show a chance of flooding; the key is below the map.</div>';
+    if (!getPref('googleKey')) return h + '<div class="warn" style="margin:0">Add your Google Maps key in Settings to see the flood map on Google Maps.</div></div>';
+    h += '<div class="seg"><button data-fm="both" class="on">Both</button><button data-fm="rivers">Rivers and sea</button><button data-fm="surface">Surface water</button></div>';
+    h += '<div class="fmap" id="fmMap">Loading the map…</div>';
+    h += '<div class="small">Nearest mapped flood area: ' + esc(near) + '</div>';
+    h += '<div class="legend"><img alt="" onerror="this.remove()" src="' + Checks.legendUrl(Checks.EA.rivers) + '"><img alt="" onerror="this.remove()" src="' + Checks.legendUrl(Checks.EA.surface) + '"></div>';
+    return h + '</div>';
+  }
+
+  function startFloodMap(d) {
+    var el = $('#fmMap');
+    if (!el || !d.location) return;
+    FloodMap.show(el, getPref('googleKey'), d.location.lat, d.location.lng, 'both').then(function (fm) {
+      $$('.seg [data-fm]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          $$('.seg [data-fm]').forEach(function (x) { x.classList.toggle('on', x === b); });
+          fm.show(b.getAttribute('data-fm'));
+        });
+      });
+    }).catch(function (e) { el.textContent = e.message || 'The map could not be shown.'; });
+  }
+
+  /** For the PDF: a Google satellite map with each flood layer, the house and the rings, as JPEG. */
+  async function googleFloodPics(saved) {
+    var key = getPref('googleKey'), d = saved.data;
+    if (!key || !d || !d.location || !d.flood) return [];
+    var lat = d.location.lat, lng = d.location.lng, z = 17, w = 640, h = 480;   // about 470 x 350 m, so the 150 m ring fits
+    var base = await net({ url: 'https://maps.googleapis.com/maps/api/staticmap?center=' + lat.toFixed(6) + ',' + lng.toFixed(6) + '&zoom=' + z + '&size=' + w + 'x' + h + '&scale=2&maptype=hybrid&key=' + encodeURIComponent(key), binary: true, headers: { Referer: 'https://appassets.androidplatform.net/' } });
+    if (base.status !== 200 || !base.base64) throw new Error('Google static map: ' + base.status + ' ' + String(base.body || '').slice(0, 120));
+    var baseImg = await loadImage('data:' + (base.type || 'image/png').split(';')[0] + ';base64,' + base.base64);
+    var box = Checks.staticBox(lat, lng, z, w, h), mPerPx = box.res * Math.cos(lat * Math.PI / 180) / 2;
+    var out = [];
+    for (var i = 0; i < 2; i++) {
+      var f = i === 0 ? d.flood.rivers : d.flood.surface, src = i === 0 ? Checks.EA.rivers : Checks.EA.surface;
+      if (!f) continue;
+      var c = document.createElement('canvas'), g = c.getContext('2d');
+      c.width = w * 2; c.height = h * 2;
+      g.drawImage(baseImg, 0, 0, c.width, c.height);
+      try {
+        var ov = await net({ url: Checks.wmsBox(src, box, w * 2, h * 2), binary: true });
+        if (ov.status === 200 && ov.base64) { g.globalAlpha = 0.72; g.drawImage(await loadImage('data:image/png;base64,' + ov.base64), 0, 0, c.width, c.height); g.globalAlpha = 1; }
+      } catch (e) { /* the base map with the house is still useful */ }
+      var cx = c.width / 2, cy = c.height / 2;
+      g.lineWidth = 3; g.strokeStyle = '#FFFFFF'; g.beginPath(); g.arc(cx, cy, 50 / mPerPx, 0, 2 * Math.PI); g.stroke();
+      g.strokeStyle = '#FACC15'; g.lineWidth = 2.5; g.beginPath(); g.arc(cx, cy, 150 / mPerPx, 0, 2 * Math.PI); g.stroke();
+      g.fillStyle = '#E0313B'; g.strokeStyle = '#FFFFFF'; g.lineWidth = 4; g.beginPath(); g.arc(cx, cy, 11, 0, 2 * Math.PI); g.fill(); g.stroke();
+      out.push({ wide: true, label: f.source + ': ' + f.band + ' at the house; nearest mapped flood area ' + (f.map && f.map.nearestM != null ? f.map.nearestM + ' m' : 'not within 150 m') + '. White ring 50 m, yellow ring 150 m.', data: c.toDataURL('image/jpeg', 0.88) });
+    }
+    return out;
+  }
 
   /** The buyer's photo, floor plan and EPC screenshots of a saved check, as data addresses. */
   function picturesOf(saved) {
@@ -601,6 +661,7 @@
     }
 
     if (d.epc) h += epcHtml(d.epc);
+    else if (steps.epc && steps.epc.state === 'fail') h += '<h3>EPC (government register)</h3><p class="small" style="color:var(--bad)">The lookup failed. Send this to Claude:</p><pre class="small" style="white-space:pre-wrap;word-break:break-all;background:#0E1525;padding:8px;border-radius:8px">' + esc(steps.epc.text) + '</pre>';
     if (d.designations) {
       var des = function (e) { return '<li>' + esc(e.label) + (e.name ? ': ' + esc(e.name) : '') + (e.distanceM != null ? ' <span class="src">' + e.distanceM + ' m</span>' : '') + (e['documentation-url'] ? ' <a href="' + esc(e['documentation-url']) + '">details</a>' : '') + '</li>'; };
       h += '<h3>Designations at the house</h3>' + (d.designations.here.length ? '<ul class="find">' + list(d.designations.here, des) + '</ul>' : '<p class="small muted">None found (coverage varies by council).</p>');
@@ -685,7 +746,9 @@
 
   async function savePdf(saved) {
     var pics = picturesOf(saved), fl = saved.data && saved.data.flood;
-    pics.flood = fl ? (await Promise.all([fl.rivers, fl.surface].filter(function (f) { return f && f.image; }).map(floodJpeg))).filter(Boolean) : [];
+    pics.flood = [];
+    try { pics.flood = await googleFloodPics(saved); } catch (e) { toast('The Google map could not be added to the PDF (' + (e.message || e) + '). Using the plain flood maps.', 5000); }
+    if (!pics.flood.length && fl) pics.flood = (await Promise.all([fl.rivers, fl.surface].filter(function (f) { return f && f.image; }).map(floodJpeg))).filter(Boolean);
     var meta = {
       address: saved.address, date: niceDate(saved.created), model: saved.model ? modelName(saved.model) : '', pictures: pics,
       sources: [
@@ -738,6 +801,7 @@
     $$('[data-show]').forEach(function (b) { $('#' + b.getAttribute('data-show')).type = 'password'; b.textContent = 'Show'; });
     $('#sCriteria').value = getPref('criteria');
     $('#sEpcKey').value = getPref('epcKey');
+    $('#sGoogleKey').value = getPref('googleKey');
     renderProviders();
     renderModels();
     var v = ''; try { v = A && A.version ? A.version() : 'browser'; } catch (e) { v = '?'; }
@@ -768,6 +832,13 @@
   });
   $('#sGemClear').addEventListener('click', function () { $('#sGemKey').value = ''; setPref('geminiKey', ''); toast('Key removed.'); });
   $('#sCriteria').addEventListener('change', function () { setPref('criteria', $('#sCriteria').value.trim()); toast('Saved.'); });
+  $('#sGoogleSave').addEventListener('click', function () {
+    var k = $('#sGoogleKey').value.trim();
+    if (k && !/^(AIza[0-9A-Za-z_-]{20,}|AQ\.[0-9A-Za-z_.-]{20,})$/.test(k)) { toast('That does not look like a Google key (they start with AIza).'); return; }
+    setPref('googleKey', k);
+    toast(k ? 'Google Maps key saved.' : 'Key removed.');
+  });
+  $('#sGoogleClear').addEventListener('click', function () { $('#sGoogleKey').value = ''; setPref('googleKey', ''); toast('Key removed.'); });
   $('#sEpcSave').addEventListener('click', function () {
     var k = $('#sEpcKey').value.trim().replace(/^Bearer\s+/i, '');
     if (k && (k.length < 16 || /\s/.test(k))) { toast('That does not look like an EPC key.'); return; }

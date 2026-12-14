@@ -472,3 +472,42 @@ test('EPC from the government register: found, matched, read, and shown', async 
   assert.ok(pdf.includes('(Energy performance \\(EPC\\))') && pdf.includes('(71 C)') && pdf.includes('(84 B)') && pdf.includes('(Cavity wall, as built, insulated \\(assumed\\))'));
   assert.ok(pdf.includes('/URI (https://find-energy-certificate.service.gov.uk/energy-certificate/0300-0000-0000-0004)'));
 });
+
+test('EPC: tries the likely request forms and says exactly what the register answered', async () => {
+  const seen = [];
+  const net404 = async (spec) => { seen.push(spec.url.replace('https://api.get-energy-performance-data.communities.gov.uk/api', '')); return { status: 404, body: '{"error":"Not Found"}' }; };
+  await assert.rejects(C.epcLookup(net404, 'T', 'OX5 3ET', { number: '4' }), (e) => /did not answer as expected: 404 \/domestic\/search\?postcode=OX5%203ET → \{"error":"Not Found"\}/.test(e.message) && e.tried.length === 4);
+  assert.deepEqual(seen, ['/domestic/search?postcode=OX5%203ET', '/domestic/search?postcode=OX53ET', '/domestic/search?postcodes=OX5%203ET', '/domestic/search?address=OX5%203ET']);
+  // second form works
+  let n = 0;
+  const net2 = async () => (++n === 1 ? { status: 400, body: 'bad postcode' } : ok({ data: [{ certificateNumber: '1', addressLine1: '4 Ingleby Paddocks', currentEnergyEfficiencyBand: 'C', registrationDate: '2021-01-01' }] }));
+  const e2 = await C.epcLookup(net2, 'T', 'OX5 3ET', { number: '4' });
+  assert.equal(e2.latest.band, 'C');
+  // records with no readable address are shown, not silently dropped
+  const e3 = await C.epcLookup(async () => ok({ data: [{ uprn: 1, rating: 'C' }] }), 'T', 'OX5 3ET', { number: '4' });
+  assert.match(e3.raw, /Address not found in/);
+});
+
+test('flood layers line up with Google maps (Web Mercator)', () => {
+  const m = C.merc(0, 0);
+  assert.ok(Math.abs(m.x) < 1e-6 && Math.abs(m.y) < 1e-6);
+  const t = C.tileBox(0, 0, 0);
+  assert.ok(Math.abs(t.minx + 20037508.34) < 1 && Math.abs(t.maxy - 20037508.34) < 1);
+  // tile containing the house at zoom 17 contains its Mercator point
+  const lat = 51.857, lng = -1.306, z = 17, n = 2 ** z;
+  const x = Math.floor((lng + 180) / 360 * n), y = Math.floor((1 - Math.log(Math.tan(lat * Math.PI / 180) + 1 / Math.cos(lat * Math.PI / 180)) / Math.PI) / 2 * n);
+  const b = C.tileBox(x, y, z), p = C.merc(lat, lng);
+  assert.ok(p.x >= b.minx && p.x <= b.maxx && p.y >= b.miny && p.y <= b.maxy);
+  // a 640 px wide static map at zoom 17 is about 760 m across at this latitude
+  const s = C.staticBox(lat, lng, 17, 640, 400);
+  const widthM = (s.maxx - s.minx) * Math.cos(lat * Math.PI / 180);
+  assert.ok(widthM > 440 && widthM < 500, String(widthM));
+  const back = C.unmerc(p.x, p.y);
+  assert.ok(Math.abs(back.lat - lat) < 1e-9 && Math.abs(back.lng - lng) < 1e-9);
+  const u = C.wmsBox(C.EA.surface, s, 1280, 960);
+  assert.match(u, /request=GetMap&layers=rofsw&styles=&crs=CRS:84&bbox=[^&]+&width=1280&height=960&format=image\/png&transparent=true$/);
+  const bb = /bbox=([^&]+)/.exec(u)[1].split(',').map(Number);
+  assert.ok(bb[0] < lng && bb[2] > lng && bb[1] < lat && bb[3] > lat);
+  assert.ok(Math.abs((bb[0] + bb[2]) / 2 - lng) < 1e-6 && Math.abs((bb[1] + bb[3]) / 2 - lat) < 1e-4);
+  assert.match(C.legendUrl(C.EA.rivers), /request=GetLegendGraphic&format=image\/png&layer=rofrs_4band$/);
+});

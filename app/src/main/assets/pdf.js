@@ -388,7 +388,7 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
     var bin = atob(m[1]), size = jpegSize(bin);
     if (!size || !size.w || !size.h) return;
     var k = Math.min(maxW / size.w, maxH / size.h), w = size.w * k, h = size.h * k;
-    var extra = caption ? 26 : 10, room = H - 48 - this.y - extra;
+    var extra = caption ? 16 + 10 * Math.ceil(caption.length * 3.9 / (W - 2 * M)) : 10, room = H - 48 - this.y - extra;
     if (h > room) {
       if (room > 0.7 * h) { k = room / size.h; w = size.w * k; h = room; }
       else { this.newPage(); room = H - 48 - this.y - extra; if (h > room) { k = room / size.h; w = size.w * k; h = room; } }
@@ -538,7 +538,9 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
     if (f) {
       d.heading('Flood risk (Environment Agency)', BLUE);
       var maps = (pics && pics.flood) || [];
-      if (maps.length) {
+      if (maps.length && maps[0].wide) {
+        maps.forEach(function (m) { d.picture(m.data, W - 2 * M, 320, m.label + ' Map data © Google; flood risk © Environment Agency.'); });
+      } else if (maps.length) {
         var mw = 200;
         d.need(mw + 30);
         maps.slice(0, 2).forEach(function (m, i) {
