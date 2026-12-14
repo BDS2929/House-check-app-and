@@ -79,9 +79,14 @@
     toast.timer = setTimeout(function () { t.classList.remove('on'); }, ms || 3200);
   }
   function openLink(url) { if (A && A.open) A.open(url); else window.open(url, '_blank'); }
+  function canBrowse() { return !!(A && A.browse); }
+  /** Opens a page in the app's browser (with capture buttons), or outside the app if that is not available. */
+  function browse(url) { if (canBrowse()) A.browse(url); else openLink(url); }
   document.addEventListener('click', function (e) {
     var a = e.target.closest && e.target.closest('a[href^="https://"]');
-    if (a && A && A.open) { e.preventDefault(); openLink(a.href); }
+    if (!a) return;
+    if (a.hasAttribute('data-browse')) { e.preventDefault(); browse(a.href); return; }
+    if (A && A.open) { e.preventDefault(); openLink(a.href); }
   });
 
   window.__insets = function (t, b, l, r) {
@@ -181,11 +186,29 @@
     var pc = Checks.normPostcode($('#fPostcode').value);
     var L = pc ? Checks.links(pc) : null;
     var set = function (k, html) { var el = $('[data-links="' + k + '"]'); if (el) el.innerHTML = html; };
-    set('listing', L ? '<a href="' + L.rightmoveSold + '">Rightmove sold prices for ' + esc(pc) + '</a>' : '<span class="small muted">Enter the postcode for quick links.</span>');
-    set('epc', L ? '<a href="' + L.epc + '">EPC register for ' + esc(pc) + '</a>' : '');
-    set('other', '<a href="https://check-long-term-flood-risk.service.gov.uk/postcode">EA long term flood risk</a>');
+    set('listing', L ? '<a href="' + L.rightmoveSold + '" data-browse>Rightmove sold prices for ' + esc(pc) + '</a>' : '<span class="small muted">Enter the postcode for quick links.</span>');
+    set('epc', L ? '<a href="' + L.epc + '" data-browse>EPC register for ' + esc(pc) + '</a>' : '');
+    set('other', '<a href="https://check-long-term-flood-risk.service.gov.uk/postcode" data-browse>EA long term flood risk</a>');
+    if (L) $('#epcSearch').href = L.epc;
+    var link = $('#fLink').value.trim();
+    $('#openListing').disabled = !/^https?:\/\//.test(link);
+    $('#openListing').textContent = /^https?:\/\//.test(link) ? 'Open the listing link' : 'Paste or share the listing link to open it';
   }
   $('#fPostcode').addEventListener('input', renderFormLinks);
+  $('#fLink').addEventListener('input', renderFormLinks);
+  $('#openListing').addEventListener('click', function () {
+    var link = ($('#fLink').value.match(/https?:\/\/\S+/) || [])[0];
+    if (link) browse(link);
+  });
+
+  /* A capture from the app's browser: the photo replaces the old one, the rest are added. */
+  window.__captured = function (kind, dataUrl) {
+    if (!input || KINDS.indexOf(kind) < 0) return;
+    if (kind === 'photo') input.images.photo = [{ data: dataUrl }];
+    else input.images[kind].push({ data: dataUrl });
+    renderThumbs();
+  };
+  window.__browserClosed = function () { renderThumbs(); };
   ['#fNumber', '#fName', '#fPostcode'].forEach(function (sel) { $(sel).addEventListener('input', function () { $('#formMsg').innerHTML = ''; }); });
 
   function renderThumbs() {
@@ -285,7 +308,7 @@
     if (!imgs.length && !text) return;
     if (!input || !$('#form').classList.contains('on')) openForm(null);
     var url = (/https?:\/\/\S+/.exec(text) || [])[0];
-    if (url) { input.link = url; $('#fLink').value = url; }
+    if (url) { input.link = url; $('#fLink').value = url; renderFormLinks(); }
     else if (text && !imgs.length) { $('#fNotes').value = ($('#fNotes').value ? $('#fNotes').value + '\n' : '') + text; }
     if (!imgs.length) { toast(url ? 'Listing link added.' : 'Text added to your notes.'); return; }
     sheet('<h2 style="margin:0">' + imgs.length + ' screenshot' + (imgs.length > 1 ? 's' : '') + ' received</h2><p class="muted small" style="margin:6px 0 0">What do they show?</p>' +
@@ -306,7 +329,7 @@
   /* ------------------------------------------------------------------ running a check */
 
   var STEP_LABELS = {
-    postcode: 'Postcode', sales: 'Sale history', planning: 'Planning applications', designations: 'Designations',
+    postcode: 'Postcode', sales: 'Sale history', epc: 'EPC (government register)', planning: 'Planning applications', designations: 'Designations',
     flood: 'Flood risk', landfill: 'Historic landfill', ai: 'Writing the report'
   };
 
@@ -344,7 +367,8 @@
     if (!input.house.number && !input.house.name) { msg.innerHTML = '<div class="err">Enter the house number or its name.</div>'; return; }
     msg.innerHTML = '';
     var key = aiKey();
-    $('#steps').innerHTML = Object.keys(STEP_LABELS).filter(function (k) { return k !== 'ai' || key; }).map(function (k) {
+    var epcKey = getPref('epcKey');
+    $('#steps').innerHTML = Object.keys(STEP_LABELS).filter(function (k) { return (k !== 'ai' || key) && (k !== 'epc' || epcKey); }).map(function (k) {
       return '<li id="st-' + k + '"><span class="ic"></span><div><div class="lbl">' + STEP_LABELS[k] + '</div><div class="txt"></div></div></li>';
     }).join('');
     $('#runAddr').textContent = addressOf(input);
@@ -355,7 +379,7 @@
     var data = null, result = null, aiError = '';
     // Progress: the data checks take the first 38% (40% before the AI), the AI the rest
     var dataEnd = key ? 38 : 100, pct = 0, lastSent = -1, lastTime = 0, label = 'Starting…';
-    var WEIGHT = { postcode: 4, sales: 14, planning: 24, designations: 29, flood: 35, landfill: 38 };
+    var WEIGHT = { postcode: 4, sales: 12, epc: 16, planning: 24, designations: 29, flood: 35, landfill: 38 };
     function setPct(n, text) {
       pct = Math.max(pct, Math.min(100, Math.round(n)));
       if (text) label = text;
@@ -374,7 +398,7 @@
       else if (WEIGHT[id]) setPct(WEIGHT[id] * dataEnd / 38);
     }
     try {
-      data = await Checks.runAll({ house: input.house, postcode: input.postcode }, { net: net, readPixels: readPixels, onStep: onStep });
+      data = await Checks.runAll({ house: input.house, postcode: input.postcode }, { net: net, readPixels: readPixels, onStep: onStep, epcKey: epcKey });
       if (!data.location) throw new Error((data.steps.postcode && data.steps.postcode.text) || 'The postcode could not be found.');
       if (key) {
         setStep('ai', 'run', 'Preparing the screenshots…');
@@ -576,6 +600,7 @@
       h += '<h3>Larger developments within 2 km (8 years)</h3>' + ((d.planning.major || []).length ? list(d.planning.major.slice(0, 25), app) : '<p class="small muted">' + (d.planning.majorError ? 'Not available.' : 'None found.') + '</p>');
     }
 
+    if (d.epc) h += epcHtml(d.epc);
     if (d.designations) {
       var des = function (e) { return '<li>' + esc(e.label) + (e.name ? ': ' + esc(e.name) : '') + (e.distanceM != null ? ' <span class="src">' + e.distanceM + ' m</span>' : '') + (e['documentation-url'] ? ' <a href="' + esc(e['documentation-url']) + '">details</a>' : '') + '</li>'; };
       h += '<h3>Designations at the house</h3>' + (d.designations.here.length ? '<ul class="find">' + list(d.designations.here, des) + '</ul>' : '<p class="small muted">None found (coverage varies by council).</p>');
@@ -602,6 +627,25 @@
     }
     h += '<p class="src" style="margin-top:10px">Contains HM Land Registry data © Crown copyright and database right ' + new Date().getFullYear() + ', OGL v3.0. Planning data from PlanIt and planning.data.gov.uk. Flood and landfill data © Environment Agency.</p>';
     return h + '</div></details>';
+  }
+
+  var EPC_COLOURS = { A: '#008054', B: '#19b459', C: '#8dce46', D: '#ffd500', E: '#fcaa65', F: '#ef8023', G: '#e9153b' };
+  /** The EPC as found on the government register: a rating chart like the certificate's, and the main features. */
+  function epcHtml(e) {
+    var h = '<h3>EPC (government register)</h3>';
+    if (e.raw) return h + '<p class="small" style="color:var(--bad)">The register answered in a way the app does not understand yet. Send this to Claude:</p><pre class="small" style="white-space:pre-wrap;word-break:break-all;background:#0E1525;padding:8px;border-radius:8px">' + esc(e.raw) + '</pre>';
+    var c = e.latest;
+    if (!c) return h + '<p class="small muted">No certificate matched this house (' + e.count + ' found in the postcode). Check the register link below.</p>';
+    h += '<div class="epc">' + 'ABCDEFG'.split('').map(function (b, i) {
+      var cur = c.band === b, pot = c.potentialBand === b;
+      return '<div class="er"><span class="eb" style="width:' + (34 + i * 9) + '%;background:' + EPC_COLOURS[b] + '">' + b + '</span>' +
+        (cur ? '<span class="ea">Now ' + (c.score != null ? c.score : b) + '</span>' : '') + (pot ? '<span class="ea pot">Could be ' + (c.potentialScore != null ? c.potentialScore : b) + '</span>' : '') + '</div>';
+    }).join('') + '</div>';
+    var rows = [['Certificate date', c.date && niceDate(c.date)], ['Floor area', c.floorArea && c.floorArea + ' m²'], ['Property', [c.builtForm, c.propertyType].filter(Boolean).join(' ')], ['Built', c.ageBand],
+      ['Walls', c.walls], ['Roof', c.roof], ['Floor', c.floor], ['Windows', c.windows], ['Heating', c.heating], ['Fuel', c.fuel], ['Hot water', c.hotWater], ['Habitable rooms', c.rooms]].filter(function (r) { return r[1]; });
+    h += '<table class="t">' + rows.map(function (r) { return '<tr><td>' + r[0] + '</td><td>' + esc(r[1]) + '</td></tr>'; }).join('') + '</table>';
+    if (c.url) h += '<p class="small" style="margin:6px 0 0"><a href="' + esc(c.url) + '">Open the certificate on GOV.UK</a>' + (e.house.length > 1 ? ' · ' + e.house.length + ' certificates for this house' : '') + '</p>';
+    return h;
   }
 
   async function rewrite(saved) {
@@ -693,6 +737,7 @@
     $('#sGemKey').value = getPref('geminiKey');
     $$('[data-show]').forEach(function (b) { $('#' + b.getAttribute('data-show')).type = 'password'; b.textContent = 'Show'; });
     $('#sCriteria').value = getPref('criteria');
+    $('#sEpcKey').value = getPref('epcKey');
     renderProviders();
     renderModels();
     var v = ''; try { v = A && A.version ? A.version() : 'browser'; } catch (e) { v = '?'; }
@@ -723,6 +768,13 @@
   });
   $('#sGemClear').addEventListener('click', function () { $('#sGemKey').value = ''; setPref('geminiKey', ''); toast('Key removed.'); });
   $('#sCriteria').addEventListener('change', function () { setPref('criteria', $('#sCriteria').value.trim()); toast('Saved.'); });
+  $('#sEpcSave').addEventListener('click', function () {
+    var k = $('#sEpcKey').value.trim().replace(/^Bearer\s+/i, '');
+    if (k && (k.length < 16 || /\s/.test(k))) { toast('That does not look like an EPC key.'); return; }
+    setPref('epcKey', k);
+    toast(k ? 'EPC key saved: the next check will look up the certificate.' : 'Key removed.');
+  });
+  $('#sEpcClear').addEventListener('click', function () { $('#sEpcKey').value = ''; setPref('epcKey', ''); toast('Key removed.'); });
   $('#sUpdate').addEventListener('click', function () { if (A && A.checkUpdate) A.checkUpdate(); });
 
   /* ------------------------------------------------------------------ start */

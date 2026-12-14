@@ -142,6 +142,19 @@
       if (p.council) out.push('Council: ' + p.council);
     } else out.push('PLANNING: not available (check failed)');
 
+    var e = data.epc;
+    if (e) {
+      out.push('');
+      if (e.raw) out.push('EPC (government register): the answer could not be read');
+      else if (!e.latest) out.push('EPC (government register): no certificate matched this house (' + e.count + ' in the postcode)');
+      else {
+        var c = e.latest;
+        out.push('EPC FOR THIS HOUSE (government register, certificate ' + c.certificate + ', ' + c.date + '): rated ' + c.band + (c.score != null ? ' (' + c.score + ')' : '') + ', potential ' + c.potentialBand + (c.potentialScore != null ? ' (' + c.potentialScore + ')' : '') + (c.floorArea ? ', total floor area ' + c.floorArea + ' m2' : ''));
+        out.push('EPC DETAILS: ' + cut(Object.keys(c.details).map(function (k) { return k + ': ' + c.details[k]; }).join('; '), 3500));
+        if (e.house.length > 1) out.push('EARLIER EPCs FOR THIS HOUSE: ' + e.house.slice(1).map(function (x) { return x.date + ' ' + x.band + (x.score != null ? ' (' + x.score + ')' : ''); }).join('; '));
+      }
+    }
+
     var d = data.designations;
     out.push('');
     if (d) {

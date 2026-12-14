@@ -401,7 +401,41 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
     this.y += 6;
   };
 
-  var STEP = { postcode: 'Postcode', sales: 'Sale history', planning: 'Planning applications', designations: 'Designations', flood: 'Flood risk', landfill: 'Historic landfill' };
+  var STEP = { postcode: 'Postcode', sales: 'Sale history', epc: 'EPC', planning: 'Planning applications', designations: 'Designations', flood: 'Flood risk', landfill: 'Historic landfill' };
+  var EPC_COL = { A: '#008054', B: '#19B459', C: '#8DCE46', D: '#FFD500', E: '#FCAA65', F: '#EF8023', G: '#E9153B' };
+
+  /* An EPC rating chart like the certificate's: bands A to G, with the current and potential ratings. */
+  Doc.prototype.epcChart = function (c) {
+    var p = this.pdf, rowH = 15, top, self = this;
+    this.need(7 * rowH + 24);
+    top = this.y;
+    p.text('NOW', M + 330, top - 2, { size: 7, bold: true, color: GREY, align: 'center' });
+    p.text('COULD BE', M + 410, top - 2, { size: 7, bold: true, color: GREY, align: 'center' });
+    'ABCDEFG'.split('').forEach(function (b, i) {
+      var y = top + 6 + i * rowH, w = 70 + i * 26;
+      p.rect(M, y, w, rowH - 3, { fill: EPC_COL[b], r: 2 });
+      p.text(b, M + w - 12, y + 9.5, { size: 9.5, bold: true, color: '#FFFFFF' });
+      var label = function (x, txt, solid) {
+        p.rect(x - 30, y - 0.5, 60, rowH - 2, solid ? { fill: EPC_COL[b], r: 3 } : { stroke: EPC_COL[b], lw: 1.2, r: 3 });
+        p.text(txt, x, y + 9.5, { size: 9, bold: true, color: solid ? '#FFFFFF' : INK, align: 'center' });
+      };
+      if (c.band === b) label(M + 330, (c.score != null ? c.score + ' ' : '') + b, true);
+      if (c.potentialBand === b) label(M + 410, (c.potentialScore != null ? c.potentialScore + ' ' : '') + b, false);
+    });
+    this.y = top + 6 + 7 * rowH + 10;
+  };
+
+  Doc.prototype.epcSection = function (e) {
+    if (e.raw) { this.para('The EPC register answered in a way the app could not read.', { size: 9, color: BAD }); return; }
+    var c = e.latest;
+    if (!c) { this.para('No certificate on the government register matched this house (' + e.count + ' in the postcode).', { size: 9, color: GREY }); return; }
+    this.epcChart(c);
+    var rows = [['Certificate date', c.date && day(c.date)], ['Total floor area', c.floorArea && c.floorArea + ' m²'], ['Property', [c.builtForm, c.propertyType].filter(Boolean).join(' ')], ['Built', c.ageBand],
+      ['Walls', c.walls], ['Roof', c.roof], ['Floor', c.floor], ['Windows', c.windows], ['Heating', c.heating], ['Main fuel', c.fuel], ['Hot water', c.hotWater], ['Habitable rooms', c.rooms]]
+      .filter(function (r) { return r[1]; }).map(function (r) { return [{ text: r[0], color: GREY }, r[1]]; });
+    if (c.url) rows.push([{ text: 'Certificate', color: GREY }, { text: c.certificate + ' (open on GOV.UK)', link: c.url }]);
+    this.table([{ title: 'Feature', w: 0.3 }, { title: 'From the certificate', w: 0.7 }], rows);
+  };
   var BAND = { 'High': 4, 'Medium': 3, 'Low': 2, 'Very low': 1, 'Very low or none': 0 };
 
   /* The six "at a glance" tiles from the data. */
@@ -414,10 +448,16 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
       var last = s.house[0], first = s.house[s.house.length - 1];
       out.push({ label: 'Last sold', value: money(last.price), sub: day(last.date) + ' · ' + (s.house.length > 1 ? s.house.length + ' sales since ' + first.date.slice(0, 4) + ' (first ' + money(first.price) + ')' : 'the only sale on record'), color: BLUE });
     } else out.push({ label: 'Last sold', value: 'No sale found', sub: 'No Land Registry sale matched this house since 1995', color: NONE });
-    if (!s) out.push(notChecked('Prices nearby'));
+    if (s && s.byType.length && out[0].sub) { var t = s.byType[0]; out[0].sub += ' · nearby ' + t.type.toLowerCase() + ' median ' + money(t.median); }
+    var e = data.epc;
+    if (e && e.latest) {
+      var c = e.latest, good = 'ABC'.indexOf(c.band) >= 0;
+      out.push({ label: 'EPC', value: (c.band || '?') + (c.score != null ? ' (' + c.score + ')' : '') + (c.potentialBand ? ', could be ' + c.potentialBand : ''), sub: [c.date && 'Certificate ' + c.date.slice(0, 4), c.floorArea && c.floorArea + ' m²', cap(c.heating, 40)].filter(Boolean).join(' · '), color: good ? GOOD : 'DE'.indexOf(c.band) >= 0 ? WARN : BAD });
+    } else if (e) out.push({ label: 'EPC', value: e.raw ? 'Not read' : 'Not found', sub: e.raw ? 'The register answer could not be read' : 'No certificate matched this house', color: NONE });
+    else if (!s) out.push(notChecked('Prices nearby'));
     else if (s.byType.length) {
-      var t = s.byType[0];
-      out.push({ label: 'Prices nearby', value: money(t.median), sub: 'Median of ' + t.count + ' ' + t.type.toLowerCase() + ' sale' + (t.count > 1 ? 's' : '') + ' within about 1 km, last 3 years', color: BLUE });
+      var t2 = s.byType[0];
+      out.push({ label: 'Prices nearby', value: money(t2.median), sub: 'Median of ' + t2.count + ' ' + t2.type.toLowerCase() + ' sale' + (t2.count > 1 ? 's' : '') + ' within about 1 km, last 3 years', color: BLUE });
     } else out.push({ label: 'Prices nearby', value: 'Not available', sub: s.nearError ? cap(s.nearError, 70) : 'No nearby sales found', color: NONE });
     var pl = data.planning;
     if (!pl) out.push(notChecked('Planning'));
@@ -469,6 +509,8 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
         s.byType.map(function (t) { return [t.type, String(t.count), { text: money(t.median), bold: true }, money(t.min) + ' to ' + money(t.max)]; }));
       else d.para('Not available' + (s.nearError ? ': ' + s.nearError : '.'), { color: GREY, size: 9 });
     }
+
+    if (data.epc) { d.heading('Energy performance (EPC)', BLUE); d.epcSection(data.epc); }
 
     var pl = data.planning;
     if (pl) {
@@ -603,6 +645,7 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
             r.rooms.map(function (x) { return [{ text: x.room, bold: true }, x.size || '', x.area_m2 != null ? x.area_m2 + ' m²' : '', { text: x.note || '', color: GREY }]; }));
         }
         if (s.title === 'Layout and floor plan') (pics.floorplan || []).forEach(function (u, i, a) { d.picture(u, W - 2 * M, 560, 'Floor plan, from your screenshot' + (a.length > 1 ? ' (' + (i + 1) + ' of ' + a.length + ')' : '')); });
+        if (s.title === 'Energy and construction' && data && data.epc && data.epc.latest) { d.y += 4; d.epcChart(data.epc.latest); }
         if (s.title === 'Energy and construction') (pics.epc || []).forEach(function (u, i, a) { d.picture(u, W - 2 * M, 560, 'EPC, from your screenshot' + (a.length > 1 ? ' (' + (i + 1) + ' of ' + a.length + ')' : '')); });
       });
 

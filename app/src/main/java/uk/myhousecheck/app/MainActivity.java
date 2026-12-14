@@ -68,6 +68,9 @@ public class MainActivity extends Activity {
     private final ExecutorService executor = Executors.newFixedThreadPool(6);
     private final Handler main = new Handler(Looper.getMainLooper());
     private volatile String insetsJson = "{}";
+    private int barTopPx = 0, barBottomPx = 0;
+    // The in-app browser for listings and the EPC register
+    private Browser browser;
 
     // Screenshots chosen in the page
     private ValueCallback<Uri[]> filesCallback;
@@ -147,6 +150,17 @@ public class MainActivity extends Activity {
             });
             web.addJavascriptInterface(new Bridge(), "Android");
             root.addView(web, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            browser = new Browser(this, root, new Browser.Sink() {
+                @Override
+                public void captured(String kind, String dataUrl) {
+                    js("window.__captured && window.__captured(" + JSONObject.quote(kind) + "," + JSONObject.quote(dataUrl) + ")");
+                }
+
+                @Override
+                public void closed() {
+                    js("window.__browserClosed && window.__browserClosed()");
+                }
+            });
             setContentView(root);
             setUpEdgeToEdge();
             if (Build.VERSION.SDK_INT >= 33) BackApi33.register(this);
@@ -249,6 +263,8 @@ public class MainActivity extends Activity {
                 bottom = stable;
             }
         }
+        barTopPx = top;
+        barBottomPx = bottom;
         // With the keyboard up, the web screen shrinks so text boxes can scroll into view.
         if (web != null) {
             FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) web.getLayoutParams();
@@ -287,6 +303,10 @@ public class MainActivity extends Activity {
     }
 
     void handleBack() {
+        if (browser != null && browser.isOpen()) {
+            browser.back();
+            return;
+        }
         final WebView w = web;
         if (w == null) { finish(); return; }
         try {
@@ -666,6 +686,15 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void bgFail(String text) {
             ReportService.finish(getApplicationContext(), null, "House check stopped", text, !resumed);
+        }
+
+        /** Opens a page (listing, agent's site, EPC register) in the in-app browser with capture buttons. */
+        @JavascriptInterface
+        public void browse(final String url) {
+            if (url == null || !(url.startsWith("https://") || url.startsWith("http://"))) return;
+            runOnUiThread(() -> {
+                if (browser != null) browser.open(url, barTopPx, barBottomPx);
+            });
         }
 
         /** The report id from a tapped notification, once. */

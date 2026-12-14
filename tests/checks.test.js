@@ -439,3 +439,36 @@ test('Gemini thinking: streamed when possible, left out if not known, and the ba
   assert.ok(w(60, 0, 6000) > w(60, 0, 0));
   assert.ok(w(60, 13000, 6000) > w(60, 0, 8000));
 });
+
+test('EPC from the government register: found, matched, read, and shown', async () => {
+  const rec = (n, date, band, score) => ({ certificateNumber: '0300-0000-0000-000' + n, addressLine1: n + ' Ingleby Paddocks', addressLine2: 'Enslow', postcode: 'OX5 3ET',
+    currentEnergyEfficiencyBand: band, currentEnergyEfficiency: score, potentialEnergyEfficiencyBand: 'B', potentialEnergyEfficiency: 84, registrationDate: date, totalFloorArea: 182 });
+  const calls = [];
+  const net = async (spec) => {
+    calls.push(spec);
+    assert.equal(spec.headers.Authorization, 'Bearer TOKEN123');
+    if (/domestic\/search\?postcode=OX5%203ET$/.test(spec.url)) return ok({ data: { assessments: [rec(4, '2012-05-01', 'D', 60), rec(4, '2021-04-12', 'C', 71), rec(2, '2020-01-01', 'C', 70)] } });
+    if (/certificate\?certificate_number=0300-0000-0000-0004$/.test(spec.url)) return ok({ data: Object.assign(rec(4, '2021-04-12', 'C', 71), { wallsDescription: 'Cavity wall, as built, insulated (assumed)', mainheatDescription: 'Boiler and radiators, LPG', mainFuel: 'LPG' }) });
+    return { status: 404, body: '' };
+  };
+  const e = await C.epcLookup(net, 'TOKEN123', 'ox5 3et', { number: '4', street: 'Ingleby Paddocks' });
+  assert.equal(e.count, 3);
+  assert.equal(e.house.length, 2);
+  assert.equal(e.latest.date, '2021-04-12');
+  assert.equal(e.latest.band, 'C');
+  assert.equal(e.latest.walls, 'Cavity wall, as built, insulated (assumed)');
+  assert.equal(e.latest.url, 'https://find-energy-certificate.service.gov.uk/energy-certificate/0300-0000-0000-0004');
+  // older-style field names work too
+  const old = C.cleanEpc({ 'lmk-key': 'abc', address1: '4 Ingleby Paddocks', 'current-energy-rating': 'E', 'current-energy-efficiency': '45', 'lodgement-date': '2015-03-03', 'total-floor-area': '120.5', 'walls-description': 'Solid brick' });
+  assert.deepEqual([old.band, old.score, old.date, old.floorArea, old.walls], ['E', 45, '2015-03-03', 120.5, 'Solid brick']);
+  // an answer it cannot read is kept to show, not hidden
+  const odd = await C.epcLookup(async () => ok({ message: 'something new' }), 'T', 'OX5 3ET', { number: '4' });
+  assert.match(odd.raw, /something new/);
+  await assert.rejects(C.epcLookup(async () => ({ status: 401, body: '' }), 'T', 'OX5 3ET', { number: '4' }), /EPC key was not accepted/);
+  // in the AI request and the PDF
+  const data = { postcode: 'OX5 3ET', checkedAt: '2026-12-14T10:00:00Z', location: { lat: 51.85, lng: -1.3 }, steps: {}, epc: e };
+  assert.match(AI.compactData(data, { house: { number: '4' }, postcode: 'OX5 3ET' }), /EPC FOR THIS HOUSE \(government register, certificate 0300-0000-0000-0004, 2021-04-12\): rated C \(71\), potential B \(84\), total floor area 182 m2/);
+  const pdf = Buffer.from(P.housePdf(null, { address: 'x', date: 'd' }, data), 'base64').toString('binary');
+  assert.ok(pdf.includes('(Energy performance \\(EPC\\))') && pdf.includes('(71 C)') && pdf.includes('(84 B)') && pdf.includes('(Cavity wall, as built, insulated \\(assumed\\))'));
+  assert.ok(pdf.includes('/URI (https://find-energy-certificate.service.gov.uk/energy-certificate/0300-0000-0000-0004)'));
+});

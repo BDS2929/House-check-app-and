@@ -504,6 +504,110 @@
     }).sort(function (a, b) { return (a.distanceM == null ? 9e9 : a.distanceM) - (b.distanceM == null ? 9e9 : b.distanceM); });
   }
 
+  /* ------------------------------------------------------------------ 7. EPC (government data service) */
+
+  var EPC_API = 'https://api.get-energy-performance-data.communities.gov.uk/api';
+  function nk(k) { return String(k).toLowerCase().replace(/[^a-z0-9]/g, ''); }
+
+  /** The first value whose key (ignoring case and punctuation) is one of the names. */
+  function pick(rec, names) {
+    var keys = Object.keys(rec || {}), want = names.map(nk);
+    for (var i = 0; i < want.length; i++) {
+      for (var j = 0; j < keys.length; j++) {
+        if (nk(keys[j]) === want[i]) { var v = rec[keys[j]]; if (v !== null && v !== '' && typeof v !== 'object') return v; }
+      }
+    }
+    return '';
+  }
+
+  /** The list of certificates in an answer, whatever it is wrapped in. */
+  function epcRecords(j) {
+    if (Array.isArray(j)) return j;
+    if (!j || typeof j !== 'object') return [];
+    var keys = ['data', 'rows', 'results', 'certificates', 'items', 'assessments', 'content'];
+    for (var i = 0; i < keys.length; i++) {
+      var v = j[keys[i]];
+      if (Array.isArray(v)) return v;
+      if (v && typeof v === 'object') { var inner = epcRecords(v); if (inner.length) return inner; }
+    }
+    var arrays = Object.keys(j).map(function (k) { return j[k]; }).filter(function (v) { return Array.isArray(v) && v.length && typeof v[0] === 'object'; });
+    return arrays[0] || [];
+  }
+
+  /** A certificate record in plain fields (and all its simple values, for the AI). */
+  function cleanEpc(r) {
+    var flat = {};
+    (function walk(o, prefix) {
+      Object.keys(o || {}).forEach(function (k) {
+        var v = o[k];
+        if (v === null || v === '') return;
+        if (typeof v === 'object' && !Array.isArray(v)) walk(v, prefix + k + '.');
+        else if (Array.isArray(v)) { if (v.length && typeof v[0] !== 'object') flat[prefix + k] = v.join(', '); }
+        else flat[prefix + k] = v;
+      });
+    })(r, '');
+    var line = [pick(flat, ['address', 'addressLine1', 'address1', 'address.addressLine1']), pick(flat, ['addressLine2', 'address2', 'address.addressLine2']), pick(flat, ['addressLine3', 'address3', 'address.addressLine3'])].filter(Boolean).join(', ');
+    var cert = String(pick(flat, ['certificateNumber', 'rrn', 'lmkKey', 'certificateId', 'reportReferenceNumber']) || '');
+    var score = parseInt(pick(flat, ['currentEnergyEfficiency', 'currentEnergyEfficiencyRating', 'currentEnergyEfficiencyScore', 'energyEfficiencyRating', 'currentSapScore', 'sapScore']), 10);
+    var pscore = parseInt(pick(flat, ['potentialEnergyEfficiency', 'potentialEnergyEfficiencyRating', 'potentialEnergyEfficiencyScore', 'potentialSapScore']), 10);
+    var band = String(pick(flat, ['currentEnergyEfficiencyBand', 'currentEnergyRating', 'currentEnergyBand', 'energyRating', 'currentBand', 'energyBand', 'rating']) || '').toUpperCase().slice(0, 1);
+    var pband = String(pick(flat, ['potentialEnergyEfficiencyBand', 'potentialEnergyRating', 'potentialEnergyBand', 'potentialBand']) || '').toUpperCase().slice(0, 1);
+    var area = parseFloat(pick(flat, ['totalFloorArea', 'floorArea', 'totalFloorAreaM2']));
+    var details = {};
+    Object.keys(flat).forEach(function (k) { var v = String(flat[k]); if (v.length < 220) details[k] = v; });
+    return {
+      address: line, postcode: String(pick(flat, ['postcode', 'address.postcode']) || ''), certificate: cert,
+      band: /^[A-G]$/.test(band) ? band : bandOf(score), score: isNaN(score) ? null : score,
+      potentialBand: /^[A-G]$/.test(pband) ? pband : bandOf(pscore), potentialScore: isNaN(pscore) ? null : pscore,
+      date: String(pick(flat, ['registrationDate', 'lodgementDate', 'lodgementDateTime', 'inspectionDate', 'dateOfAssessment', 'dateOfRegistration']) || '').slice(0, 10),
+      floorArea: isNaN(area) ? null : area,
+      propertyType: String(pick(flat, ['propertyType', 'dwellingType']) || ''), builtForm: String(pick(flat, ['builtForm']) || ''),
+      ageBand: String(pick(flat, ['constructionAgeBand', 'constructionAge']) || ''),
+      walls: String(pick(flat, ['wallsDescription', 'walls']) || ''), roof: String(pick(flat, ['roofDescription', 'roof']) || ''),
+      floor: String(pick(flat, ['floorDescription']) || ''), windows: String(pick(flat, ['windowsDescription', 'glazedType', 'glazingType']) || ''),
+      heating: String(pick(flat, ['mainheatDescription', 'mainHeatingDescription', 'mainHeating']) || ''), fuel: String(pick(flat, ['mainFuel', 'mainFuelType']) || ''),
+      hotWater: String(pick(flat, ['hotwaterDescription', 'hotWaterDescription']) || ''),
+      rooms: String(pick(flat, ['numberHabitableRooms', 'habitableRooms']) || ''),
+      url: cert ? 'https://find-energy-certificate.service.gov.uk/energy-certificate/' + encodeURIComponent(cert) : '',
+      details: details
+    };
+  }
+
+  function bandOf(score) {
+    if (score == null || isNaN(score)) return '';
+    return score >= 92 ? 'A' : score >= 81 ? 'B' : score >= 69 ? 'C' : score >= 55 ? 'D' : score >= 39 ? 'E' : score >= 21 ? 'F' : 'G';
+  }
+
+  async function epcLookup(net, key, postcode, house) {
+    var headers = { Authorization: 'Bearer ' + key, Accept: 'application/json' }, pc = normPostcode(postcode);
+    var res = await net({ url: EPC_API + '/domestic/search?postcode=' + enc(pc), headers: headers, timeout: 60 });
+    if (res.status === 401 || res.status === 403) throw new Error('the EPC key was not accepted: check it in Settings');
+    var j = parseJson(res, 'EPC search');
+    var all = epcRecords(j).map(cleanEpc);
+    if (!all.length && !Array.isArray(j) && !epcRecords(j).length && Object.keys(j || {}).length) {
+      return { raw: JSON.stringify(j).slice(0, 1500), house: [], count: 0 };
+    }
+    var mine = all.filter(function (c) { return matchesHouse(c.address, house); }).sort(function (a, b) { return (b.date || '').localeCompare(a.date || ''); });
+    var latest = mine[0] || null;
+    // The full certificate (walls, roof, heating…) when the search gave only a summary
+    if (latest && latest.certificate && !latest.walls && !latest.heating) {
+      var tries = ['/certificate?certificate_number=', '/certificate?certificateNumber=', '/certificate/'];
+      for (var i = 0; i < tries.length; i++) {
+        try {
+          var r = await net({ url: EPC_API + tries[i] + enc(latest.certificate), headers: headers, timeout: 60 });
+          if (r.status !== 200) continue;
+          var cj = JSON.parse(r.body), rec = epcRecords(cj)[0] || (cj && (cj.data && !Array.isArray(cj.data) ? cj.data : cj));
+          var full = cleanEpc(rec);
+          if (full.walls || full.heating || full.roof) {
+            Object.keys(full).forEach(function (k) { if (full[k] !== '' && full[k] != null && !(k === 'details' && !Object.keys(full[k]).length)) latest[k] = k === 'details' ? Object.assign({}, latest.details, full.details) : full[k]; });
+            break;
+          }
+        } catch (e) { /* the summary is still useful */ }
+      }
+    }
+    return { house: mine, latest: latest, count: all.length };
+  }
+
   /* ------------------------------------------------------------------ handy links for screenshots */
 
   function links(postcode, lat, lng) {
@@ -565,6 +669,15 @@
       return s;
     });
 
+    if (opts.epcKey) {
+      data.epc = await attempt('epc', 'EPC from the government register…', async function () {
+        var e = await epcLookup(net, opts.epcKey, data.postcode, input.house);
+        if (e.raw) note('epc', 'fail', 'answer not understood (see What the app found)');
+        else note('epc', 'ok', e.latest ? 'Rated ' + (e.latest.band || '?') + (e.latest.score != null ? ' (' + e.latest.score + ')' : '') + (e.latest.date ? ', ' + e.latest.date.slice(0, 4) : '') + (e.latest.floorArea ? ', ' + e.latest.floorArea + ' m²' : '') : 'No certificate matched this house (' + e.count + ' in the postcode)');
+        return e;
+      });
+    }
+
     data.planning = await attempt('planning', 'Planning applications…', async function () {
       var near = await planitSearch(net, { pcode: data.postcode, krad: '0.25', pg_sz: '300', compress: '1' });
       var g = groupPlanning(near.apps, input.house, data.postcode);
@@ -615,7 +728,8 @@
     sparqlSales: sparqlSales, parseSales: parseSales, saleAddress: saleAddress, summariseSales: summariseSales, median: median,
     cleanApp: cleanApp, groupPlanning: groupPlanning, planitUrl: planitUrl, cleanEntity: cleanEntity, LABELS: LABELS,
     bandFrom: bandFrom, parseFloodInfo: parseFloodInfo, parseLandfill: parseLandfill, wmsUrl: wmsUrl, EA: EA,
-    links: links, runAll: runAll, lookupPostcode: lookupPostcode, UA_NOTE: UA_NOTE, titleCase: titleCase, isMajor: isMajor
+    links: links, runAll: runAll, lookupPostcode: lookupPostcode, UA_NOTE: UA_NOTE, titleCase: titleCase, isMajor: isMajor,
+    epcRecords: epcRecords, cleanEpc: cleanEpc, epcLookup: epcLookup, bandOf: bandOf
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Checks = api;

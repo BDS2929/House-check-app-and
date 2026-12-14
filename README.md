@@ -42,9 +42,12 @@ The test version is called **My House dev** on the phone. Each time it opens it 
 | Flood risk from rivers and the sea, and from surface water, at the house and within 150 m | Environment Agency NaFRA maps (WMS) | © Environment Agency |
 | Flood warning and alert areas within 1.5 km | Environment Agency flood monitoring API | Open Government Licence |
 | Historic landfill within 1 km | Environment Agency historic landfill (OGC API) | Environment Agency Conditional Licence |
+| EPC (with a free key) | Get energy performance of buildings data API (MHCLG) | OGL, except where stated (check address data terms before public use) |
 | Listing, floor plan, EPC, council register pages | The buyer's own screenshots | – |
 
-Rightmove and Zoopla are never contacted by the app: their terms do not allow automated access. The buyer adds screenshots instead, or shares them into the app from the Android share menu.
+Rightmove and Zoopla are never contacted by the app automatically: their terms do not allow automated access, and the photos and floor plans belong to the agent. Instead the buyer opens the advert (Rightmove, Zoopla, OnTheMarket, the agent's site) or the EPC register in the app's own browser and taps **House photo**, **Floor plan**, **Listing** or **EPC**: each tap keeps what is on screen, like a screenshot. Screenshots can also be added from the phone or shared into the app.
+
+With a free key from the government's Get energy performance of buildings data service (GOV.UK One Login, then My account), the app looks up the house's EPC itself: rating, score, potential, floor area, walls, roof, heating, with an EPC chart in the report and the PDF.
 
 ## Before going public
 
