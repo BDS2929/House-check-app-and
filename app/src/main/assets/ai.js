@@ -321,6 +321,7 @@
     var msg = '', reason = '';
     try { var e = JSON.parse(body).error || {}; msg = e.message || ''; reason = e.status || ''; } catch (x) { msg = String(body || '').slice(0, 200); }
     if (/API key not valid|API_KEY_INVALID/i.test(msg)) return 'Your Gemini API key was not accepted. Check it in Settings.';
+    if (status === 401 || /ACCESS_TOKEN_TYPE_UNSUPPORTED|invalid authentication credentials/i.test(msg)) return 'Google did not accept this Gemini key. In AI Studio, create a new key (in a new project if needed), paste it in Settings and try again.';
     if (status === 429 || reason === 'RESOURCE_EXHAUSTED') return 'The free Gemini limit is used up for now. Wait a minute and try again (daily limits reset at 8 or 9 in the morning UK time).';
     if (status === 403) return 'Your Gemini key is not allowed to do this (' + msg + ').';
     if (status === 404) return 'This Gemini model is not available (' + msg + '). Pick another in Settings.';

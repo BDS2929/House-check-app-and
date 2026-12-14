@@ -572,6 +572,10 @@
 
   /* ------------------------------------------------------------------ settings */
 
+  /** Google's new auth keys start with "AQ." (older standard keys with "AIza"). */
+  function isGeminiKey(k) { return /^(AQ\.[0-9A-Za-z_.-]{20,}|AIza[0-9A-Za-z_-]{20,})$/.test(k); }
+  window.__isGeminiKey = isGeminiKey;
+
   function renderModels() {
     var list = provider() === 'claude' ? AI.MODELS : AI.GEMINI_MODELS, cur = aiModel(), pref = provider() === 'claude' ? 'model' : 'geminiModel';
     $('#sModels').innerHTML = list.map(function (m) {
@@ -622,7 +626,7 @@
   $('#sKeyClear').addEventListener('click', function () { $('#sKey').value = ''; setPref('apiKey', ''); toast('Key removed.'); });
   $('#sGemSave').addEventListener('click', function () {
     var k = $('#sGemKey').value.trim();
-    if (k && !/^AIza[0-9A-Za-z_-]{20,}$/.test(k)) { toast('That does not look like a Gemini key (they start with AIza).'); return; }
+    if (k && !isGeminiKey(k)) { toast('That does not look like a Gemini key (they start with AQ. or AIza).'); return; }
     setPref('geminiKey', k);
     toast(k ? 'Gemini key saved.' : 'Key removed.');
   });

@@ -300,6 +300,7 @@ test('Gemini answers are read, including fenced JSON, and limits explained', () 
   assert.throws(() => AI.parseGeminiResponse({ promptFeedback: { blockReason: 'SAFETY' } }), /refused the request \(SAFETY\)/);
   assert.match(AI.geminiError(429, '{"error":{"code":429,"status":"RESOURCE_EXHAUSTED","message":"Quota exceeded"}}'), /free Gemini limit is used up/);
   assert.match(AI.geminiError(400, '{"error":{"code":400,"status":"INVALID_ARGUMENT","message":"API key not valid. Please pass a valid API key."}}'), /Gemini API key was not accepted/);
+  assert.match(AI.geminiError(401, '{"error":{"code":401,"status":"UNAUTHENTICATED","message":"Request had invalid authentication credentials."}}'), /did not accept this Gemini key/);
   assert.equal(AI.modelName('gemini-3.8-flash'), 'Gemini 3.8 Flash');
   assert.equal(AI.modelName('claude-sonnet-5-5'), 'Claude Sonnet 5.5');
 });
