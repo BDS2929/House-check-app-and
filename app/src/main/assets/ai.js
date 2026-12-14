@@ -1,7 +1,9 @@
 /*
- * The AI step: everything the checks found, plus the screenshots, goes to Claude with the
- * assessment method (based on the Ingleby Paddocks pre-offer assessment). Claude answers by
- * filling in a fixed report form (a "tool"), so the app always gets the same structure back.
+ * The AI step: everything the checks found, plus the screenshots, goes to the AI with the
+ * assessment method (based on the Ingleby Paddocks pre-offer assessment). The AI answers by
+ * filling in a fixed report form, so the app always gets the same structure back.
+ * Two providers: Google Gemini (free tier, for testing and the free version) and Claude
+ * (paid, for the paid version). Both get the same method, data, screenshots and form.
  */
 (function (root) {
   'use strict';
@@ -12,6 +14,13 @@
     { id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5', note: 'Cheapest, less detail' }
   ];
   var DEFAULT_MODEL = MODELS[0].id;
+
+  var GEMINI_MODELS = [
+    { id: 'gemini-3.8-flash', name: 'Gemini 3.8 Flash', note: 'Recommended: free tier, reads screenshots well' },
+    { id: 'gemini-3.5-flash-lite', name: 'Gemini 3.5 Flash-Lite', note: 'Free tier, quicker, less detail' }
+  ];
+  var DEFAULT_GEMINI = GEMINI_MODELS[0].id;
+  var PROVIDERS = { gemini: 'Google Gemini (free)', claude: 'Claude (paid)' };
 
   var SECTIONS = [
     'Listing and sale history',
@@ -266,7 +275,102 @@
     }
   }
 
+  /* ------------------------------------------------------------------ Google Gemini */
+
+  /** The same request in Gemini's shape. variant: 'format' (responseFormat), 'json' (responseJsonSchema), 'plain'. */
+  function buildGeminiRequest(data, input, variant) {
+    var claude = buildRequest(data, input, 'x');
+    var parts = [];
+    claude.messages[0].content.forEach(function (c) {
+      if (c.type === 'text') parts.push({ text: c.text });
+      else if (c.type === 'image') parts.push({ inlineData: { mimeType: c.source.media_type, data: c.source.data } });
+    });
+    var last = parts[parts.length - 1];
+    last.text = 'Now write the assessment as JSON that follows the report form exactly. Pros and cons first, most important first.';
+    var schema = REPORT_TOOL.input_schema;
+    if (variant === 'plain') last.text += '\n\nThe report form (JSON Schema):\n' + JSON.stringify(schema);
+    var gen = { maxOutputTokens: 32768, temperature: 0.4 };
+    if (variant === 'format') gen.responseFormat = { text: { mimeType: 'application/json', schema: schema } };
+    else if (variant === 'json') { gen.responseMimeType = 'application/json'; gen.responseJsonSchema = schema; }
+    else gen.responseMimeType = 'application/json';
+    return {
+      systemInstruction: { parts: [{ text: SYSTEM.replace('- Fill in the report form completely by calling submit_report once.', '- Answer only with the completed report form as JSON.') }] },
+      contents: [{ role: 'user', parts: parts }],
+      generationConfig: gen
+    };
+  }
+
+  /** Gemini's answer → {report, usage, model}; throws with a plain message if unusable. */
+  function parseGeminiResponse(j) {
+    var cand = j && j.candidates && j.candidates[0];
+    if (!cand) {
+      var why = j && j.promptFeedback && j.promptFeedback.blockReason;
+      throw new Error(why ? 'Gemini refused the request (' + why + ').' : 'Gemini did not return a report. Try again.');
+    }
+    if (cand.finishReason === 'MAX_TOKENS') throw new Error('The report was cut off before the end. Try again.');
+    var text = arr(cand.content && cand.content.parts).filter(function (p) { return p.text && !p.thought; }).map(function (p) { return p.text; }).join('');
+    var m = /\{[\s\S]*\}/.exec(text.replace(/^```(?:json)?/m, '').replace(/```\s*$/m, ''));
+    if (!m) throw new Error('Gemini did not return a report. Try again.');
+    var report;
+    try { report = JSON.parse(m[0]); } catch (e) { throw new Error('Gemini returned an unreadable report. Try again.'); }
+    var u = j.usageMetadata || {};
+    return { report: tidyReport(report), usage: { input_tokens: u.promptTokenCount || 0, output_tokens: (u.candidatesTokenCount || 0) + (u.thoughtsTokenCount || 0) }, model: j.modelVersion || '' };
+  }
+
+  function geminiError(status, body) {
+    var msg = '', reason = '';
+    try { var e = JSON.parse(body).error || {}; msg = e.message || ''; reason = e.status || ''; } catch (x) { msg = String(body || '').slice(0, 200); }
+    if (/API key not valid|API_KEY_INVALID/i.test(msg)) return 'Your Gemini API key was not accepted. Check it in Settings.';
+    if (status === 429 || reason === 'RESOURCE_EXHAUSTED') return 'The free Gemini limit is used up for now. Wait a minute and try again (daily limits reset at 8 or 9 in the morning UK time).';
+    if (status === 403) return 'Your Gemini key is not allowed to do this (' + msg + ').';
+    if (status === 404) return 'This Gemini model is not available (' + msg + '). Pick another in Settings.';
+    if (/location is not supported/i.test(msg)) return 'Gemini is not available in your country with this key.';
+    if (status >= 500) return 'Gemini is busy just now. Try again in a minute.';
+    return 'Gemini answered with an error ' + status + (msg ? ': ' + msg : '');
+  }
+
+  /** True when a 400 is about the request's shape (an unknown field), so another shape may work. */
+  function shapeProblem(status, body) {
+    return status === 400 && /Unknown name|Invalid JSON payload|Cannot find field|responseFormat|responseJsonSchema|schema/i.test(String(body || ''));
+  }
+
+  async function writeReportGemini(net, apiKey, data, input, model, wait) {
+    if (!apiKey) throw new Error('Add your Gemini API key in Settings first.');
+    wait = wait || function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
+    var variants = ['format', 'json', 'plain'], busyRetried = false;
+    for (var i = 0; i < variants.length; i++) {
+      var res = await net({
+        url: 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model || DEFAULT_GEMINI) + ':generateContent',
+        method: 'POST', timeout: 600,
+        headers: { 'x-goog-api-key': apiKey, 'content-type': 'application/json' },
+        body: JSON.stringify(buildGeminiRequest(data, input, variants[i]))
+      });
+      if (res.status === 200) {
+        var out = parseGeminiResponse(JSON.parse(res.body));
+        out.model = model || DEFAULT_GEMINI;
+        return out;
+      }
+      if (shapeProblem(res.status, res.body) && i < variants.length - 1) continue;
+      if ((res.status === 503 || res.status === 500) && !busyRetried) { busyRetried = true; await wait(15000); i--; continue; }
+      throw new Error(geminiError(res.status, res.body));
+    }
+    throw new Error('Gemini did not accept the request.');
+  }
+
+  /** One entry point for both providers. opts: {provider, key, model} */
+  async function writeReportWith(net, opts, data, input, wait) {
+    if (opts.provider === 'claude') return writeReport(net, opts.key, buildRequest(data, input, opts.model || DEFAULT_MODEL), wait);
+    return writeReportGemini(net, opts.key, data, input, opts.model || DEFAULT_GEMINI, wait);
+  }
+
+  function modelName(id) {
+    var m = MODELS.concat(GEMINI_MODELS).filter(function (x) { return x.id === id; })[0];
+    return m ? m.name : id;
+  }
+
   var api = {
+    GEMINI_MODELS: GEMINI_MODELS, DEFAULT_GEMINI: DEFAULT_GEMINI, PROVIDERS: PROVIDERS, buildGeminiRequest: buildGeminiRequest,
+    parseGeminiResponse: parseGeminiResponse, geminiError: geminiError, writeReportGemini: writeReportGemini, writeReportWith: writeReportWith, modelName: modelName,
     MODELS: MODELS, DEFAULT_MODEL: DEFAULT_MODEL, SECTIONS: SECTIONS, SYSTEM: SYSTEM, REPORT_TOOL: REPORT_TOOL,
     compactData: compactData, buildRequest: buildRequest, parseResponse: parseResponse, tidyReport: tidyReport,
     apiError: apiError, writeReport: writeReport, money: money

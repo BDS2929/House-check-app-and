@@ -3,7 +3,12 @@
 An Android app for a pre-offer check of a house you might buy. Enter the house number or name and the postcode, add screenshots of the listing, floor plan and EPC, and the app:
 
 1. checks free official data about the house and its surroundings, and
-2. sends it with the screenshots to Claude, which writes a report with the **pros and cons first**, then the detail.
+2. sends it with the screenshots to an AI, which writes a report with the **pros and cons first**, then the detail.
+
+Two AIs can write the report, chosen in Settings:
+
+- **Google Gemini (free)**: the default, for testing and the free version. Free key, no card, a limited number of reports a day.
+- **Claude (paid)**: for the paid version.
 
 The method follows the Ingleby Paddocks pre-offer assessment: sale and listing history, layout and floor plan (room table, bedroom sizes against the national space standard), energy and construction, planning at the house and around the postcode, flood risk, ground and environment, designations, value and market, and fit with what you are looking for. It ends with questions for the agent, solicitor and surveyor, and a "still needed from you" list with phone steps.
 
@@ -17,7 +22,9 @@ The test version is called **My House dev** on the phone. Each time it opens it 
 
 ## Set up
 
-- **Claude API key** (for the report): create one at https://platform.claude.com/settings/keys after adding credit at https://platform.claude.com/settings/billing, then paste it into the app's Settings. Without a key the app still collects the data, and you can write the report later.
+- **Google Gemini key** (free, for the report): create one at https://aistudio.google.com/apikey and paste it into the app's Settings.
+- **Claude API key** (paid, optional): create one at https://platform.claude.com/settings/keys after adding credit at https://platform.claude.com/settings/billing, then choose Claude in Settings.
+- Without a key the app still collects the data, and you can write the report later.
 - **What you are looking for** (optional, in Settings): your brief, so each house is checked against it.
 
 ## Where the data comes from
@@ -37,7 +44,8 @@ Rightmove and Zoopla are never contacted by the app: their terms do not allow au
 
 ## Before going public
 
-- Move the Claude key to a small server, so users don't need their own and each report can be paid for (Google Play Billing).
+- Move the AI keys to a small server, so users don't need their own and each report can be paid for (Google Play Billing).
+- Google's Gemini API terms allow only its paid service for apps offered to users in the UK, the EEA or Switzerland, so the public free version needs paid Gemini (cheap Flash models) or another provider.
 - Check the licences for paid use: Environment Agency conditional licence (historic landfill), PlanIt's terms and rate limits, and the EPC data licence if the EPC API is added.
 - Keep the disclaimer on the welcome screen and in the PDF.
 

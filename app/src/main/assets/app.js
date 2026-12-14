@@ -81,6 +81,13 @@
   };
   try { if (A && A.insets) { var ins = JSON.parse(A.insets()); if (ins.top != null) window.__insets(ins.top, ins.bottom, ins.left, ins.right); } } catch (e) { /* none yet */ }
 
+  /* ------------------------------------------------------------------ which AI */
+
+  function provider() { return getPref('provider') === 'claude' ? 'claude' : 'gemini'; }
+  function aiKey() { return provider() === 'claude' ? getPref('apiKey') : getPref('geminiKey'); }
+  function aiModel() { return provider() === 'claude' ? (getPref('model') || AI.DEFAULT_MODEL) : (getPref('geminiModel') || AI.DEFAULT_GEMINI); }
+  function aiName() { return provider() === 'claude' ? 'Claude' : 'Gemini'; }
+
   /* ------------------------------------------------------------------ screens and back */
 
   var history = [];
@@ -115,7 +122,7 @@
 
   function renderHome() {
     var list = index();
-    $('#keyWarn').innerHTML = getPref('apiKey') ? '' : '<div class="warn">No Claude API key yet: checks will collect the data only. Add the key in <a href="#" id="toSettings">Settings</a> for the pros and cons.</div>';
+    $('#keyWarn').innerHTML = aiKey() ? '' : '<div class="warn">No ' + aiName() + ' key yet: checks will collect the data only. Add a free Google Gemini key in <a href="#" id="toSettings">Settings</a> for the pros and cons.</div>';
     var ts = $('#toSettings');
     if (ts) ts.addEventListener('click', function (e) { e.preventDefault(); openSettings(); });
     $('#reportList').innerHTML = list.length ? list.map(function (r) {
@@ -144,7 +151,8 @@
     $('#fLink').value = input.link || '';
     $('#fNotes').value = input.notes || '';
     $('#formMsg').innerHTML = '';
-    $('#runNote').textContent = getPref('apiKey') ? 'Takes two to four minutes. Each report uses your Claude credit (usually well under £1).' : 'No Claude key yet: the app will collect the data only. Add the key in Settings for the pros and cons.';
+    $('#runNote').textContent = !aiKey() ? 'No ' + aiName() + ' key yet: the app will collect the data only. Add a key in Settings for the pros and cons.'
+      : provider() === 'claude' ? 'Takes two to four minutes. Each report uses your Claude credit.' : 'Takes two to four minutes. Free with Google Gemini (a limited number of reports a day).';
     renderThumbs();
     renderFormLinks();
     show('form');
@@ -318,7 +326,7 @@
     if (!Checks.normPostcode(input.postcode)) { msg.innerHTML = '<div class="err">Enter a full postcode, like OX5 3FE.</div>'; return; }
     if (!input.house.number && !input.house.name) { msg.innerHTML = '<div class="err">Enter the house number or its name.</div>'; return; }
     msg.innerHTML = '';
-    var key = getPref('apiKey');
+    var key = aiKey();
     $('#steps').innerHTML = Object.keys(STEP_LABELS).filter(function (k) { return k !== 'ai' || key; }).map(function (k) {
       return '<li id="st-' + k + '"><span class="ic"></span><div><div class="lbl">' + STEP_LABELS[k] + '</div><div class="txt"></div></div></li>';
     }).join('');
@@ -346,10 +354,10 @@
             });
           }
         }
-        var model = getPref('model') || AI.DEFAULT_MODEL;
-        var tick = setInterval(function () { setStep('ai', 'run', 'Claude is writing the report… ' + Math.round((Date.now() - started) / 1000) + ' s'); }, 1000);
+        var model = aiModel(), who = aiName();
+        var tick = setInterval(function () { setStep('ai', 'run', who + ' is writing the report… ' + Math.round((Date.now() - started) / 1000) + ' s'); }, 1000);
         try {
-          result = await AI.writeReport(net, key, AI.buildRequest(data, ai, model));
+          result = await AI.writeReportWith(net, { provider: provider(), key: key, model: model }, data, ai);
           setStep('ai', 'ok', 'Done in ' + Math.round((Date.now() - started) / 1000) + ' s');
         } catch (e) {
           aiError = String(e.message || e);
@@ -361,7 +369,7 @@
       var saved = {
         id: id, version: 1, created: new Date().toISOString(), address: addressOf(input, data),
         input: input, data: data, report: result ? result.report : null, usage: result ? result.usage : null,
-        model: result ? (result.model || getPref('model') || AI.DEFAULT_MODEL) : null, aiError: aiError
+        model: result ? (result.model || aiModel()) : null, aiError: aiError
       };
       store.save(id, saved);
       var list = index().filter(function (r) { return r.id !== id; });
@@ -401,7 +409,7 @@
 
     if (!r) {
       html += '<div class="warn">' + (saved.aiError ? 'The report could not be written: ' + esc(saved.aiError) + '<br><br>' : '') +
-        'This check has the data only. ' + (getPref('apiKey') ? 'Tap "Write the report" to try again.' : 'Add your Claude API key in Settings, then tap "Write the report".') + '</div>';
+        'This check has the data only. ' + (aiKey() ? 'Tap "Write the report" to try again.' : 'Add a free Google Gemini key in Settings, then tap "Write the report".') + '</div>';
       html += '<button class="btn primary" id="writeNow">Write the report</button><div style="height:12px"></div>';
     } else {
       html += '<div class="verdict" style="border-left-color:' + (VERDICT_COLOUR[r.verdict] || 'var(--none)') + '"><div class="v" style="color:' + (VERDICT_COLOUR[r.verdict] || 'var(--ink)') + '">' + esc(r.verdict) + '</div>' +
@@ -448,7 +456,7 @@
     html += dataSection(d);
     html += '<div class="row" style="margin-top:6px">' + (r ? '<button class="btn primary" id="pdfSave">Save PDF</button>' : '') + '<button class="btn" id="updateCheck">Update</button></div>';
     html += '<div style="height:10px"></div><button class="btn danger" id="delCheck">Delete this check</button>';
-    if (saved.usage && saved.usage.input_tokens) html += '<p class="footer-note">Claude used ' + saved.usage.input_tokens.toLocaleString('en-GB') + ' input and ' + (saved.usage.output_tokens || 0).toLocaleString('en-GB') + ' output tokens.</p>';
+    if (saved.usage && saved.usage.input_tokens) html += '<p class="footer-note">' + esc(modelName(saved.model || '')) + ' used ' + saved.usage.input_tokens.toLocaleString('en-GB') + ' input and ' + (saved.usage.output_tokens || 0).toLocaleString('en-GB') + ' output tokens.</p>';
     html += '<p class="footer-note">A desk assessment from public data and your screenshots, written by AI. It can be wrong or incomplete. It is not a survey, a valuation, or legal or financial advice.</p>';
     $('#repBody').innerHTML = html;
 
@@ -459,7 +467,7 @@
     var ps = $('#pdfSave'); if (ps) ps.addEventListener('click', function () { savePdf(saved); });
   }
 
-  function modelName(id) { var m = AI.MODELS.filter(function (x) { return x.id === id; })[0]; return m ? m.name : id; }
+  function modelName(id) { return AI.modelName(id); }
 
   /* What the app found, so every point can be checked against its source */
   function dataSection(d) {
@@ -524,8 +532,7 @@
   }
 
   async function rewrite(saved) {
-    var key = getPref('apiKey');
-    if (!key) { openSettings(); toast('Add your Claude API key first.'); return; }
+    if (!aiKey()) { openSettings(); toast('Add a free Google Gemini key first.'); return; }
     openForm(saved.input, saved.id);
     runCheck();
   }
@@ -565,33 +572,61 @@
 
   /* ------------------------------------------------------------------ settings */
 
-  function openSettings() {
-    $('#sKey').value = getPref('apiKey');
-    $('#sKey').type = 'password';
-    $('#sKeyShow').textContent = 'Show';
-    $('#sCriteria').value = getPref('criteria');
-    var cur = getPref('model') || AI.DEFAULT_MODEL;
-    $('#sModels').innerHTML = AI.MODELS.map(function (m) {
+  function renderModels() {
+    var list = provider() === 'claude' ? AI.MODELS : AI.GEMINI_MODELS, cur = aiModel(), pref = provider() === 'claude' ? 'model' : 'geminiModel';
+    $('#sModels').innerHTML = list.map(function (m) {
       return '<label class="radio"><input type="radio" name="model" value="' + m.id + '"' + (m.id === cur ? ' checked' : '') + '><span><b>' + esc(m.name) + '</b><br><span class="small muted">' + esc(m.note) + '</span></span></label>';
     }).join('');
-    $$('#sModels input').forEach(function (r) { r.addEventListener('change', function () { setPref('model', r.value); toast('Model: ' + modelName(r.value)); }); });
+    $$('#sModels input').forEach(function (r) { r.addEventListener('change', function () { setPref(pref, r.value); toast('Model: ' + modelName(r.value)); }); });
+  }
+
+  function renderProviders() {
+    var cur = provider();
+    var notes = { gemini: 'Free tier, for testing and the free version.', claude: 'Paid per report, for the paid version.' };
+    $('#sProviders').innerHTML = Object.keys(AI.PROVIDERS).map(function (k) {
+      return '<label class="radio"><input type="radio" name="provider" value="' + k + '"' + (k === cur ? ' checked' : '') + '><span><b>' + esc(AI.PROVIDERS[k]) + '</b><br><span class="small muted">' + notes[k] + '</span></span></label>';
+    }).join('');
+    $$('#sProviders input').forEach(function (r) {
+      r.addEventListener('change', function () { setPref('provider', r.value); renderProviders(); renderModels(); toast('Reports will be written by ' + aiName() + '.'); });
+    });
+    $('#geminiCard').hidden = cur !== 'gemini';
+    $('#claudeCard').hidden = cur !== 'claude';
+  }
+
+  function openSettings() {
+    $('#sKey').value = getPref('apiKey');
+    $('#sGemKey').value = getPref('geminiKey');
+    $$('[data-show]').forEach(function (b) { $('#' + b.getAttribute('data-show')).type = 'password'; b.textContent = 'Show'; });
+    $('#sCriteria').value = getPref('criteria');
+    renderProviders();
+    renderModels();
     var v = ''; try { v = A && A.version ? A.version() : 'browser'; } catch (e) { v = '?'; }
     $('#sVersion').textContent = 'Version ' + v + (A && A.isStore && A.isStore() ? '' : ' (test version, updates from GitHub)');
     $('#sUpdate').hidden = !!(A && A.isStore && A.isStore());
     show('settings');
   }
   $('#openSettings').addEventListener('click', openSettings);
-  $('#sKeyShow').addEventListener('click', function () {
-    var k = $('#sKey'); k.type = k.type === 'password' ? 'text' : 'password';
-    $('#sKeyShow').textContent = k.type === 'password' ? 'Show' : 'Hide';
+  $$('[data-show]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var k = $('#' + b.getAttribute('data-show'));
+      k.type = k.type === 'password' ? 'text' : 'password';
+      b.textContent = k.type === 'password' ? 'Show' : 'Hide';
+    });
   });
   $('#sKeySave').addEventListener('click', function () {
     var k = $('#sKey').value.trim();
     if (k && !/^sk-ant-/.test(k)) { toast('That does not look like a Claude key (they start with sk-ant-).'); return; }
     setPref('apiKey', k);
-    toast(k ? 'Key saved.' : 'Key removed.');
+    toast(k ? 'Claude key saved.' : 'Key removed.');
   });
   $('#sKeyClear').addEventListener('click', function () { $('#sKey').value = ''; setPref('apiKey', ''); toast('Key removed.'); });
+  $('#sGemSave').addEventListener('click', function () {
+    var k = $('#sGemKey').value.trim();
+    if (k && !/^AIza[0-9A-Za-z_-]{20,}$/.test(k)) { toast('That does not look like a Gemini key (they start with AIza).'); return; }
+    setPref('geminiKey', k);
+    toast(k ? 'Gemini key saved.' : 'Key removed.');
+  });
+  $('#sGemClear').addEventListener('click', function () { $('#sGemKey').value = ''; setPref('geminiKey', ''); toast('Key removed.'); });
   $('#sCriteria').addEventListener('change', function () { setPref('criteria', $('#sCriteria').value.trim()); toast('Saved.'); });
   $('#sUpdate').addEventListener('click', function () { if (A && A.checkUpdate) A.checkUpdate(); });
 

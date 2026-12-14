@@ -268,3 +268,57 @@ test('the PDF is a valid file with the report in it', () => {
   assert.ok(pdf.trim().endsWith('%%EOF'));
   assert.ok(pdf.includes('(South garden)'));
 });
+
+const GEM_DATA = { postcode: 'OX5 3FE', checkedAt: '2026-12-14T10:00:00Z', location: { lat: 51.85, lng: -1.3, parish: 'Kirtlington', district: 'Cherwell' }, steps: {} };
+const GEM_INPUT = { house: { number: '4' }, postcode: 'OX5 3FE', images: { listing: [{ data: 'data:image/jpeg;base64,AAAA' }], floorplan: [], epc: [], other: [] } };
+
+test('Gemini gets the same method, data and screenshots', () => {
+  const b = AI.buildGeminiRequest(GEM_DATA, GEM_INPUT, 'format');
+  assert.match(b.systemInstruction.parts[0].text, /nationally described space standard/);
+  assert.match(b.systemInstruction.parts[0].text, /Answer only with the completed report form as JSON/);
+  assert.doesNotMatch(b.systemInstruction.parts[0].text, /submit_report/);
+  const parts = b.contents[0].parts;
+  assert.match(parts[0].text, /HOUSE: 4 – postcode OX5 3FE/);
+  assert.deepEqual(parts.find((p) => p.inlineData).inlineData, { mimeType: 'image/jpeg', data: 'AAAA' });
+  assert.match(parts[parts.length - 1].text, /as JSON that follows the report form/);
+  assert.equal(b.generationConfig.responseFormat.text.mimeType, 'application/json');
+  assert.equal(b.generationConfig.responseFormat.text.schema.properties.verdict.enum[0], 'Looks good');
+  const j = AI.buildGeminiRequest(GEM_DATA, GEM_INPUT, 'json');
+  assert.equal(j.generationConfig.responseMimeType, 'application/json');
+  assert.ok(j.generationConfig.responseJsonSchema.properties.pros);
+  const p = AI.buildGeminiRequest(GEM_DATA, GEM_INPUT, 'plain');
+  assert.match(p.contents[0].parts.slice(-1)[0].text, /JSON Schema/);
+});
+
+test('Gemini answers are read, including fenced JSON, and limits explained', () => {
+  const r = AI.parseGeminiResponse({ modelVersion: 'gemini-3.8-flash', usageMetadata: { promptTokenCount: 9000, candidatesTokenCount: 3000, thoughtsTokenCount: 500 },
+    candidates: [{ finishReason: 'STOP', content: { parts: [{ text: 'thinking…', thought: true }, { text: '```json\n{"verdict":"Proceed with caution","headline":"h","pros":[{"title":"a","detail":"b"}]}\n```' }] } }] });
+  assert.equal(r.report.verdict, 'Proceed with caution');
+  assert.equal(r.report.pros.length, 1);
+  assert.deepEqual(r.usage, { input_tokens: 9000, output_tokens: 3500 });
+  assert.throws(() => AI.parseGeminiResponse({ candidates: [{ finishReason: 'MAX_TOKENS', content: { parts: [{ text: '{"a":' }] } }] }), /cut off/);
+  assert.throws(() => AI.parseGeminiResponse({ promptFeedback: { blockReason: 'SAFETY' } }), /refused the request \(SAFETY\)/);
+  assert.match(AI.geminiError(429, '{"error":{"code":429,"status":"RESOURCE_EXHAUSTED","message":"Quota exceeded"}}'), /free Gemini limit is used up/);
+  assert.match(AI.geminiError(400, '{"error":{"code":400,"status":"INVALID_ARGUMENT","message":"API key not valid. Please pass a valid API key."}}'), /Gemini API key was not accepted/);
+  assert.equal(AI.modelName('gemini-3.8-flash'), 'Gemini 3.8 Flash');
+  assert.equal(AI.modelName('claude-sonnet-5-5'), 'Claude Sonnet 5.5');
+});
+
+test('Gemini: tries another request shape if the first is not recognised', async () => {
+  const seen = [];
+  const net = async (spec) => {
+    const body = JSON.parse(spec.body);
+    seen.push(Object.keys(body.generationConfig).join(','));
+    assert.equal(spec.headers['x-goog-api-key'], 'AIzaTEST');
+    assert.match(spec.url, /\/v1beta\/models\/gemini-3\.8-flash:generateContent$/);
+    if (body.generationConfig.responseFormat) return { status: 400, body: '{"error":{"code":400,"message":"Invalid JSON payload received. Unknown name \\"responseFormat\\" at \'generation_config\': Cannot find field.","status":"INVALID_ARGUMENT"}}' };
+    return ok({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: '{"verdict":"Looks good"}' }] } }] });
+  };
+  const r = await AI.writeReportWith(net, { provider: 'gemini', key: 'AIzaTEST' }, GEM_DATA, GEM_INPUT, async () => {});
+  assert.equal(r.report.verdict, 'Looks good');
+  assert.equal(r.model, 'gemini-3.8-flash');
+  assert.deepEqual(seen, ['maxOutputTokens,temperature,responseFormat', 'maxOutputTokens,temperature,responseMimeType,responseJsonSchema']);
+  await assert.rejects(AI.writeReportWith(net, { provider: 'gemini', key: '' }, GEM_DATA, GEM_INPUT), /Gemini API key/);
+  const limited = async () => ({ status: 429, body: '{"error":{"status":"RESOURCE_EXHAUSTED","message":"quota"}}' });
+  await assert.rejects(AI.writeReportWith(limited, { provider: 'gemini', key: 'AIzaX' }, GEM_DATA, GEM_INPUT), /limit is used up/);
+});

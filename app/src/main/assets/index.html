@@ -173,7 +173,7 @@
     <ol style="margin:0;padding-left:20px">
       <li>Enter the house number or name and the postcode.</li>
       <li>Add screenshots of the listing, floor plan and EPC (optional, but they make the report much better).</li>
-      <li>The app checks free official data, then Claude writes the report.</li>
+      <li>The app checks free official data, then an AI (Google Gemini for free, or Claude) writes the report.</li>
     </ol>
   </div>
   <div class="warn"><b>Please note.</b> This is a desk check from public data and your screenshots. It can be wrong or incomplete. It is not a survey, a valuation, or legal or financial advice. Always use a solicitor and a surveyor.</div>
@@ -271,9 +271,19 @@
     <h1>Settings</h1>
   </div>
   <div class="card">
-    <h2>Claude API key</h2>
-    <div class="hint">Needed for the pros and cons. Create one at <a href="https://platform.claude.com/settings/keys">platform.claude.com/settings/keys</a> (add credit under <a href="https://platform.claude.com/settings/billing">Billing</a> first). It stays on this phone and is only sent to Anthropic.</div>
-    <div class="row"><input class="t" id="sKey" type="password" autocomplete="off" placeholder="sk-ant-…"><button class="btn small" id="sKeyShow" style="flex:none">Show</button></div>
+    <h2>AI that writes the report</h2>
+    <div id="sProviders"></div>
+  </div>
+  <div class="card" id="geminiCard">
+    <h2>Google Gemini key (free)</h2>
+    <div class="hint">Free, no card needed. Create one at <a href="https://aistudio.google.com/apikey">aistudio.google.com/apikey</a>: sign in with your Google account, tap <b>Create API key</b>, copy it and paste it here. The free tier allows a limited number of reports a day. The key stays on this phone and is only sent to Google.</div>
+    <div class="row"><input class="t" id="sGemKey" type="password" autocomplete="off" placeholder="AIza…"><button class="btn small" data-show="sGemKey" style="flex:none">Show</button></div>
+    <div class="row" style="margin-top:10px"><button class="btn small" id="sGemSave">Save key</button><button class="btn small danger" id="sGemClear">Remove</button></div>
+  </div>
+  <div class="card" id="claudeCard">
+    <h2>Claude API key (paid)</h2>
+    <div class="hint">Create one at <a href="https://platform.claude.com/settings/keys">platform.claude.com/settings/keys</a> (add credit under <a href="https://platform.claude.com/settings/billing">Billing</a> first). The key stays on this phone and is only sent to Anthropic.</div>
+    <div class="row"><input class="t" id="sKey" type="password" autocomplete="off" placeholder="sk-ant-…"><button class="btn small" data-show="sKey" style="flex:none">Show</button></div>
     <div class="row" style="margin-top:10px"><button class="btn small" id="sKeySave">Save key</button><button class="btn small danger" id="sKeyClear">Remove</button></div>
   </div>
   <div class="card">
@@ -296,10 +306,10 @@
       <li>Planning applications: PlanIt (planit.org.uk), from council planning registers.</li>
       <li>Designations: planning.data.gov.uk (OGL).</li>
       <li>Flood risk, flood warning areas and historic landfill: © Environment Agency copyright and/or database right. All rights reserved.</li>
-      <li>Reports are written by Claude (Anthropic) from this data and your screenshots.</li>
+      <li>Reports are written by the AI you choose (Google Gemini or Anthropic's Claude) from this data and your screenshots.</li>
     </ul>
     <h3>Privacy</h3>
-    <p class="small muted" style="margin:0">The address goes to the data sources above. When you run a check, the data and your screenshots go to Anthropic's Claude API to write the report. Reports are saved only on this phone.</p>
+    <p class="small muted" style="margin:0">The address goes to the data sources above. When you run a check, the data and your screenshots go to the AI you chose (Google Gemini or Anthropic's Claude) to write the report. Reports are saved only on this phone.</p>
   </div>
 </section>
 
