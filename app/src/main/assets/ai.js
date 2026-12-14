@@ -260,16 +260,75 @@
   }
 
   /** net: same request function as the checks. Retries once when Claude is busy. */
-  async function writeReport(net, apiKey, body, wait) {
+  /* ------------------------------------------------------------------ streamed answers */
+
+  /** The JSON events of a server-sent events answer ("data: {...}" lines). */
+  function parseSSE(text) {
+    var out = [];
+    String(text || '').split(/\r?\n/).forEach(function (l) {
+      if (l.slice(0, 5) !== 'data:') return;
+      var d = l.slice(5).trim();
+      if (!d || d === '[DONE]') return;
+      try { out.push(JSON.parse(d)); } catch (e) { /* a broken line is skipped */ }
+    });
+    return out;
+  }
+
+  /** A streamed Claude answer put back together as one ordinary answer. */
+  function claudeFromStream(body) {
+    var events = parseSSE(body);
+    if (!events.length) return JSON.parse(body);
+    var msg = { content: [], usage: {}, stop_reason: null, model: '' }, blocks = {}, partial = {};
+    events.forEach(function (e) {
+      if (e.type === 'error') throw new Error('Claude stopped with an error: ' + ((e.error && e.error.message) || 'unknown'));
+      if (e.type === 'message_start' && e.message) { msg.model = e.message.model || ''; msg.usage = e.message.usage || {}; }
+      if (e.type === 'content_block_start') { blocks[e.index] = e.content_block || {}; partial[e.index] = ''; }
+      if (e.type === 'content_block_delta' && e.delta) {
+        if (e.delta.type === 'input_json_delta') partial[e.index] = (partial[e.index] || '') + (e.delta.partial_json || '');
+        if (e.delta.type === 'text_delta' && blocks[e.index]) blocks[e.index].text = (blocks[e.index].text || '') + e.delta.text;
+      }
+      if (e.type === 'message_delta') {
+        if (e.delta && e.delta.stop_reason) msg.stop_reason = e.delta.stop_reason;
+        if (e.usage) Object.keys(e.usage).forEach(function (k) { msg.usage[k] = e.usage[k]; });
+      }
+    });
+    Object.keys(blocks).sort(function (a, b) { return a - b; }).forEach(function (i) {
+      var b = blocks[i];
+      if (b.type === 'tool_use') { try { b.input = JSON.parse(partial[i] || '{}'); } catch (x) { if (msg.stop_reason !== 'max_tokens') throw new Error('Claude returned an unreadable report. Try again.'); b.input = {}; } }
+      msg.content.push(b);
+    });
+    return msg;
+  }
+
+  /** A streamed Gemini answer put back together as one ordinary answer. */
+  function geminiFromStream(body) {
+    var events = parseSSE(body);
+    if (!events.length) return JSON.parse(body);
+    var text = '', finish = '', usage = {}, version = '', feedback = null;
+    events.forEach(function (e) {
+      if (e.error) throw new Error(geminiError(e.error.code || 500, JSON.stringify(e)));
+      var c = e.candidates && e.candidates[0];
+      if (c && c.content && c.content.parts) c.content.parts.forEach(function (p) { if (p.text && !p.thought) text += p.text; });
+      if (c && c.finishReason) finish = c.finishReason;
+      if (e.usageMetadata) usage = e.usageMetadata;
+      if (e.modelVersion) version = e.modelVersion;
+      if (e.promptFeedback) feedback = e.promptFeedback;
+    });
+    if (!text && feedback) return { promptFeedback: feedback };
+    return { candidates: [{ finishReason: finish || 'STOP', content: { parts: [{ text: text }] } }], usageMetadata: usage, modelVersion: version };
+  }
+
+  async function writeReport(net, apiKey, body, wait, onProgress) {
     if (!apiKey) throw new Error('Add your Claude API key in Settings first.');
     wait = wait || function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
+    body = Object.assign({}, body, { stream: true });
     for (var attempt = 0; attempt < 2; attempt++) {
       var res = await net({
-        url: 'https://api.anthropic.com/v1/messages', method: 'POST', timeout: 600,
+        url: 'https://api.anthropic.com/v1/messages', method: 'POST', timeout: 600, stream: true,
         headers: { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
         body: JSON.stringify(body)
-      });
-      if (res.status === 200) return parseResponse(JSON.parse(res.body));
+      }, onProgress);
+      if (res.status === 200) return parseResponse(claudeFromStream(res.body));
       if ((res.status === 529 || res.status === 503 || res.status === 500) && attempt === 0) { await wait(15000); continue; }
       throw new Error(apiError(res.status, res.body));
     }
@@ -335,19 +394,19 @@
     return status === 400 && /Unknown name|Invalid JSON payload|Cannot find field|responseFormat|responseJsonSchema|schema/i.test(String(body || ''));
   }
 
-  async function writeReportGemini(net, apiKey, data, input, model, wait) {
+  async function writeReportGemini(net, apiKey, data, input, model, wait, onProgress) {
     if (!apiKey) throw new Error('Add your Gemini API key in Settings first.');
     wait = wait || function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
     var variants = ['format', 'json', 'plain'], busyRetried = false;
     for (var i = 0; i < variants.length; i++) {
       var res = await net({
-        url: 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model || DEFAULT_GEMINI) + ':generateContent',
-        method: 'POST', timeout: 600,
+        url: 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model || DEFAULT_GEMINI) + ':streamGenerateContent?alt=sse',
+        method: 'POST', timeout: 600, stream: true,
         headers: { 'x-goog-api-key': apiKey, 'content-type': 'application/json' },
         body: JSON.stringify(buildGeminiRequest(data, input, variants[i]))
-      });
+      }, onProgress);
       if (res.status === 200) {
-        var out = parseGeminiResponse(JSON.parse(res.body));
+        var out = parseGeminiResponse(geminiFromStream(res.body));
         out.model = model || DEFAULT_GEMINI;
         return out;
       }
@@ -359,9 +418,23 @@
   }
 
   /** One entry point for both providers. opts: {provider, key, model} */
-  async function writeReportWith(net, opts, data, input, wait) {
-    if (opts.provider === 'claude') return writeReport(net, opts.key, buildRequest(data, input, opts.model || DEFAULT_MODEL), wait);
-    return writeReportGemini(net, opts.key, data, input, opts.model || DEFAULT_GEMINI, wait);
+  async function writeReportWith(net, opts, data, input, wait, onProgress) {
+    if (opts.provider === 'claude') return writeReport(net, opts.key, buildRequest(data, input, opts.model || DEFAULT_MODEL), wait, onProgress);
+    return writeReportGemini(net, opts.key, data, input, opts.model || DEFAULT_GEMINI, wait, onProgress);
+  }
+
+  /** Roughly how many bytes a finished streamed report takes, to turn bytes received into a share. */
+  var EXPECTED_BYTES = { gemini: 26000, claude: 52000 };
+
+  /**
+   * Share (0 to 0.99) of the writing done: a little for the wait before the first words arrive,
+   * then by the size of the answer so far; it slows near the end rather than stopping.
+   */
+  function writingShare(provider, seconds, bytes) {
+    var waitPart = 0.12 * Math.min(1, seconds / 40);
+    var exp = EXPECTED_BYTES[provider] || 30000, x = bytes / exp;
+    var bytePart = x <= 0.9 ? x : 0.9 + 0.09 * (1 - Math.exp(-(x - 0.9) * 4));
+    return Math.min(0.99, waitPart + 0.87 * bytePart);
   }
 
   function modelName(id) {
@@ -372,6 +445,7 @@
   var api = {
     GEMINI_MODELS: GEMINI_MODELS, DEFAULT_GEMINI: DEFAULT_GEMINI, PROVIDERS: PROVIDERS, buildGeminiRequest: buildGeminiRequest,
     parseGeminiResponse: parseGeminiResponse, geminiError: geminiError, writeReportGemini: writeReportGemini, writeReportWith: writeReportWith, modelName: modelName,
+    parseSSE: parseSSE, claudeFromStream: claudeFromStream, geminiFromStream: geminiFromStream, writingShare: writingShare,
     MODELS: MODELS, DEFAULT_MODEL: DEFAULT_MODEL, SECTIONS: SECTIONS, SYSTEM: SYSTEM, REPORT_TOOL: REPORT_TOOL,
     compactData: compactData, buildRequest: buildRequest, parseResponse: parseResponse, tidyReport: tidyReport,
     apiError: apiError, writeReport: writeReport, money: money

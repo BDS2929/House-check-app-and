@@ -75,6 +75,10 @@ public class MainActivity extends Activity {
     private final Object sharedLock = new Object();
     private JSONArray sharedImages = new JSONArray();
     private String sharedText = "";
+    // A report to open, from a tapped "Report ready" notification
+    private volatile String openReportId = null;
+    // Whether the app is on screen (no "Report ready" notification is needed then)
+    private volatile boolean resumed = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -148,6 +152,7 @@ public class MainActivity extends Activity {
             if (Build.VERSION.SDK_INT >= 33) BackApi33.register(this);
             web.loadUrl(ORIGIN + "index.html");
             takeShareIntent(getIntent());
+            takeOpenIntent(getIntent());
         } catch (Throwable t) {
             web = null;
             showReport("The screen could not start (Android System WebView may be updating or switched off). Take a screenshot and send it to Claude.", App.describe(this, t));
@@ -159,10 +164,38 @@ public class MainActivity extends Activity {
         super.onNewIntent(intent);
         setIntent(intent);
         takeShareIntent(intent);
+        takeOpenIntent(intent);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        resumed = true;
+        js("window.__resumed && window.__resumed()");
+    }
+
+    @Override
+    protected void onPause() {
+        resumed = false;
+        super.onPause();
+    }
+
+    /** "Report ready" notification tapped: the page opens that report. */
+    private void takeOpenIntent(Intent intent) {
+        if (intent == null) return;
+        String id = intent.getStringExtra("report");
+        if (id == null || id.isEmpty()) return;
+        intent.removeExtra("report");
+        openReportId = id;
+        js("window.__openReady && window.__openReady()");
     }
 
     @Override
     protected void onDestroy() {
+        // The page does the check, so closing the app stops it: say so rather than leave the progress showing
+        if (ReportService.running && isFinishing()) {
+            ReportService.finish(this, null, "House check stopped", "The app was closed before the report was finished. Open it and run the check again.", true);
+        }
         super.onDestroy();
         executor.shutdownNow();
         if (web != null) {
@@ -585,16 +618,62 @@ public class MainActivity extends Activity {
             return insetsJson;
         }
 
-        /** spec: see Net.request. Answers through window.__native(id, ok, data). */
+        /** spec: see Net.request. Answers through window.__native(id, ok, data); streamed answers report progress through window.__progress(id, bytes). */
         @JavascriptInterface
         public void http(final String id, final String spec) {
+            final boolean stream = spec != null && spec.contains("\"stream\":true");
             executor.execute(() -> {
                 try {
-                    reply(id, true, Net.request(spec));
+                    Net.Progress p = stream ? bytes -> js("window.__progress && window.__progress(" + JSONObject.quote(id) + "," + bytes + ")") : null;
+                    reply(id, true, Net.request(spec, p));
                 } catch (Throwable t) {
                     reply(id, false, t.getClass().getSimpleName() + ": " + t.getMessage());
                 }
             });
+        }
+
+        /** Android 13+: asks once for permission to show notifications (progress and "Report ready"). */
+        @JavascriptInterface
+        public void askNotify() {
+            if (Build.VERSION.SDK_INT < 33) return;
+            runOnUiThread(() -> {
+                try {
+                    if (checkSelfPermission("android.permission.POST_NOTIFICATIONS") != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                        requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 9);
+                    }
+                } catch (Throwable t) {
+                    Log.w(TAG, "notify permission", t);
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void bgStart(String title) {
+            ReportService.start(getApplicationContext(), title);
+        }
+
+        @JavascriptInterface
+        public void bgProgress(int pct, String text) {
+            ReportService.progress(getApplicationContext(), pct, text);
+        }
+
+        /** The report is saved: stop the service and, if the app is not on screen, say it is ready. */
+        @JavascriptInterface
+        public void bgDone(String reportId, String title, String text) {
+            ReportService.finish(getApplicationContext(), reportId, title, text, !resumed);
+        }
+
+        @JavascriptInterface
+        public void bgFail(String text) {
+            ReportService.finish(getApplicationContext(), null, "House check stopped", text, !resumed);
+        }
+
+        /** The report id from a tapped notification, once. */
+        @JavascriptInterface
+        public String takeOpenReport() {
+            String id = openReportId;
+            openReportId = null;
+            return id == null ? "" : id;
         }
 
         /** {"images": [data addresses], "text": shared text}; empties the waiting list. */

@@ -313,7 +313,8 @@ test('Gemini: tries another request shape if the first is not recognised', async
     const body = JSON.parse(spec.body);
     seen.push(Object.keys(body.generationConfig).join(','));
     assert.equal(spec.headers['x-goog-api-key'], 'AIzaTEST');
-    assert.match(spec.url, /\/v1beta\/models\/gemini-3\.8-flash:generateContent$/);
+    assert.match(spec.url, /\/v1beta\/models\/gemini-3\.8-flash:streamGenerateContent\?alt=sse$/);
+    assert.equal(spec.stream, true);
     if (body.generationConfig.responseFormat) return { status: 400, body: '{"error":{"code":400,"message":"Invalid JSON payload received. Unknown name \\"responseFormat\\" at \'generation_config\': Cannot find field.","status":"INVALID_ARGUMENT"}}' };
     return ok({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: '{"verdict":"Looks good"}' }] } }] });
   };
@@ -379,4 +380,42 @@ test('the sale history gives the Land Registry address, and asks about nearby sa
   assert.equal(lrBodies.length, 1 + 3, 'own postcode, then 25 nearby postcodes in groups of 10');
   assert.ok(!/FILTER/.test(lrBodies[1]), 'dates are filtered in the app');
   assert.match(data.steps.sales.text, /nearby sales not available/);
+});
+
+test('streamed answers are put back together, with progress along the way', async () => {
+  const report = { verdict: 'Proceed with caution', headline: 'Check the LPG', pros: [{ title: 'Garden', detail: 'Big' }] };
+  const json = JSON.stringify(report);
+  // Gemini: several events, a thought part to skip, usage at the end
+  const gem = [json.slice(0, 20), json.slice(20, 50), json.slice(50)].map((t, i) =>
+    'data: ' + JSON.stringify({ candidates: [{ content: { parts: i === 0 ? [{ text: 'hmm', thought: true }, { text: t }] : [{ text: t }] }, finishReason: i === 2 ? 'STOP' : undefined }], usageMetadata: i === 2 ? { promptTokenCount: 100, candidatesTokenCount: 50 } : undefined, modelVersion: 'gemini-3.8-flash' })).join('\r\n\r\n');
+  const g = AI.parseGeminiResponse(AI.geminiFromStream(gem));
+  assert.equal(g.report.verdict, 'Proceed with caution');
+  assert.deepEqual(g.usage, { input_tokens: 100, output_tokens: 50 });
+  // Claude: tool input arrives as pieces of JSON
+  const ev = (o) => 'event: ' + o.type + '\ndata: ' + JSON.stringify(o) + '\n\n';
+  const cl = ev({ type: 'message_start', message: { model: 'claude-sonnet-5-5', usage: { input_tokens: 900, output_tokens: 1 } } }) +
+    ev({ type: 'content_block_start', index: 0, content_block: { type: 'tool_use', name: 'submit_report', input: {} } }) +
+    [json.slice(0, 7), json.slice(7, 40), json.slice(40)].map((p) => ev({ type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: p } })).join('') +
+    ev({ type: 'content_block_stop', index: 0 }) + ev({ type: 'message_delta', delta: { stop_reason: 'tool_use' }, usage: { output_tokens: 321 } }) + ev({ type: 'message_stop' });
+  const c = AI.parseResponse(AI.claudeFromStream(cl));
+  assert.equal(c.report.headline, 'Check the LPG');
+  assert.equal(c.usage.output_tokens, 321);
+  assert.equal(c.model, 'claude-sonnet-5-5');
+  assert.throws(() => AI.claudeFromStream(ev({ type: 'error', error: { type: 'overloaded_error', message: 'Overloaded' } })), /Overloaded/);
+  // the progress callback reaches the request, and the request asks for a stream
+  const seen = [];
+  const net = async (spec, onProgress) => { onProgress(1000); onProgress(5000); seen.push(JSON.parse(spec.body).stream); return { status: 200, body: cl }; };
+  const bytes = [];
+  const r = await AI.writeReportWith(net, { provider: 'claude', key: 'sk-ant-x' }, GEM_DATA, GEM_INPUT, async () => {}, (b) => bytes.push(b));
+  assert.equal(r.report.verdict, 'Proceed with caution');
+  assert.deepEqual(bytes, [1000, 5000]);
+  assert.deepEqual(seen, [true]);
+  // the share of writing done only goes up, and stays below 100% until the answer is in
+  let last = -1;
+  for (const [t, b] of [[0, 0], [20, 0], [40, 0], [50, 3000], [60, 12000], [70, 24000], [80, 30000], [120, 90000]]) {
+    const v = AI.writingShare('gemini', t, b);
+    assert.ok(v >= last && v < 1, t + ' ' + b + ' ' + v);
+    last = v;
+  }
+  assert.ok(AI.writingShare('gemini', 60, 26000) > 0.85);
 });

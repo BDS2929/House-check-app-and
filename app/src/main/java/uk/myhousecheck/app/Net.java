@@ -19,6 +19,11 @@ final class Net {
 
     static final String UA = "MyHouseCheck/1.0 (Android; https://github.com/BDS2929/House-check-app-and)";
 
+    /** Told how many bytes of a streamed answer have arrived so far (about twice a second). */
+    interface Progress {
+        void onBytes(long bytes);
+    }
+
     /** Plain GET returning {"status": code, "body": text}. */
     static String get(String url) throws Exception {
         JSONObject spec = new JSONObject();
@@ -32,7 +37,12 @@ final class Net {
      * Throws only if the request could not be made at all.
      */
     static String request(String specJson) throws Exception {
+        return request(specJson, null);
+    }
+
+    static String request(String specJson, Progress progress) throws Exception {
         JSONObject spec = new JSONObject(specJson);
+        boolean stream = spec.optBoolean("stream", false);
         String url = spec.getString("url");
         if (!url.startsWith("https://")) throw new IllegalArgumentException("Only https addresses are allowed");
         String method = spec.optString("method", "GET").toUpperCase(java.util.Locale.ROOT);
@@ -44,7 +54,7 @@ final class Net {
             c.setReadTimeout(timeout * 1000);
             c.setRequestMethod(method);
             c.setRequestProperty("User-Agent", UA);
-            c.setRequestProperty("Accept", binary ? "*/*" : "application/json");
+            c.setRequestProperty("Accept", binary ? "*/*" : stream ? "text/event-stream, application/json" : "application/json");
             JSONObject headers = spec.optJSONObject("headers");
             if (headers != null) {
                 Iterator<String> keys = headers.keys();
@@ -63,7 +73,7 @@ final class Net {
             }
             int code = c.getResponseCode();
             InputStream in = code >= 400 ? c.getErrorStream() : c.getInputStream();
-            byte[] bytes = in == null ? new byte[0] : read(in);
+            byte[] bytes = in == null ? new byte[0] : read(in, code < 400 ? progress : null);
             JSONObject o = new JSONObject();
             o.put("status", code);
             if (binary && code < 400) {
@@ -78,15 +88,22 @@ final class Net {
         }
     }
 
-    private static byte[] read(InputStream in) throws Exception {
+    private static byte[] read(InputStream in, Progress progress) throws Exception {
         try (InputStream s = in) {
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             byte[] buf = new byte[16384];
             int n;
+            long last = 0;
             while ((n = s.read(buf)) > 0) {
                 out.write(buf, 0, n);
                 if (out.size() > 12_000_000) throw new IllegalStateException("Response too large");
+                long now = System.currentTimeMillis();
+                if (progress != null && now - last > 450) {
+                    last = now;
+                    progress.onBytes(out.size());
+                }
             }
+            if (progress != null) progress.onBytes(out.size());
             return out.toByteArray();
         }
     }

@@ -39,8 +39,18 @@
     });
   }
   /** The request function the checks and the AI use: resolves to {status, body} or {status, type, base64}. */
-  function net(spec) {
-    return call('http', spec).then(function (s) { return JSON.parse(s); });
+  var progressFns = {};
+  window.__progress = function (id, bytes) { var f = progressFns[id]; if (f) f(bytes); };
+  /** The request function the checks and the AI use. onProgress(bytes) follows a streamed answer. */
+  function net(spec, onProgress) {
+    var id = 'n' + (seq + 1);
+    if (onProgress) progressFns[id] = onProgress;
+    return call('http', spec).then(function (s) { delete progressFns[id]; return JSON.parse(s); },
+      function (e) { delete progressFns[id]; throw e; });
+  }
+  function bg(method) {
+    var args = Array.prototype.slice.call(arguments, 1);
+    try { if (A && A[method]) A[method].apply(A, args); } catch (e) { /* notifications are a bonus */ }
   }
 
   var mem = {};
@@ -342,12 +352,33 @@
     $('#runDone').hidden = true;
     show('run');
     running = true;
-    var started = Date.now(), data = null, result = null, aiError = '';
+    var data = null, result = null, aiError = '';
+    // Progress: the data checks take the first 38% (40% before the AI), the AI the rest
+    var dataEnd = key ? 38 : 100, pct = 0, lastSent = -1, lastTime = 0, label = 'Starting…';
+    var WEIGHT = { postcode: 4, sales: 14, planning: 24, designations: 29, flood: 35, landfill: 38 };
+    function setPct(n, text) {
+      pct = Math.max(pct, Math.min(100, Math.round(n)));
+      if (text) label = text;
+      $('#pctNum').textContent = pct + '%';
+      $('#pctBar').style.width = pct + '%';
+      $('#pctText').textContent = label;
+      var now = Date.now();
+      if (pct !== lastSent && (now - lastTime > 900 || pct === 100)) { lastSent = pct; lastTime = now; bg('bgProgress', pct, label); }
+    }
+    bg('askNotify');
+    bg('bgStart', 'Checking ' + addressOf(input));
+    pct = 0; setPct(0, 'Starting…');
+    function onStep(id, state, text) {
+      setStep(id, state, text);
+      if (state === 'run') setPct(pct, (STEP_LABELS[id] || '') + '…');
+      else if (WEIGHT[id]) setPct(WEIGHT[id] * dataEnd / 38);
+    }
     try {
-      data = await Checks.runAll({ house: input.house, postcode: input.postcode }, { net: net, readPixels: readPixels, onStep: setStep });
+      data = await Checks.runAll({ house: input.house, postcode: input.postcode }, { net: net, readPixels: readPixels, onStep: onStep });
       if (!data.location) throw new Error((data.steps.postcode && data.steps.postcode.text) || 'The postcode could not be found.');
       if (key) {
         setStep('ai', 'run', 'Preparing the screenshots…');
+        setPct(39, 'Preparing the screenshots…');
         var ai = { house: input.house, postcode: input.postcode, link: input.link, notes: input.notes, criteria: getPref('criteria'), images: {} };
         var total = 0;
         for (var k = 0; k < KINDS.length; k++) {
@@ -361,11 +392,17 @@
             });
           }
         }
-        var model = aiModel(), who = aiName();
-        var tick = setInterval(function () { setStep('ai', 'run', who + ' is writing the report… ' + Math.round((Date.now() - started) / 1000) + ' s'); }, 1000);
+        var model = aiModel(), who = aiName(), prov = provider(), aiStart = Date.now(), bytes = 0;
+        var writing = function () {
+          var share = AI.writingShare(prov, (Date.now() - aiStart) / 1000, bytes);
+          setPct(40 + 59 * share, who + ' is writing the report');
+          setStep('ai', 'run', bytes ? who + ' is writing the report…' : who + ' is reading the data and screenshots…');
+        };
+        writing();
+        var tick = setInterval(writing, 700);
         try {
-          result = await AI.writeReportWith(net, { provider: provider(), key: key, model: model }, data, ai);
-          setStep('ai', 'ok', 'Done in ' + Math.round((Date.now() - started) / 1000) + ' s');
+          result = await AI.writeReportWith(net, { provider: prov, key: key, model: model }, data, ai, null, function (b) { bytes = b; });
+          setStep('ai', 'ok', 'Report written');
         } catch (e) {
           aiError = String(e.message || e);
           setStep('ai', 'fail', aiError);
@@ -382,13 +419,18 @@
       var list = index().filter(function (r) { return r.id !== id; });
       list.unshift({ id: id, address: saved.address, date: saved.created, verdict: saved.report ? saved.report.verdict : '' });
       setIndex(list);
+      setPct(100, 'Done');
       running = false;
+      if (saved.report) bg('bgDone', id, 'Your house report is ready', saved.address + ' · ' + saved.report.verdict);
+      else if (aiError) bg('bgDone', id, 'House check finished without the report', saved.address + ': ' + aiError);
+      else bg('bgDone', id, 'House check ready', saved.address + ' (data only)');
       history = ['home'];
       renderReport(saved);
       show('report', true);
       if (aiError) toast('The report could not be written: ' + aiError, 7000);
     } catch (e) {
       running = false;
+      bg('bgFail', 'The check could not finish: ' + (e.message || e));
       $('#runMsg').innerHTML = '<div class="err">' + esc(e.message || e) + '</div>';
       $('#runDone').hidden = false;
     }
@@ -684,6 +726,17 @@
   renderHome();
   show(getPref('welcomed') ? 'home' : 'welcome', true);
   setTimeout(takeShared, 300);
+
+  /* A tapped "Report ready" notification opens that report. */
+  window.__openReady = function () {
+    var id = '';
+    try { id = A && A.takeOpenReport ? A.takeOpenReport() : ''; } catch (e) { id = ''; }
+    if (!id || running) return;
+    if (current && current.id === id && $('#report').classList.contains('on')) return;
+    history = ['home'];
+    openReport(id);
+  };
+  setTimeout(window.__openReady, 350);
 
   window.__houseApp = { openForm: openForm, openReport: openReport, renderReport: renderReport, runCheck: runCheck, show: show, input: function () { return input; } };
 })();

@@ -10,6 +10,8 @@ Two AIs can write the report, chosen in Settings:
 - **Google Gemini (free)**: the default, for testing and the free version. Free key, no card, a limited number of reports a day.
 - **Claude (paid)**: for the paid version.
 
+While a check runs, the app shows a completion percentage (the AI's answer is streamed, so the writing part follows how much has arrived). The check carries on with the app in the background or the phone locked, with a progress notification and a "Report ready" notification that opens the report.
+
 The report (on screen and as a PDF) shows the house photo at the top, the floor plan in the layout section and the EPC in the energy section. The PDF ends with "What the app found": the sales, planning applications, designations, flood and landfill data behind the report.
 
 The method follows the Ingleby Paddocks pre-offer assessment: sale and listing history, layout and floor plan (room table, bedroom sizes against the national space standard), energy and construction, planning at the house and around the postcode, flood risk, ground and environment, designations, value and market, and fit with what you are looking for. It ends with questions for the agent, solicitor and surveyor, and a "still needed from you" list with phone steps.

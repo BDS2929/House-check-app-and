@@ -86,6 +86,11 @@
   .steps .lbl { font-weight: 600; }
   .steps .txt { font-size: 13px; color: var(--muted); }
   @keyframes spin { to { transform: rotate(360deg); } }
+  .prog .pct { display: flex; align-items: baseline; gap: 12px; margin-bottom: 10px; }
+  .prog #pctNum { font-size: 34px; font-weight: 800; color: var(--accent); font-variant-numeric: tabular-nums; min-width: 86px; }
+  .prog .ptext { color: var(--muted); font-size: 14px; }
+  .prog .bar { height: 10px; border-radius: 999px; background: #0E1525; overflow: hidden; border: 1px solid var(--line); }
+  .prog .bar span { display: block; height: 100%; width: 0; background: linear-gradient(90deg, #E9B90A, var(--accent)); border-radius: 999px; transition: width .6s ease; }
 
   /* report */
   .verdict { border-radius: var(--radius); padding: 16px; margin-bottom: 12px; background: var(--card); border: 1px solid var(--line); border-left: 6px solid var(--none); }
@@ -265,9 +270,13 @@
 <!-- running -->
 <section id="run" class="screen">
   <div class="top"><h1>Checking<small id="runAddr"></small></h1></div>
+  <div class="card prog">
+    <div class="pct"><span id="pctNum">0%</span><span class="ptext" id="pctText">Starting…</span></div>
+    <div class="bar"><span id="pctBar"></span></div>
+  </div>
   <div class="card"><ul class="steps" id="steps"></ul></div>
   <div id="runMsg"></div>
-  <p class="footer-note">Keep the app open. The data checks take under a minute; writing the report takes one to three minutes.</p>
+  <p class="footer-note">You can leave the app or lock your phone: the check carries on, and a notification tells you when the report is ready.</p>
   <button class="btn" id="runDone" hidden>Back</button>
 </section>
 
