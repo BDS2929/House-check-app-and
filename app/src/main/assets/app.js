@@ -40,8 +40,8 @@
   }
   /** The request function the checks and the AI use: resolves to {status, body} or {status, type, base64}. */
   var progressFns = {};
-  window.__progress = function (id, bytes) { var f = progressFns[id]; if (f) f(bytes); };
-  /** The request function the checks and the AI use. onProgress(bytes) follows a streamed answer. */
+  window.__progress = function (id, bytes, thinking) { var f = progressFns[id]; if (f) f(bytes, !!thinking); };
+  /** The request function the checks and the AI use. onProgress(bytes, thinking) follows a streamed answer. */
   function net(spec, onProgress) {
     var id = 'n' + (seq + 1);
     if (onProgress) progressFns[id] = onProgress;
@@ -392,16 +392,23 @@
             });
           }
         }
-        var model = aiModel(), who = aiName(), prov = provider(), aiStart = Date.now(), bytes = 0;
+        var model = aiModel(), who = aiName(), prov = provider(), aiStart = Date.now();
+        var bytes = 0, thinking = false, thinkBytes = 0, writeFrom = -1;
         var writing = function () {
-          var share = AI.writingShare(prov, (Date.now() - aiStart) / 1000, bytes);
-          setPct(40 + 59 * share, who + ' is writing the report');
-          setStep('ai', 'run', bytes ? who + ' is writing the report…' : who + ' is reading the data and screenshots…');
+          var writeBytes = writeFrom >= 0 ? bytes - writeFrom : 0;
+          var share = AI.writingShare(prov, (Date.now() - aiStart) / 1000, writeBytes, thinkBytes);
+          var what = writeFrom >= 0 ? who + ' is writing the report' : thinkBytes ? who + ' is thinking about the house' : who + ' is reading the data and screenshots';
+          setPct(40 + 59 * share, what);
+          setStep('ai', 'run', what + '…');
         };
         writing();
         var tick = setInterval(writing, 700);
         try {
-          result = await AI.writeReportWith(net, { provider: prov, key: key, model: model }, data, ai, null, function (b) { bytes = b; });
+          result = await AI.writeReportWith(net, { provider: prov, key: key, model: model }, data, ai, null, function (b, th) {
+            if (th) thinkBytes = b;                       // still thinking
+            else if (writeFrom < 0) writeFrom = thinkBytes; // the report has started
+            bytes = b;
+          });
           setStep('ai', 'ok', 'Report written');
         } catch (e) {
           aiError = String(e.message || e);

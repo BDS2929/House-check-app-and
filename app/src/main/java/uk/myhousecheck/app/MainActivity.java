@@ -624,7 +624,7 @@ public class MainActivity extends Activity {
             final boolean stream = spec != null && spec.contains("\"stream\":true");
             executor.execute(() -> {
                 try {
-                    Net.Progress p = stream ? bytes -> js("window.__progress && window.__progress(" + JSONObject.quote(id) + "," + bytes + ")") : null;
+                    Net.Progress p = stream ? (bytes, thinking) -> js("window.__progress && window.__progress(" + JSONObject.quote(id) + "," + bytes + "," + thinking + ")") : null;
                     reply(id, true, Net.request(spec, p));
                 } catch (Throwable t) {
                     reply(id, false, t.getClass().getSimpleName() + ": " + t.getMessage());

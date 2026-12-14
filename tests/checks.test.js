@@ -321,7 +321,7 @@ test('Gemini: tries another request shape if the first is not recognised', async
   const r = await AI.writeReportWith(net, { provider: 'gemini', key: 'AIzaTEST' }, GEM_DATA, GEM_INPUT, async () => {});
   assert.equal(r.report.verdict, 'Looks good');
   assert.equal(r.model, 'gemini-3.8-flash');
-  assert.deepEqual(seen, ['maxOutputTokens,temperature,responseFormat', 'maxOutputTokens,temperature,responseMimeType,responseJsonSchema']);
+  assert.deepEqual(seen, ['maxOutputTokens,temperature,responseFormat,thinkingConfig', 'maxOutputTokens,temperature,responseMimeType,responseJsonSchema,thinkingConfig']);
   await assert.rejects(AI.writeReportWith(net, { provider: 'gemini', key: '' }, GEM_DATA, GEM_INPUT), /Gemini API key/);
   const limited = async () => ({ status: 429, body: '{"error":{"status":"RESOURCE_EXHAUSTED","message":"quota"}}' });
   await assert.rejects(AI.writeReportWith(limited, { provider: 'gemini', key: 'AIzaX' }, GEM_DATA, GEM_INPUT), /limit is used up/);
@@ -418,4 +418,24 @@ test('streamed answers are put back together, with progress along the way', asyn
     last = v;
   }
   assert.ok(AI.writingShare('gemini', 60, 26000) > 0.85);
+});
+
+test('Gemini thinking: streamed when possible, left out if not known, and the bar keeps moving', async () => {
+  const shapes = [];
+  const net = async (spec) => {
+    const g = JSON.parse(spec.body).generationConfig;
+    shapes.push(Object.keys(g).filter((k) => /response|thinking/.test(k)).join('+'));
+    if (g.responseFormat) return { status: 400, body: '{"error":{"message":"Unknown name \"responseFormat\""}}' };
+    if (g.thinkingConfig) return { status: 400, body: '{"error":{"message":"Unknown name \"thinkingConfig\" at generation_config"}}' };
+    return ok({ candidates: [{ content: { parts: [{ text: '{"verdict":"Looks good"}' }] } }] });
+  };
+  const r = await AI.writeReportWith(net, { provider: 'gemini', key: 'AQ.x' }, GEM_DATA, GEM_INPUT, async () => {});
+  assert.equal(r.report.verdict, 'Looks good');
+  assert.deepEqual(shapes, ['responseFormat+thinkingConfig', 'responseMimeType+responseJsonSchema+thinkingConfig', 'responseMimeType+responseJsonSchema']);
+  assert.deepEqual(AI.buildGeminiRequest(GEM_DATA, GEM_INPUT, 'json', true).generationConfig.thinkingConfig, { includeThoughts: true });
+  // waiting alone keeps creeping (it never sits still), thinking adds to it, and it stays below the writing
+  const w = (t, wb, tb) => AI.writingShare('gemini', t, wb, tb);
+  assert.ok(w(40, 0, 0) < w(90, 0, 0) && w(90, 0, 0) < w(240, 0, 0) && w(600, 0, 0) <= 0.3);
+  assert.ok(w(60, 0, 6000) > w(60, 0, 0));
+  assert.ok(w(60, 13000, 6000) > w(60, 0, 8000));
 });

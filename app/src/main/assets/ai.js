@@ -337,7 +337,7 @@
   /* ------------------------------------------------------------------ Google Gemini */
 
   /** The same request in Gemini's shape. variant: 'format' (responseFormat), 'json' (responseJsonSchema), 'plain'. */
-  function buildGeminiRequest(data, input, variant) {
+  function buildGeminiRequest(data, input, variant, thoughts) {
     var claude = buildRequest(data, input, 'x');
     var parts = [];
     claude.messages[0].content.forEach(function (c) {
@@ -352,6 +352,8 @@
     if (variant === 'format') gen.responseFormat = { text: { mimeType: 'application/json', schema: schema } };
     else if (variant === 'json') { gen.responseMimeType = 'application/json'; gen.responseJsonSchema = schema; }
     else gen.responseMimeType = 'application/json';
+    // Summaries of Gemini's thinking are streamed too, so the app can show progress while it thinks
+    if (thoughts) gen.thinkingConfig = { includeThoughts: true };
     return {
       systemInstruction: { parts: [{ text: SYSTEM.replace('- Fill in the report form completely by calling submit_report once.', '- Answer only with the completed report form as JSON.') }] },
       contents: [{ role: 'user', parts: parts }],
@@ -391,19 +393,20 @@
 
   /** True when a 400 is about the request's shape (an unknown field), so another shape may work. */
   function shapeProblem(status, body) {
-    return status === 400 && /Unknown name|Invalid JSON payload|Cannot find field|responseFormat|responseJsonSchema|schema/i.test(String(body || ''));
+    return status === 400 && /Unknown name|Invalid JSON payload|Cannot find field|responseFormat|responseJsonSchema|schema|thinking|thought/i.test(String(body || ''));
   }
 
   async function writeReportGemini(net, apiKey, data, input, model, wait, onProgress) {
     if (!apiKey) throw new Error('Add your Gemini API key in Settings first.');
     wait = wait || function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
-    var variants = ['format', 'json', 'plain'], busyRetried = false;
+    // Request shapes, newest first; if Gemini does not know a field, the next shape leaves it out
+    var variants = [{ f: 'format', t: true }, { f: 'json', t: true }, { f: 'json', t: false }, { f: 'plain', t: false }], busyRetried = false;
     for (var i = 0; i < variants.length; i++) {
       var res = await net({
         url: 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model || DEFAULT_GEMINI) + ':streamGenerateContent?alt=sse',
-        method: 'POST', timeout: 600, stream: true,
+        method: 'POST', timeout: 300, stream: true,
         headers: { 'x-goog-api-key': apiKey, 'content-type': 'application/json' },
-        body: JSON.stringify(buildGeminiRequest(data, input, variants[i]))
+        body: JSON.stringify(buildGeminiRequest(data, input, variants[i].f, variants[i].t))
       }, onProgress);
       if (res.status === 200) {
         var out = parseGeminiResponse(geminiFromStream(res.body));
@@ -427,14 +430,15 @@
   var EXPECTED_BYTES = { gemini: 26000, claude: 52000 };
 
   /**
-   * Share (0 to 0.99) of the writing done: a little for the wait before the first words arrive,
-   * then by the size of the answer so far; it slows near the end rather than stopping.
+   * Share (0 to 0.99) of the AI step done. Before the report starts: a slow creep with time that
+   * never stops, plus the thinking received so far. Then by the size of the report so far; it
+   * slows near the end rather than stopping. thinkBytes and writeBytes are counted separately.
    */
-  function writingShare(provider, seconds, bytes) {
-    var waitPart = 0.12 * Math.min(1, seconds / 40);
-    var exp = EXPECTED_BYTES[provider] || 30000, x = bytes / exp;
-    var bytePart = x <= 0.9 ? x : 0.9 + 0.09 * (1 - Math.exp(-(x - 0.9) * 4));
-    return Math.min(0.99, waitPart + 0.87 * bytePart);
+  function writingShare(provider, seconds, writeBytes, thinkBytes) {
+    var before = Math.min(0.3, 0.16 * (1 - Math.exp(-seconds / 60)) + 0.14 * Math.min(1, (thinkBytes || 0) / 8000));
+    var x = (writeBytes || 0) / (EXPECTED_BYTES[provider] || 30000);
+    var f = x <= 0.9 ? x : 0.9 + 0.09 * (1 - Math.exp(-(x - 0.9) * 4));
+    return Math.min(0.99, before + (0.99 - before) * f);
   }
 
   function modelName(id) {

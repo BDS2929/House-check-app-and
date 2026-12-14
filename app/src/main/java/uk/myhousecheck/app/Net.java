@@ -17,11 +17,16 @@ import java.util.Iterator;
 final class Net {
     private Net() {}
 
+    private static final java.util.regex.Pattern THOUGHT = java.util.regex.Pattern.compile("\"thought\"\\s*:\\s*true");
+
     static final String UA = "MyHouseCheck/1.0 (Android; https://github.com/BDS2929/House-check-app-and)";
 
-    /** Told how many bytes of a streamed answer have arrived so far (about twice a second). */
+    /**
+     * Told how many bytes of a streamed answer have arrived so far (about twice a second), and
+     * whether the latest part was the AI's thinking rather than the report itself.
+     */
     interface Progress {
-        void onBytes(long bytes);
+        void onBytes(long bytes, boolean thinking);
     }
 
     /** Plain GET returning {"status": code, "body": text}. */
@@ -94,16 +99,22 @@ final class Net {
             byte[] buf = new byte[16384];
             int n;
             long last = 0;
+            boolean thinking = false;
             while ((n = s.read(buf)) > 0) {
                 out.write(buf, 0, n);
                 if (out.size() > 12_000_000) throw new IllegalStateException("Response too large");
-                long now = System.currentTimeMillis();
-                if (progress != null && now - last > 450) {
-                    last = now;
-                    progress.onBytes(out.size());
+                if (progress != null) {
+                    String part = new String(buf, 0, n, java.nio.charset.StandardCharsets.ISO_8859_1);
+                    if (THOUGHT.matcher(part).find()) thinking = true;
+                    else if (part.contains("\"text\"") || part.contains("partial_json")) thinking = false;
+                    long now = System.currentTimeMillis();
+                    if (now - last > 450) {
+                        last = now;
+                        progress.onBytes(out.size(), thinking);
+                    }
                 }
             }
-            if (progress != null) progress.onBytes(out.size());
+            if (progress != null) progress.onBytes(out.size(), false);
             return out.toByteArray();
         }
     }
