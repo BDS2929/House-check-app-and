@@ -50,9 +50,12 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
 
   var W = 595.28, H = 841.89;   // A4 in points; drawing uses a top-left origin
 
-  function Pdf() { this.pages = []; this.images = []; this.page = null; }
-
-  Pdf.prototype.addPage = function () { this.page = []; this.pages.push(this.page); return this; };
+  function Pdf() { this.pages = []; this.images = []; this.links = []; this.page = null; }
+  Pdf.prototype.addPage = function () { this.page = []; this.pages.push(this.page); this.links.push([]); return this; };
+  /* A clickable area (top-left origin) that opens a web address. */
+  Pdf.prototype.link = function (x, y, w, h, url) {
+    if (/^https?:\/\//.test(url || '')) this.links[this.links.length - 1].push({ x: x, y: y, w: w, h: h, url: url });
+  };
   Pdf.prototype.op = function (s) { this.page.push(s); };
 
   Pdf.prototype.text = function (str, x, y, o) {
@@ -167,10 +170,15 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
         ' /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ' + im.data.length + ' >>\nstream\n' + im.data + '\nendstream') };
     });
     var xobj = imgRefs.length ? ' /XObject << ' + imgRefs.map(function (r) { return '/' + r.name + ' ' + r.id + ' 0 R'; }).join(' ') + ' >>' : '';
-    var kids = this.pages.map(function (ops) {
+    var kids = this.pages.map(function (ops, pi) {
       var content = ops.join('\n');
       var c = add('<< /Length ' + content.length + ' >>\nstream\n' + content + '\nendstream');
+      var annots = (self.links[pi] || []).map(function (l) {
+        var url = l.url.replace(/[^\x21-\x7e]/g, encodeURIComponent).replace(/([\\()])/g, '\\$1');
+        return add('<< /Type /Annot /Subtype /Link /Rect [' + [l.x, H - l.y - l.h, l.x + l.w, H - l.y].map(num).join(' ') + '] /Border [0 0 0] /A << /S /URI /URI (' + url + ') >> >>');
+      });
       return add('<< /Type /Page /Parent ' + pagesObj + ' 0 R /MediaBox [0 0 ' + W + ' ' + H + '] /Contents ' + c + ' 0 R' +
+        (annots.length ? ' /Annots [' + annots.map(function (a) { return a + ' 0 R'; }).join(' ') + ']' : '') +
         ' /Resources << /Font << /F1 ' + f1 + ' 0 R /F2 ' + f2 + ' 0 R >>' + xobj + ' >> >>');
     });
     objs[catalog - 1] = '<< /Type /Catalog /Pages ' + pagesObj + ' 0 R >>';
@@ -190,11 +198,33 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
 
   /* ------------------------------------------------------------------ the house report */
 
-  var M = 40, INK = '#1A2233', GREY = '#5B6478', LIGHT = '#F3F5F9', LINE = '#D9DEE7', ACCENT = '#C99A06';
-  var GOOD = '#1E9E5A', WARN = '#D9822B', BAD = '#D64545', NONE = '#8A93A6';
+  var M = 40, NAVY = '#0D1321', YELLOW = '#FACC15', INK = '#1A2233', GREY = '#5B6478', LIGHT = '#F4F6FA', LINE = '#DCE1EA', BLUE = '#2F7BD0';
+  var GOOD = '#1E9E5A', WARN = '#D9822B', BAD = '#D64545', NONE = '#8A93A6', GOLD = '#B98A00';
+  var TINT = { '#1E9E5A': '#E2F4EA', '#D9822B': '#FCEEDD', '#D64545': '#FBE3E3', '#8A93A6': '#ECEEF3', '#2F7BD0': '#E1EDFA', '#B98A00': '#FBF3D6', '#B8A13A': '#F6F1D8' };
   var RATING = { 'Good': GOOD, 'Watch': WARN, 'Concern': BAD, 'Not checked': NONE };
   var SEV = { 'High': BAD, 'Medium': WARN, 'Low': '#B8A13A' };
-  var VERDICT = { 'Looks good': GOOD, 'Worth pursuing with checks': '#3F8FD8', 'Proceed with caution': WARN, 'Serious concerns': BAD, 'Not enough information': NONE };
+  var VERDICT = { 'Looks good': GOOD, 'Worth pursuing with checks': BLUE, 'Proceed with caution': WARN, 'Serious concerns': BAD, 'Not enough information': NONE };
+  var STATE = { 'Permitted': GOOD, 'Conditions': GOOD, 'Rejected': BAD, 'Undecided': WARN, 'Withdrawn': NONE, 'Referred': NONE, 'Unresolved': NONE, 'Other': NONE };
+  var MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+  function money(n) { return n == null || !isFinite(n) ? '-' : '£' + Math.round(n).toLocaleString('en-GB'); }
+  function day(iso) { var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso || ''); return m ? (+m[3]) + ' ' + MON[+m[2] - 1] + ' ' + m[1] : (iso || ''); }
+  function cap(s, n) { s = String(s || '').replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1).replace(/\s+\S*$/, '') + '…' : s; }
+  function tc(s) {
+    return String(s || '').toLowerCase().replace(/(^|[\s,(\-\/'&])([a-z])/g, function (m, a, b) { return a + b.toUpperCase(); })
+      .replace(/\b([a-z]{1,2}\d[a-z\d]?\s*\d[a-z]{2})\b/gi, function (m) { return m.toUpperCase(); });
+  }
+  function addr(s) { return tc([s.saon, s.paon, s.street, s.town].filter(Boolean).join(', ')); }
+
+  /* The app's icon: a yellow house with a tick, s points wide, top-left at (x, y). */
+  function logo(p, x, y, s, onLight) {
+    var k = s / 108, P = function (a, b) { return [x + a * k, y + b * k]; };
+    if (onLight) p.rect(x, y, s, s, { fill: NAVY, r: s * 0.22 });
+    p.poly([P(54, 27), P(81, 51), P(75, 51), P(75, 79), P(33, 79), P(33, 51), P(27, 51)], { fill: YELLOW });
+    p.poly([P(66, 31), P(72, 31), P(72, 44), P(66, 38.7)], { fill: YELLOW });
+    p.line(x + 42 * k, y + 62 * k, x + 51 * k, y + 70 * k, { color: NAVY, lw: 6 * k });
+    p.line(x + 51 * k, y + 70 * k, x + 67 * k, y + 53 * k, { color: NAVY, lw: 6 * k });
+  }
 
   function Doc(meta) {
     this.pdf = new Pdf();
@@ -203,26 +233,49 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
     this.newPage();
   }
   Doc.prototype.newPage = function () {
-    this.pdf.addPage();
+    var p = this.pdf.addPage();
     this.pageNo++;
-    this.y = M + 6;
-    var p = this.pdf;
-    p.text('My House Check', M, 24, { size: 8, color: GREY });
-    p.text(this.meta.address || '', W - M, 24, { size: 8, color: GREY, align: 'right' });
-    p.text('Page ' + this.pageNo, W - M, H - 18, { size: 8, color: GREY, align: 'right' });
-    p.text('A desk assessment from public data and your screenshots. Not a survey, valuation or legal advice.', M, H - 18, { size: 7.5, color: GREY });
+    if (this.pageNo > 1) {
+      logo(p, M, 16, 15, true);
+      p.text('My House Check', M + 21, 27, { size: 8.5, bold: true, color: INK });
+      p.text(cap(this.meta.address || '', 70), W - M, 27, { size: 8, color: GREY, align: 'right' });
+      p.line(M, 38, W - M, 38, { color: LINE, lw: 0.6 });
+      this.y = 64;
+    } else this.y = 40;
+    p.line(M, H - 34, W - M, H - 34, { color: LINE, lw: 0.6 });
+    p.text('A desk assessment from public data and your screenshots. Not a survey, a valuation or legal advice.', M, H - 21, { size: 7, color: GREY });
+    p.text('Page ' + this.pageNo, W - M, H - 21, { size: 7.5, color: GREY, align: 'right' });
   };
-  Doc.prototype.need = function (h) { if (this.y + h > H - M) this.newPage(); };
-  Doc.prototype.heading = function (str, color) {
-    this.need(48);
-    this.y += 8;
-    this.pdf.text(str, M, this.y, { size: 13, bold: true, color: color || INK });
-    this.pdf.line(M, this.y + 6, W - M, this.y + 6, { color: LINE, lw: 0.8 });
-    this.y += 22;
+  Doc.prototype.need = function (h) { if (this.y + h > H - 48) this.newPage(); };
+
+  /* A section title with a coloured bar; pill = {text, color} on the right. */
+  Doc.prototype.heading = function (title, color, pill) {
+    this.need(56);
+    this.y += 14;
+    this.pdf.rect(M, this.y - 12, 4, 16, { fill: color || YELLOW, r: 1.5 });
+    this.pdf.text(title, M + 12, this.y, { size: 13.5, bold: true, color: INK });
+    if (pill) this.pill(pill.text, W - M, this.y - 1, pill.color, 'right');
+    this.y += 16;
+  };
+  Doc.prototype.sub = function (title, note) {
+    this.need(40);
+    this.y += 6;
+    this.pdf.text(title.toUpperCase(), M, this.y, { size: 8, bold: true, color: GREY });
+    if (note) this.pdf.text(note, W - M, this.y, { size: 7.5, color: GREY, align: 'right' });
+    this.y += 17;
+  };
+  /* A small rounded label; align 'right' puts its right edge at x. Returns its width. */
+  Doc.prototype.pill = function (text, x, y, color, align) {
+    color = color || NONE;
+    var w = widthOf(text, 7.5, true) + 12;
+    if (align === 'right') x -= w;
+    this.pdf.rect(x, y - 9, w, 12.5, { fill: TINT[color] || LIGHT, r: 6 });
+    this.pdf.text(text, x + 6, y, { size: 7.5, bold: true, color: color });
+    return w;
   };
   Doc.prototype.para = function (str, o) {
     o = o || {};
-    var size = o.size || 9.5, lead = size * 1.38, x = M + (o.indent || 0), maxW = W - M - x;
+    var size = o.size || 9.5, lead = o.lead || size * 1.4, x = M + (o.indent || 0), maxW = (o.width || W - M - x);
     var lines = this.pdf.wrap(str, maxW, size, o.bold), self = this;
     lines.forEach(function (l) {
       self.need(lead);
@@ -231,202 +284,352 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
     });
     this.y += o.after == null ? 3 : o.after;
   };
-  /* A point with a coloured dot, a bold title and its detail. */
+  /* A point with a coloured dot, a bold title, an optional label and its detail. */
   Doc.prototype.point = function (title, detail, color, tag) {
-    this.need(30);
-    this.pdf.rect(M + 1, this.y - 7, 6, 6, { fill: color, r: 3 });
-    this.para((tag ? '[' + tag + '] ' : '') + title, { indent: 14, bold: true, after: 1 });
-    if (detail) this.para(detail, { indent: 14, color: '#333B4D', size: 9 });
-    this.y += 2;
+    var p = this.pdf, tw = tag ? widthOf(tag, 7.5, true) + 18 : 0;
+    var tl = p.wrap(title, W - 2 * M - 16 - tw, 10, true), dl = detail ? p.wrap(detail, W - 2 * M - 16, 9, false) : [];
+    this.need(tl.length * 13 + Math.min(dl.length, 3) * 12.5 + 8);
+    p.rect(M + 1, this.y - 7.5, 7, 7, { fill: color, r: 3.5 });
+    if (tag) this.pill(tag, W - M, this.y, color, 'right');
+    var self = this;
+    tl.forEach(function (l) { p.text(l, M + 16, self.y, { size: 10, bold: true, color: INK }); self.y += 13; });
+    dl.forEach(function (l) { self.need(12.5); p.text(l, M + 16, self.y, { size: 9, color: '#3A4357' }); self.y += 12.5; });
+    this.y += 6;
   };
-  /* A screenshot (JPEG data address), scaled to fit; starts a new page if it would not fit. */
+
+  /*
+   * A table. cols: [{title, w (share of the width), align: 'right'}]; rows: arrays of strings or
+   * {text, bold, color, link}. The header is repeated on a new page.
+   */
+  Doc.prototype.table = function (cols, rows, o) {
+    o = o || {};
+    var p = this.pdf, self = this, total = W - 2 * M, size = o.size || 8.8, lead = size * 1.32;
+    var widths = cols.map(function (c) { return c.w * total; });
+    function header(first) {
+      self.need(first ? 56 : 30);   // never leave a header alone at the foot of a page
+      var x = M;
+      cols.forEach(function (c, i) {
+        p.text(c.title.toUpperCase(), c.align === 'right' ? x + widths[i] - 6 : x + 6, self.y, { size: 7, bold: true, color: GREY, align: c.align === 'right' ? 'right' : 'left' });
+        x += widths[i];
+      });
+      p.line(M, self.y + 5, W - M, self.y + 5, { color: LINE, lw: 0.8 });
+      self.y += 16;
+    }
+    header(true);
+    rows.forEach(function (row, ri) {
+      var cells = row.map(function (c, i) {
+        var cell = typeof c === 'object' && c ? c : { text: c };
+        cell.lines = p.wrap(String(cell.text == null ? '' : cell.text), widths[i] - 12, size, cell.bold);
+        return cell;
+      });
+      var h = Math.max.apply(null, cells.map(function (c) { return c.lines.length; })) * lead + 7;
+      if (self.y + h > H - 48) { self.newPage(); header(); }
+      if (ri % 2 === 0) p.rect(M, self.y - size - 3, total, h, { fill: LIGHT });
+      var x = M;
+      cells.forEach(function (c, i) {
+        var right = cols[i].align === 'right';
+        c.lines.forEach(function (l, k) {
+          var tx = right ? x + widths[i] - 6 : x + 6, ty = self.y + k * lead;
+          var w = p.text(l, tx, ty, { size: size, bold: c.bold, color: c.color || (c.link ? BLUE : INK), align: right ? 'right' : 'left' });
+          if (c.link) p.link(right ? tx - w : tx, ty - size, w, size + 3, c.link);
+        });
+        x += widths[i];
+      });
+      self.y += h;
+    });
+    this.y += 8;
+  };
+
+  /* Tiles: [{label, value, sub, color}], three to a row. */
+  Doc.prototype.tiles = function (list) {
+    var p = this.pdf, gap = 9, tw = (W - 2 * M - 2 * gap) / 3, self = this;
+    for (var r = 0; r < list.length; r += 3) {
+      var row = list.slice(r, r + 3), th = 0;
+      row.forEach(function (t) {
+        t.vl = p.wrap(t.value, tw - 22, 12, true).slice(0, 2);
+        t.sl = p.wrap(t.sub || '', tw - 22, 7.8, false).slice(0, 3);
+        th = Math.max(th, 30 + t.vl.length * 15 + t.sl.length * 10.5 + 6);
+      });
+      this.need(th + gap);
+      row.forEach(function (t, i) {
+        var x = M + i * (tw + gap), y = self.y;
+        p.rect(x, y, tw, th, { fill: LIGHT, r: 7 });
+        p.rect(x, y + 10, 3.5, th - 20, { fill: t.color || NONE, r: 1.5 });
+        p.text(t.label.toUpperCase(), x + 12, y + 17, { size: 7, bold: true, color: GREY });
+        t.vl.forEach(function (l, k) { p.text(l, x + 12, y + 34 + k * 15, { size: 12, bold: true, color: INK }); });
+        t.sl.forEach(function (l, k) { p.text(l, x + 12, y + 34 + t.vl.length * 15 - 2 + k * 10.5, { size: 7.8, color: GREY }); });
+      });
+      this.y += th + gap;
+    }
+    this.y += 4;
+  };
+
+  /* One planning application: reference (clickable), outcome, date and distance, what it is, where. */
+  Doc.prototype.application = function (a) {
+    var p = this.pdf, self = this;
+    var desc = p.wrap(cap(a.description, 330), W - 2 * M - 12, 8.8, false), where = p.wrap(cap(a.address, 140), W - 2 * M - 12, 7.6, false);
+    this.need(16 + desc.length * 11.5 + where.length * 10 + 8);
+    var w = p.text(a.ref, M + 6, this.y, { size: 9.5, bold: true, color: BLUE });
+    p.link(M + 6, this.y - 9.5, w, 12, a.url);
+    var st = a.state || a.status || 'Unknown';
+    this.pill(st, M + 14 + w, this.y - 0.5, STATE[st] || NONE);
+    p.text([day(a.received), a.distanceM > 0 ? a.distanceM + ' m away' : ''].filter(Boolean).join(' · '), W - M - 6, this.y, { size: 8, color: GREY, align: 'right' });
+    this.y += 13;
+    desc.forEach(function (l) { p.text(l, M + 6, self.y, { size: 8.8, color: INK }); self.y += 11.5; });
+    where.forEach(function (l) { p.text(l, M + 6, self.y, { size: 7.6, color: GREY }); self.y += 10; });
+    p.line(M, this.y - 2, W - M, this.y - 2, { color: LINE, lw: 0.5 });
+    this.y += 10;
+  };
+
+  /* A screenshot (JPEG data address), scaled to fit; starts a new page if it would be squeezed. */
   Doc.prototype.picture = function (dataUrl, maxW, maxH, caption) {
     var m = /^data:image\/jpe?g;base64,(.*)$/.exec(dataUrl || '');
     if (!m) return;
     var bin = atob(m[1]), size = jpegSize(bin);
     if (!size || !size.w || !size.h) return;
     var k = Math.min(maxW / size.w, maxH / size.h), w = size.w * k, h = size.h * k;
-    var extra = caption ? 26 : 10, room = H - M - this.y - extra;
+    var extra = caption ? 26 : 10, room = H - 48 - this.y - extra;
     if (h > room) {
-      if (room > 0.7 * h) { k = room / size.h; w = size.w * k; h = room; }   // shrink a little to fit what is left of the page
-      else { this.newPage(); room = H - M - this.y - extra; if (h > room) { k = room / size.h; w = size.w * k; h = room; } }
+      if (room > 0.7 * h) { k = room / size.h; w = size.w * k; h = room; }
+      else { this.newPage(); room = H - 48 - this.y - extra; if (h > room) { k = room / size.h; w = size.w * k; h = room; } }
     }
-    var img = this.pdf.addJpeg(dataUrl, size.w, size.h);
-    var x = M + (W - 2 * M - w) / 2;
-    this.pdf.rect(x - 0.5, this.y - 0.5, w + 1, h + 1, { stroke: LINE, lw: 0.6 });
+    var img = this.pdf.addJpeg(dataUrl, size.w, size.h), x = M + (W - 2 * M - w) / 2;
     this.pdf.image(img, x, this.y, w, h);
+    this.pdf.rect(x, this.y, w, h, { stroke: LINE, lw: 0.6 });
     this.y += h + 6;
-    if (caption) this.para(caption, { size: 8, color: GREY, after: 4 });
-    this.y += 4;
-  };
-
-  Doc.prototype.rows = function (rows) {
-    var p = this.pdf, self = this;
-    rows.forEach(function (r, i) {
-      var valueLines = p.wrap(r[1], (W - 2 * M) * 0.58, 9.5, true);
-      var h = Math.max(1, valueLines.length) * 13 + 4;
-      self.need(h + 2);
-      if (i % 2 === 0) p.rect(M, self.y - 11, W - 2 * M, h, { fill: LIGHT });
-      p.text(r[0], M + 6, self.y, { size: 9.5, color: GREY });
-      valueLines.forEach(function (l, k) { p.text(l, W - M - 6, self.y + k * 13, { size: 9.5, bold: true, color: INK, align: 'right' }); });
-      self.y += h;
-    });
+    if (caption) this.para(caption, { size: 7.8, color: GREY, after: 4 });
     this.y += 6;
   };
 
-  function money(n) { return n == null || !isFinite(n) ? '-' : '£' + Math.round(n).toLocaleString('en-GB'); }
+  var STEP = { postcode: 'Postcode', sales: 'Sale history', planning: 'Planning applications', designations: 'Designations', flood: 'Flood risk', landfill: 'Historic landfill' };
+  var BAND = { 'High': 4, 'Medium': 3, 'Low': 2, 'Very low': 1, 'Very low or none': 0 };
 
-  var MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-  function day(iso) { var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso || ''); return m ? (+m[3]) + ' ' + MON[+m[2] - 1] + ' ' + m[1] : (iso || ''); }
-  function addr(s) { return [s.saon, s.paon, s.street, s.town].filter(Boolean).join(', '); }
-  var STEP = { postcode: 'Postcode', sales: 'Sale history', planning: 'Planning applications', designations: 'Designations', flood: 'Flood risk', landfill: 'Historic landfill', ai: 'Report' };
+  /* The six "at a glance" tiles from the data. */
+  function glance(data) {
+    data = data || {};
+    var out = [], notChecked = function (label) { return { label: label, value: 'Not checked', sub: 'This check failed: see the app', color: NONE }; };
+    var s = data.sales;
+    if (!s) out.push(notChecked('Last sold'));
+    else if (s.house.length) {
+      var last = s.house[0], first = s.house[s.house.length - 1];
+      out.push({ label: 'Last sold', value: money(last.price), sub: day(last.date) + ' · ' + (s.house.length > 1 ? s.house.length + ' sales since ' + first.date.slice(0, 4) + ' (first ' + money(first.price) + ')' : 'the only sale on record'), color: BLUE });
+    } else out.push({ label: 'Last sold', value: 'No sale found', sub: 'No Land Registry sale matched this house since 1995', color: NONE });
+    if (!s) out.push(notChecked('Prices nearby'));
+    else if (s.byType.length) {
+      var t = s.byType[0];
+      out.push({ label: 'Prices nearby', value: money(t.median), sub: 'Median of ' + t.count + ' ' + t.type.toLowerCase() + ' sale' + (t.count > 1 ? 's' : '') + ' within about 1 km, last 3 years', color: BLUE });
+    } else out.push({ label: 'Prices nearby', value: 'Not available', sub: s.nearError ? cap(s.nearError, 70) : 'No nearby sales found', color: NONE });
+    var pl = data.planning;
+    if (!pl) out.push(notChecked('Planning'));
+    else {
+      var pending = pl.house.concat(pl.postcode, pl.nearby).filter(function (a) { return a.state === 'Undecided'; }).length;
+      out.push({ label: 'Planning', value: pl.house.length + ' at the house', sub: pl.postcode.length + ' more in the postcode · ' + (pl.major || []).length + ' larger developments within 2 km' + (pending ? ' · ' + pending + ' undecided nearby' : ''), color: pending ? WARN : BLUE });
+    }
+    var f = data.flood;
+    if (!f) out.push(notChecked('Flood risk'));
+    else {
+      var srcs = [f.rivers, f.surface].filter(Boolean), worst = 0, near = null, at = false;
+      srcs.forEach(function (x) { worst = Math.max(worst, BAND[x.band] != null ? BAND[x.band] : 2); if (x.at) at = true; if (x.map && x.map.nearestM != null) near = near == null ? x.map.nearestM : Math.min(near, x.map.nearestM); });
+      var value = worst <= 1 ? 'Very low' : srcs.map(function (x) { return (x.source === 'Surface water' ? 'Surface water ' : 'Rivers ') + x.band.toLowerCase(); }).join(', ');
+      out.push({ label: 'Flood risk', value: value, sub: 'Rivers, sea and surface water (EA) · ' + (near == null ? 'no mapped flood area within 150 m' : 'nearest mapped area ' + near + ' m'), color: worst >= 3 ? BAD : worst === 2 || at || (near != null && near < 30) ? WARN : GOOD });
+    }
+    var d = data.designations;
+    if (!d) out.push(notChecked('Designations'));
+    else {
+      var labels = function (list) { return list.map(function (e) { return e.label.replace(/ \(.*\)$/, ''); }).filter(function (v, i, a) { return a.indexOf(v) === i; }); };
+      out.push({ label: 'Designations', value: d.here.length ? cap(labels(d.here).join(', '), 40) : 'None at the house', sub: d.near.length ? 'Within 250 m: ' + cap(labels(d.near).join(', '), 80) : 'None found within 250 m', color: d.here.length ? WARN : GOOD });
+    }
+    var l = data.landfill;
+    if (!l) out.push(notChecked('Historic landfill'));
+    else if (!l.length) out.push({ label: 'Historic landfill', value: 'None', sub: 'No historic landfill within 1 km (EA)', color: GOOD });
+    else out.push({ label: 'Historic landfill', value: l[0].distanceM != null ? l[0].distanceM + ' m away' : 'Nearby', sub: cap(tc(l[0].name), 40) + (l.length > 1 ? ' · ' + l.length + ' sites within 1 km' : ''), color: l[0].distanceM < 250 ? BAD : l[0].distanceM < 500 ? WARN : GOOD });
+    return out;
+  }
 
   /** The data the checks collected, so every point in the report can be traced to its source. */
-  function appendix(d, data) {
-    var p = d.pdf;
-    d.newPage();
-    p.text('What the app found', M, d.y + 6, { size: 17, bold: true, color: INK });
-    d.y += 22;
-    d.para('The official data behind the report, as collected on ' + day(data.checkedAt) + '.', { size: 9, color: GREY, after: 6 });
-    var steps = data.steps || {};
-    d.rows(Object.keys(STEP).filter(function (k) { return steps[k] && k !== 'ai'; }).map(function (k) { return [STEP[k], (steps[k].state === 'fail' ? 'Failed: ' : '') + steps[k].text]; }));
+  function appendix(d, data, pics) {
+    d.heading('What the app found', NAVY);
+    d.para('The official data behind this report, as collected on ' + day(data.checkedAt) + '. Planning references open the council\'s record.', { size: 9, color: GREY, after: 6 });
+    var steps = data.steps || {}, failed = Object.keys(STEP).filter(function (k) { return steps[k] && steps[k].state === 'fail'; });
+    if (failed.length) d.para('Not checked: ' + failed.map(function (k) { return STEP[k] + ' (' + steps[k].text + ')'; }).join('; '), { size: 8.5, color: BAD });
 
     var s = data.sales;
     if (s) {
-      d.heading('Sales of this house (HM Land Registry)');
-      if (s.house.length) d.rows(s.house.map(function (x) { return [day(x.date) + ' · ' + [x.type, x.tenure, x.newBuild ? 'new build' : ''].filter(Boolean).join(', '), money(x.price)]; }));
-      else d.para('None matched. The house may not have sold since 1995, or its address is recorded differently.', { color: GREY });
-      d.heading('All sales in the postcode');
-      if (s.postcode.length) d.rows(s.postcode.slice(0, 40).map(function (x) { return [day(x.date) + ' · ' + addr(x), money(x.price) + (x.type ? ' · ' + x.type : '')]; }));
-      else d.para('None found.', { color: GREY });
-      if (s.byType.length) {
-        d.heading('Nearby sales, last 3 years (about 800 m)');
-        d.rows(s.byType.map(function (t) { return [t.type + ' · ' + t.count + ' sale' + (t.count > 1 ? 's' : ''), 'median ' + money(t.median) + ' (' + money(t.min) + ' to ' + money(t.max) + ')']; }));
-      }
+      d.heading('Sale history', BLUE);
+      d.sub('This house (HM Land Registry)');
+      if (s.house.length) d.table([{ title: 'Date', w: 0.2 }, { title: 'Details', w: 0.58 }, { title: 'Price', w: 0.22, align: 'right' }],
+        s.house.map(function (x) { return [day(x.date), [x.type, x.tenure, x.newBuild ? 'new build' : '', x.standard ? '' : 'not a standard sale'].filter(Boolean).join(', '), { text: money(x.price), bold: true }]; }));
+      else d.para('No sale matched. The house may not have sold since 1995, or its address is recorded differently.', { color: GREY, size: 9 });
+      d.sub('Sales in the postcode', s.postcode.length > 30 ? 'latest 30 of ' + s.postcode.length : '');
+      if (s.postcode.length) d.table([{ title: 'Date', w: 0.17 }, { title: 'Address', w: 0.5 }, { title: 'Type', w: 0.15 }, { title: 'Price', w: 0.18, align: 'right' }],
+        s.postcode.slice(0, 30).map(function (x) { return [day(x.date), addr(x), x.type, { text: money(x.price), bold: true }]; }));
+      else d.para('None found.', { color: GREY, size: 9 });
+      d.sub('Nearby sales, last 3 years (about 1 km)');
+      if (s.byType.length) d.table([{ title: 'Type', w: 0.34 }, { title: 'Sales', w: 0.14, align: 'right' }, { title: 'Median', w: 0.22, align: 'right' }, { title: 'Range', w: 0.3, align: 'right' }],
+        s.byType.map(function (t) { return [t.type, String(t.count), { text: money(t.median), bold: true }, money(t.min) + ' to ' + money(t.max)]; }));
+      else d.para('Not available' + (s.nearError ? ': ' + s.nearError : '.'), { color: GREY, size: 9 });
     }
 
     var pl = data.planning;
     if (pl) {
-      var app = function (a) {
-        var title = a.ref + ' · ' + (a.state || a.status || '?') + ' · ' + day(a.received) + (a.distanceM > 0 ? ' · ' + a.distanceM + ' m' : '');
-        d.point(title, [a.description, a.address, a.url].filter(Boolean).join('  |  '), a.state === 'Permitted' || a.state === 'Conditions' ? GOOD : a.state === 'Rejected' ? BAD : a.state === 'Undecided' ? WARN : NONE);
-      };
-      d.heading('Planning: this house');
-      if (pl.house.length) pl.house.forEach(app); else d.para('None matched in PlanIt. Older records may be missing: check the council register.', { color: GREY });
-      d.heading('Planning: rest of the postcode');
-      if (pl.postcode.length) pl.postcode.forEach(app); else d.para('None.', { color: GREY });
-      d.heading('Planning: neighbours within 250 m');
-      if (pl.nearby.length) pl.nearby.slice(0, 25).forEach(app); else d.para('None.', { color: GREY });
-      d.heading('Larger schemes within 2 km (8 years)');
-      if ((pl.major || []).length) pl.major.slice(0, 20).forEach(app); else d.para(pl.majorError ? 'Not available.' : 'None found.', { color: GREY });
+      d.heading('Planning applications', BLUE);
+      d.sub('This house');
+      if (pl.house.length) pl.house.forEach(function (a) { d.application(a); }); else d.para('None matched in PlanIt. Older records can be missing: check the council\'s register.', { color: GREY, size: 9 });
+      d.sub('Rest of the postcode');
+      if (pl.postcode.length) pl.postcode.forEach(function (a) { d.application(a); }); else d.para('None.', { color: GREY, size: 9 });
+      d.sub('Neighbours within 250 m', pl.nearby.length > 20 ? 'nearest 20 of ' + pl.nearby.length : '');
+      if (pl.nearby.length) pl.nearby.slice(0, 20).forEach(function (a) { d.application(a); }); else d.para('None.', { color: GREY, size: 9 });
+      d.sub('Larger developments within 2 km, last 8 years', 'new homes, farms, quarries, industry, roads, masts');
+      if ((pl.major || []).length) pl.major.slice(0, 20).forEach(function (a) { d.application(a); }); else d.para(pl.majorError ? 'Not available.' : 'None found.', { color: GREY, size: 9 });
     }
 
     var des = data.designations;
     if (des) {
-      var line = function (e) { return e.label + (e.name ? ': ' + e.name : '') + (e.distanceM != null ? ' (' + e.distanceM + ' m)' : ''); };
-      d.heading('Designations');
-      d.para('At the house: ' + (des.here.length ? des.here.map(line).join('; ') : 'none found (coverage varies by council).'));
-      d.para('Within 250 m: ' + (des.near.length ? des.near.map(line).join('; ') : 'none found.'));
+      d.heading('Designations', BLUE);
+      var rows = des.here.map(function (e) { return [e.label, e.name || e.reference || '', { text: 'At the house', bold: true }]; })
+        .concat(des.near.map(function (e) { return [e.label, e.name || e.reference || '', e.distanceM != null ? e.distanceM + ' m' : 'Within 250 m']; }));
+      if (rows.length) d.table([{ title: 'Designation', w: 0.42 }, { title: 'Name', w: 0.38 }, { title: 'Where', w: 0.2, align: 'right' }], rows);
+      else d.para('None found at the house or within 250 m. Coverage varies by council.', { color: GREY, size: 9 });
     }
 
     var f = data.flood;
     if (f) {
-      d.heading('Flood risk (Environment Agency)');
-      d.rows([f.rivers, f.surface].filter(Boolean).map(function (x) {
-        return [x.source, x.band + (x.map ? ' · nearest mapped area ' + (x.map.nearestM == null ? 'none within 150 m' : x.map.nearestM + ' m') : '')];
-      }));
-      d.para('Flood warning or alert areas within 1.5 km: ' + (f.areas.length ? f.areas.map(function (a) { return a.name; }).join('; ') : 'none.'), { size: 9 });
+      d.heading('Flood risk (Environment Agency)', BLUE);
+      var maps = (pics && pics.flood) || [];
+      if (maps.length) {
+        var mw = 200;
+        d.need(mw + 30);
+        maps.slice(0, 2).forEach(function (m, i) {
+          var bin = atob(String(m.data).split(',')[1] || ''), sz = jpegSize(bin);
+          if (!sz) return;
+          var x = M + i * (mw + 12), img = d.pdf.addJpeg(m.data, sz.w, sz.h);
+          d.pdf.image(img, x, d.y, mw, mw);
+          d.pdf.rect(x, d.y, mw, mw, { stroke: LINE, lw: 0.6 });
+          d.pdf.text(m.label, x, d.y + mw + 12, { size: 8, bold: true, color: INK });
+        });
+        d.y += mw + 22;
+        d.para('Each map is 300 m across with the house at the red dot; the dashed ring is 50 m. Coloured areas are mapped flood risk (any band).', { size: 7.8, color: GREY, after: 6 });
+      }
+      d.table([{ title: 'Source', w: 0.3 }, { title: 'At the house', w: 0.3 }, { title: 'Nearest mapped flood area', w: 0.4, align: 'right' }],
+        [f.rivers, f.surface].filter(Boolean).map(function (x) { return [x.source, { text: x.band, bold: true }, x.map ? (x.map.nearestM == null ? 'None within 150 m' : x.map.nearestM + ' m') : '-']; }));
+      d.para('Flood warning or alert areas within 1.5 km: ' + (f.areas.length ? f.areas.map(function (a) { return a.name; }).join('; ') : 'none.'), { size: 8.5, color: GREY });
     }
     if (data.landfill) {
-      d.heading('Historic landfill within 1 km');
-      d.para(data.landfill.length ? data.landfill.slice(0, 10).map(function (l) { return l.name + (l.distanceM != null ? ' (' + l.distanceM + ' m)' : ''); }).join('; ') : 'None found.');
+      d.heading('Historic landfill within 1 km', BLUE);
+      if (data.landfill.length) d.table([{ title: 'Site', w: 0.75 }, { title: 'Distance', w: 0.25, align: 'right' }], data.landfill.slice(0, 10).map(function (l) { return [tc(l.name), l.distanceM != null ? l.distanceM + ' m' : '-']; }));
+      else d.para('None found.', { color: GREY, size: 9 });
     }
   }
 
   /**
    * report: the AI report, or null for a check with data only; meta: {address, date, model, sources,
-   * pictures: {photo: [], floorplan: [], epc: []} as JPEG data addresses};
-   * data: what the checks collected (added as an appendix). Returns the PDF as base64.
+   * pictures: {photo: [], floorplan: [], epc: [], flood: [{label, data}]} as JPEG data addresses};
+   * data: what the checks collected. Returns the PDF as base64.
    */
   function housePdf(report, meta, data) {
-    var d = new Doc(meta), p = d.pdf, r = report;
-    // Title block
-    p.text('Pre-offer house check', M, d.y + 6, { size: 20, bold: true, color: INK });
-    d.y += 26;
-    d.para(meta.address || '', { size: 12, bold: true });
-    d.para('Checked ' + (meta.date || '') + (meta.model ? ' · ' + meta.model : ''), { size: 9, color: GREY, after: 8 });
-    var pics = meta.pictures || {};
-    if (pics.photo && pics.photo.length) d.picture(pics.photo[0], W - 2 * M, 230);
-    var shots = function (list, caption) { (list || []).forEach(function (u, i) { d.picture(u, W - 2 * M, 560, caption + (list.length > 1 ? ' (' + (i + 1) + ' of ' + list.length + ')' : '')); }); };
-    if (!r) {
-      d.need(50);
-      p.rect(M, d.y - 4, W - 2 * M, 40, { fill: '#F7F8FB', stroke: NONE, lw: 1.2, r: 6 });
-      p.text('Data only: no AI report yet', M + 12, d.y + 12, { size: 12, bold: true, color: NONE });
-      p.text('Add an AI key in the app\'s Settings and tap Write the report for the pros and cons.', M + 12, d.y + 28, { size: 9.5, color: INK });
-      d.y += 48;
-      if ((pics.floorplan || []).length) { d.heading('Floor plan'); shots(pics.floorplan, 'Floor plan, from your screenshot'); }
-      if ((pics.epc || []).length) { d.heading('EPC'); shots(pics.epc, 'EPC, from your screenshot'); }
-    } else {
-      var vc = VERDICT[r.verdict] || NONE;
-      var headLines = p.wrap(r.headline || '', W - 2 * M - 24, 11, false);
-      var boxH = 30 + headLines.length * 15;
-      d.need(boxH + 10);
-      p.rect(M, d.y - 4, W - 2 * M, boxH, { fill: '#F7F8FB', stroke: vc, lw: 1.2, r: 6 });
-      p.text(r.verdict + '  ·  confidence ' + String(r.confidence || '').toLowerCase(), M + 12, d.y + 12, { size: 12, bold: true, color: vc });
-      headLines.forEach(function (l, i) { p.text(l, M + 12, d.y + 30 + i * 15, { size: 11, color: INK }); });
-      d.y += boxH + 8;
+    var d = new Doc(meta), p = d.pdf, r = report, pics = meta.pictures || {};
 
+    // Cover band
+    var addrLines = p.wrap(meta.address || '', W - 2 * M, 14, true);
+    var band = 132 + (addrLines.length - 1) * 18;
+    p.rect(0, 0, W, band, { fill: NAVY });
+    logo(p, M, 22, 30, false);
+    p.text('MY HOUSE CHECK', M + 36, 42, { size: 8.5, bold: true, color: YELLOW });
+    p.text('Pre-offer house check', M, 84, { size: 22, bold: true, color: '#FFFFFF' });
+    addrLines.forEach(function (l, i) { p.text(l, M, 106 + i * 18, { size: 14, bold: true, color: '#FFFFFF' }); });
+    p.text('Checked ' + (meta.date || '') + (meta.model ? '  ·  report by ' + meta.model : ''), M, band - 12, { size: 8.5, color: '#AEB7CA' });
+    d.y = band + 20;
+
+    if (pics.photo && pics.photo.length) d.picture(pics.photo[0], W - 2 * M, 220);
+
+    if (r) {
+      var vc = VERDICT[r.verdict] || NONE, hl = p.wrap(r.headline || '', W - 2 * M - 34, 10.5, false), bh = 40 + hl.length * 14;
+      d.need(bh + 10);
+      p.rect(M, d.y, W - 2 * M, bh, { fill: TINT[vc] || LIGHT, r: 8 });
+      p.rect(M, d.y, 5, bh, { fill: vc, r: 2 });
+      p.text(r.verdict, M + 18, d.y + 22, { size: 14, bold: true, color: vc });
+      d.pill('Confidence ' + String(r.confidence || '').toLowerCase(), W - M - 12, d.y + 21, vc, 'right');
+      hl.forEach(function (l, i) { p.text(l, M + 18, d.y + 40 + i * 14, { size: 10.5, color: INK }); });
+      d.y += bh + 12;
+    }
+
+    if (data) { d.heading('At a glance'); d.tiles(glance(data)); }
+
+    if (!r) {
+      d.need(46);
+      p.rect(M, d.y, W - 2 * M, 38, { fill: LIGHT, r: 7 });
+      p.text('No AI report yet', M + 14, d.y + 16, { size: 10, bold: true, color: INK });
+      p.text('Add a Gemini or Claude key in the app\'s Settings, then tap Write the report for the pros and cons.', M + 14, d.y + 29, { size: 8.5, color: GREY });
+      d.y += 50;
+      if ((pics.floorplan || []).length) { d.heading('Floor plan'); (pics.floorplan || []).forEach(function (u) { d.picture(u, W - 2 * M, 560, 'Floor plan, from your screenshot'); }); }
+      if ((pics.epc || []).length) { d.heading('EPC'); (pics.epc || []).forEach(function (u) { d.picture(u, W - 2 * M, 560, 'EPC, from your screenshot'); }); }
+    } else {
       d.heading('Pros', GOOD);
-      if (!r.pros.length) d.para('None identified.');
+      if (!r.pros.length) d.para('None identified.', { color: GREY });
       r.pros.forEach(function (x) { d.point(x.title, x.detail + (x.source ? ' (' + x.source + ')' : ''), GOOD); });
       d.heading('Cons', BAD);
-      if (!r.cons.length) d.para('None identified.');
+      if (!r.cons.length) d.para('None identified.', { color: GREY });
       r.cons.forEach(function (x) { d.point(x.title, x.detail + (x.source ? ' (' + x.source + ')' : ''), SEV[x.severity] || WARN, x.severity); });
 
       if (r.key_facts.length) {
         d.heading('Key facts');
-        d.rows(r.key_facts.map(function (f) { return [f.label, f.value + (f.source ? ' (' + f.source + ')' : '')]; }));
+        d.table([{ title: 'Fact', w: 0.32 }, { title: 'Value', w: 0.43 }, { title: 'Source', w: 0.25 }],
+          r.key_facts.map(function (f) { return [{ text: f.label, color: GREY }, { text: f.value, bold: true }, { text: f.source || '', color: GREY }]; }));
       }
       if (r.price_history.length) {
         d.heading('Price history');
-        d.rows(r.price_history.map(function (h) { return [h.date + ' · ' + h.event, (h.price || '') + (h.source ? ' (' + h.source + ')' : '')]; }));
+        d.table([{ title: 'Date', w: 0.2 }, { title: 'Event', w: 0.34 }, { title: 'Price', w: 0.2, align: 'right' }, { title: 'Source', w: 0.26 }],
+          r.price_history.map(function (h) { return [h.date, h.event, { text: h.price || '', bold: true }, { text: h.source || '', color: GREY }]; }));
       }
       if (r.value) {
         d.heading('Indicative value');
-        if (r.value.low || r.value.high) d.para(money(r.value.low) + ' to ' + money(r.value.high) + (r.value.central ? ', central ' + money(r.value.central) : '') + ' · confidence ' + String(r.value.confidence || '').toLowerCase(), { bold: true });
+        if (r.value.low || r.value.high) {
+          d.need(40);
+          p.text(money(r.value.low) + ' to ' + money(r.value.high), M, d.y + 4, { size: 18, bold: true, color: INK });
+          if (r.value.central) p.text('central ' + money(r.value.central), W - M, d.y + 4, { size: 10, color: GREY, align: 'right' });
+          d.y += 22;
+        }
         d.para(r.value.basis || 'Not enough evidence for a range.');
-        d.para('Not a valuation: the lender\'s valuer and your surveyor give the formal figure.', { size: 8.5, color: GREY });
+        d.para('Not a valuation: the lender\'s valuer and your surveyor give the formal figure.', { size: 8, color: GREY });
       }
 
       r.sections.forEach(function (s) {
-        d.heading(s.title);
-        p.text(s.rating, W - M, d.y - 22, { size: 9.5, bold: true, color: RATING[s.rating] || NONE, align: 'right' });
+        d.heading(s.title, RATING[s.rating] || NONE, { text: s.rating, color: RATING[s.rating] || NONE });
         d.para(s.summary, { after: 5 });
-        s.findings.forEach(function (f) { d.para('• ' + f.text + (f.source ? ' (' + f.source + ')' : ''), { indent: 8, size: 9, color: '#333B4D', after: 2 }); });
+        s.findings.forEach(function (f) { d.para('•  ' + f.text + (f.source ? ' (' + f.source + ')' : ''), { indent: 6, size: 9, color: '#3A4357', after: 2 }); });
         if (s.title === 'Layout and floor plan' && r.rooms.length) {
-          d.y += 4;
-          d.rows(r.rooms.map(function (x) { return [x.room + (x.size ? ' · ' + x.size : ''), (x.area_m2 ? x.area_m2 + ' m²' : '') + (x.note ? ' ' + x.note : '')]; }));
+          d.y += 6;
+          d.table([{ title: 'Room', w: 0.36 }, { title: 'Size', w: 0.22 }, { title: 'Area', w: 0.14, align: 'right' }, { title: 'Note', w: 0.28 }],
+            r.rooms.map(function (x) { return [{ text: x.room, bold: true }, x.size || '', x.area_m2 != null ? x.area_m2 + ' m²' : '', { text: x.note || '', color: GREY }]; }));
         }
-        if (s.title === 'Layout and floor plan') shots(pics.floorplan, 'Floor plan, from your screenshot');
-        if (s.title === 'Energy and construction') shots(pics.epc, 'EPC, from your screenshot');
+        if (s.title === 'Layout and floor plan') (pics.floorplan || []).forEach(function (u, i, a) { d.picture(u, W - 2 * M, 560, 'Floor plan, from your screenshot' + (a.length > 1 ? ' (' + (i + 1) + ' of ' + a.length + ')' : '')); });
+        if (s.title === 'Energy and construction') (pics.epc || []).forEach(function (u, i, a) { d.picture(u, W - 2 * M, 560, 'EPC, from your screenshot' + (a.length > 1 ? ' (' + (i + 1) + ' of ' + a.length + ')' : '')); });
       });
 
       var q = r.questions;
-      [['Questions for the agent or seller', q.agent], ['Questions for your solicitor', q.solicitor], ['Questions for your surveyor', q.surveyor]].forEach(function (g) {
-        if (!g[1].length) return;
-        d.heading(g[0]);
-        g[1].forEach(function (t, i) { d.para((i + 1) + '. ' + t, { indent: 4, after: 2 }); });
-      });
+      if (q.agent.length || q.solicitor.length || q.surveyor.length) {
+        d.heading('Questions to ask');
+        [['For the agent or seller', q.agent], ['For your solicitor', q.solicitor], ['For your surveyor', q.surveyor]].forEach(function (g) {
+          if (!g[1].length) return;
+          d.sub(g[0]);
+          g[1].forEach(function (t, i) { d.para((i + 1) + '.  ' + t, { indent: 4, size: 9.2, after: 2 }); });
+          d.y += 4;
+        });
+      }
       if (r.still_needed.length) {
-        d.heading('Still needed from you', ACCENT);
-        r.still_needed.forEach(function (x) { d.point(x.item, [x.why, x.how && 'How: ' + x.how].filter(Boolean).join(' '), ACCENT); });
+        d.heading('Still needed from you', GOLD);
+        r.still_needed.forEach(function (x) { d.point(x.item, [x.why, x.how && 'How: ' + x.how].filter(Boolean).join(' '), GOLD); });
       }
     }
-    if (data) appendix(d, data);
-    d.heading('Sources');
-    (meta.sources || []).forEach(function (s) { d.para('• ' + s, { size: 8.5, color: GREY, after: 1 }); });
+
+    if (data) {
+      if (r) d.newPage(); else d.y += 4;
+      appendix(d, data, pics);
+    }
+    d.heading('Sources', NONE);
+    (meta.sources || []).forEach(function (s) { d.para('•  ' + s, { size: 8, color: GREY, after: 1 }); });
     d.y += 6;
-    d.para((r ? 'This report was written by an AI from public data and the screenshots supplied, on the date shown. ' : 'This file lists public data collected on the date shown. ') + 'It can be wrong or incomplete. It is not a survey, a valuation, or legal or financial advice. Check anything important with your solicitor, surveyor, lender and the official sources.', { size: 8.5, color: GREY });
+    d.para((r ? 'This report was written by an AI from public data and the screenshots supplied, on the date shown. ' : 'This file lists public data collected on the date shown. ') + 'It can be wrong or incomplete. It is not a survey, a valuation, or legal or financial advice. Check anything important with your solicitor, surveyor, lender and the official sources.', { size: 8, color: GREY });
     return p.base64();
   }
 

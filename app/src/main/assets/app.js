@@ -319,6 +319,8 @@
   }
 
   function addressOf(inp, data) {
+    // the address as HM Land Registry records it, when the house has sold since 1995
+    if (data && data.address && data.address.line1) return [data.address.line1, data.address.town, Checks.normPostcode(inp.postcode)].filter(Boolean).join(', ');
     var h = inp.house;
     var first = [h.name, [h.number, h.street].filter(Boolean).join(' ')].filter(Boolean).join(', ');
     var place = data && data.location ? (data.location.parish || data.location.district || '') : '';
@@ -503,8 +505,9 @@
         return '<tr><td>' + esc(niceDate(s.date)) + '</td><td>' + esc([s.type, s.tenure, s.newBuild ? 'new build' : ''].filter(Boolean).join(', ')) + '</td><td class="n">' + money(s.price) + '</td></tr>';
       }) + '</table>' : '<p class="small muted">None matched. The house may not have sold since 1995, or its address is recorded differently.</p>');
       h += '<h3>All sales in the postcode</h3>' + (d.sales.postcode.length ? '<table class="t">' + list(d.sales.postcode.slice(0, 40), function (s) {
-        return '<tr><td>' + esc(niceDate(s.date)) + '<div class="src">' + esc(Checks.saleAddress(s)) + '</div></td><td>' + esc(s.type) + '</td><td class="n">' + money(s.price) + '</td></tr>';
+        return '<tr><td>' + esc(niceDate(s.date)) + '<div class="src">' + esc(Checks.titleCase(Checks.saleAddress(s))) + '</div></td><td>' + esc(s.type) + '</td><td class="n">' + money(s.price) + '</td></tr>';
       }) + '</table>' : '<p class="small muted">None found.</p>');
+      if (!d.sales.byType.length && d.sales.nearError) h += '<h3>Nearby sales, last 3 years</h3><p class="small muted">Not available: ' + esc(d.sales.nearError) + '</p>';
       if (d.sales.byType.length) {
         h += '<h3>Nearby sales, last 3 years (about 800 m)</h3><table class="t"><tr><th>Type</th><th class="n">Sales</th><th class="n">Median</th><th class="n">Range</th></tr>' + list(d.sales.byType, function (t) {
           return '<tr><td>' + esc(t.type) + '</td><td class="n">' + t.count + '</td><td class="n">' + money(t.median) + '</td><td class="n">' + money(t.min) + '–' + money(t.max) + '</td></tr>';
@@ -521,7 +524,7 @@
       h += '<h3>Planning: this house</h3>' + (d.planning.house.length ? list(d.planning.house, app) : '<p class="small muted">None matched in PlanIt. Older records may be missing: check the council\'s register.</p>');
       h += '<h3>Planning: rest of the postcode</h3>' + (d.planning.postcode.length ? list(d.planning.postcode, app) : '<p class="small muted">None.</p>');
       h += '<h3>Planning: neighbours within 250 m</h3>' + (d.planning.nearby.length ? list(d.planning.nearby.slice(0, 25), app) : '<p class="small muted">None.</p>');
-      h += '<h3>Larger schemes within 2 km (8 years)</h3>' + ((d.planning.major || []).length ? list(d.planning.major.slice(0, 25), app) : '<p class="small muted">' + (d.planning.majorError ? 'Not available.' : 'None found.') + '</p>');
+      h += '<h3>Larger developments within 2 km (8 years)</h3>' + ((d.planning.major || []).length ? list(d.planning.major.slice(0, 25), app) : '<p class="small muted">' + (d.planning.majorError ? 'Not available.' : 'None found.') + '</p>');
     }
 
     if (d.designations) {
@@ -571,9 +574,27 @@
     });
   }
 
-  function savePdf(saved) {
+  /** A flood map picture (transparent PNG) on a light background with the house and the 50 m ring, as JPEG. */
+  function floodJpeg(f) {
+    return loadImage(f.image).then(function (im) {
+      var n = 480, c = document.createElement('canvas'), g = c.getContext('2d');
+      c.width = n; c.height = n;
+      g.fillStyle = '#EEF2F7'; g.fillRect(0, 0, n, n);
+      g.imageSmoothingEnabled = false;
+      g.drawImage(im, 0, 0, n, n);
+      g.setLineDash([8, 6]); g.strokeStyle = '#333'; g.lineWidth = 2;
+      g.beginPath(); g.arc(n / 2, n / 2, n / 6, 0, 2 * Math.PI); g.stroke();
+      g.setLineDash([]); g.fillStyle = '#E0313B'; g.strokeStyle = '#fff'; g.lineWidth = 3;
+      g.beginPath(); g.arc(n / 2, n / 2, 9, 0, 2 * Math.PI); g.fill(); g.stroke();
+      return { label: f.source + ': ' + f.band, data: c.toDataURL('image/jpeg', 0.9) };
+    }).catch(function () { return null; });
+  }
+
+  async function savePdf(saved) {
+    var pics = picturesOf(saved), fl = saved.data && saved.data.flood;
+    pics.flood = fl ? (await Promise.all([fl.rivers, fl.surface].filter(function (f) { return f && f.image; }).map(floodJpeg))).filter(Boolean) : [];
     var meta = {
-      address: saved.address, date: niceDate(saved.created), model: saved.model ? modelName(saved.model) : '', pictures: picturesOf(saved),
+      address: saved.address, date: niceDate(saved.created), model: saved.model ? modelName(saved.model) : '', pictures: pics,
       sources: [
         'Contains HM Land Registry data © Crown copyright and database right ' + new Date(saved.created).getFullYear() + '. Licensed under the Open Government Licence v3.0.',
         'Planning applications: PlanIt (planit.org.uk), from council registers. Designations: planning.data.gov.uk (OGL).',

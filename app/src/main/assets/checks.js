@@ -28,6 +28,14 @@
 
   function words(s) { return normText(s).split(' ').filter(Boolean); }
 
+  /** "THE DELL, 4, INGLEBY PADDOCKS" → "The Dell, 4, Ingleby Paddocks" (postcodes stay in capitals). */
+  function titleCase(s) {
+    return String(s || '').toLowerCase().replace(/(^|[\s,(\-\/'&])([a-z])/g, function (m, a, b) { return a + b.toUpperCase(); })
+      .replace(/\b([a-z]{1,2}\d[a-z\d]?\s*\d[a-z]{2})\b/gi, function (m) { return m.toUpperCase(); })
+      .replace(/\b(And|Of|The|On|Upon|In)\b(?!,)/g, function (m, w, off) { return off === 0 ? m : m.toLowerCase(); })
+      .replace(/^the\b/, 'The');
+  }
+
   var NAME_SUFFIX = { COTTAGE: 1, COTTAGES: 1, HOUSE: 1, FARM: 1, FARMHOUSE: 1, BARN: 1, BARNS: 1, LODGE: 1, MILL: 1, END: 1, VIEW: 1, COURT: 1, HALL: 1, MANOR: 1, CLOSE: 1, PLACE: 1 };
   var STREET_WORDS = { ROAD: 'RD', STREET: 'ST', AVENUE: 'AVE', CLOSE: 'CL', LANE: 'LN', DRIVE: 'DR', COURT: 'CT', CRESCENT: 'CRES', PLACE: 'PL', GARDENS: 'GDNS' };
 
@@ -319,6 +327,19 @@
     return { total: j.total || 0, apps: (j.records || []).map(cleanApp) };
   }
 
+  /** Developments that can change an area: new homes, quarries, farms, industry, roads, masts… */
+  var MAJOR_WORDS = /\b(\d{2,}|up to \d+|several|multiple)\s*(no\.?\s*)?(new\s+)?(dwellings|homes|houses|units|flats|apartments|plots|lodges|caravans)\b|residential development|housing development|quarry|mineral|aggregate|landfill|waste|recycling|solar (farm|park)|photovoltaic|ground[- ]mounted|battery (storage|energy)|energy storage|wind turbine|anaerobic|warehous|distribution|industrial|employment|business park|data cent|poultry|livestock|cattle|pig unit|intensive|lambing|agricultural building|rail|motorway|bypass|link road|new access road|school|hospital|care home|supermarket|retail park|hotel|caravan|traveller|gypsy|telecommunications|\bmast\b|pylon|overhead line|high voltage|substation|sewage|treatment works|airfield|runway|outline application/i;
+  var MINOR_WORDS = /extension|loft|porch|dormer|conservatory|garage|outbuilding|garden room|annex|fell|prune|tree|hedge|works to|advertisement|signage|discharge of condition|non-material|listed building consent|internal alterations|replacement windows|fence|gates/i;
+
+  function isMajor(a) {
+    if (/^(large|medium)$/i.test(a.size || '')) return true;
+    if (/householder|tree|advert/i.test(a.sourceType || '')) return false;
+    var d = a.description || '';
+    if (MAJOR_WORDS.test(d)) return true;
+    if (/outline/i.test(a.type || '') && !MINOR_WORDS.test(d)) return true;
+    return false;
+  }
+
   /** Splits applications into this house, the rest of its postcode, and the neighbours. */
   function groupPlanning(apps, house, postcode) {
     var pc = normPostcode(postcode), out = { house: [], postcode: [], nearby: [] };
@@ -343,6 +364,8 @@
   var NEAR_DATASETS = ['listed-building', 'scheduled-monument', 'brownfield-land', 'ancient-woodland',
     'site-of-special-scientific-interest', 'tree', 'conservation-area', 'park-and-garden'];
 
+  var POINT_LIKE = { 'listed-building': 1, 'tree': 1, 'brownfield-land': 1 };
+
   var LABELS = {
     'conservation-area': 'Conservation area', 'article-4-direction-area': 'Article 4 direction (permitted development removed)',
     'tree-preservation-zone': 'Tree preservation order area', 'tree': 'Protected tree (TPO)', 'green-belt': 'Green belt',
@@ -362,8 +385,10 @@
       if (v === '' || v == null || typeof v === 'object') return;
       out[k] = String(v).slice(0, 200);
     });
+    // A distance only means something for small, point-like records; an area (a canal conservation
+    // area, a wood) is "within 250 m" when it crosses the circle, wherever its centre is
     var m = /POINT\s*\(\s*([-0-9.]+)\s+([-0-9.]+)\s*\)/.exec(e.point || '');
-    if (m && lat != null) out.distanceM = Math.round(distanceM(lat, lng, parseFloat(m[2]), parseFloat(m[1])));
+    if (m && lat != null && POINT_LIKE[e.dataset]) out.distanceM = Math.round(distanceM(lat, lng, parseFloat(m[2]), parseFloat(m[1])));
     return out;
   }
 
@@ -519,14 +544,24 @@
 
     data.sales = await attempt('sales', 'Sale history (HM Land Registry)…', async function () {
       var subject = await landRegistry(net, [data.postcode]);
-      var near = [];
+      var near = [], nearError = '', since = iso(yearsAgo(3, now));
       try {
-        var pcs = (await nearbyPostcodes(net, lat, lng, 800)).map(function (p) { return p.postcode; }).filter(function (p) { return normPostcode(p) !== data.postcode; }).slice(0, 40);
-        if (pcs.length) near = await landRegistry(net, pcs, iso(yearsAgo(3, now)));
-      } catch (e) { /* the postcode's own sales are still useful */ }
+        var pcs = (await nearbyPostcodes(net, lat, lng, 1000)).map(function (p) { return p.postcode; }).filter(function (p) { return normPostcode(p) !== data.postcode; }).slice(0, 40);
+        if (!pcs.length) nearError = 'no other postcodes within 1 km';
+        // a few postcodes per question keeps each one quick; dates are filtered here
+        for (var b = 0; b < pcs.length; b += 10) {
+          try { near = near.concat(await landRegistry(net, pcs.slice(b, b + 10))); } catch (e) { nearError = String(e.message || e); }
+        }
+        near = near.filter(function (x) { return x.date >= since; }).sort(function (x, y) { return y.date.localeCompare(x.date); });
+      } catch (e) { nearError = String(e.message || e); }
       var s = summariseSales(subject, near, input.house);
+      s.nearError = near.length ? '' : nearError;
+      if (s.house.length) {
+        var last = s.house[0];
+        data.address = { line1: titleCase([last.saon, last.paon].filter(Boolean).join(', ') + ' ' + last.street).replace(/\s+,/g, ','), town: titleCase(last.town) };
+      }
       note('sales', 'ok', (s.house.length ? s.house.length + ' sale' + (s.house.length > 1 ? 's' : '') + ' of this house, ' : 'No sale of this house found, ') +
-        subject.length + ' in the postcode, ' + near.length + ' nearby in 3 years');
+        subject.length + ' in the postcode, ' + (near.length ? near.length + ' nearby in 3 years' : 'nearby sales not available' + (nearError ? ' (' + nearError + ')' : '')));
       return s;
     });
 
@@ -536,11 +571,14 @@
       g.nearby = g.nearby.slice(0, 60);
       await pause(800);
       try {
-        var big = await planitSearch(net, { pcode: data.postcode, krad: '2', app_size: 'Large,Medium', start_date: iso(yearsAgo(8, now)), not_near: '1', pg_sz: '80', compress: '1' });
-        g.major = big.apps;
+        var big = await planitSearch(net, { pcode: data.postcode, krad: '2', start_date: iso(yearsAgo(8, now)), not_near: '1', pg_sz: '300', compress: '1' });
+        var seenRefs = {};
+        g.house.concat(g.postcode, g.nearby).forEach(function (a) { seenRefs[a.ref] = 1; });
+        g.major = big.apps.filter(function (a) { return !seenRefs[a.ref] && isMajor(a); }).slice(0, 30);
+        g.majorChecked = big.apps.length;
       } catch (e) { g.major = []; g.majorError = String(e.message || e); }
       g.council = (near.apps[0] && near.apps[0].council) || '';
-      note('planning', 'ok', g.house.length + ' for this house, ' + g.postcode.length + ' elsewhere in the postcode, ' + (g.major || []).length + ' larger schemes within 2 km');
+      note('planning', 'ok', g.house.length + ' for this house, ' + g.postcode.length + ' elsewhere in the postcode, ' + (g.major || []).length + ' larger developments within 2 km');
       return g;
     });
 
@@ -577,7 +615,7 @@
     sparqlSales: sparqlSales, parseSales: parseSales, saleAddress: saleAddress, summariseSales: summariseSales, median: median,
     cleanApp: cleanApp, groupPlanning: groupPlanning, planitUrl: planitUrl, cleanEntity: cleanEntity, LABELS: LABELS,
     bandFrom: bandFrom, parseFloodInfo: parseFloodInfo, parseLandfill: parseLandfill, wmsUrl: wmsUrl, EA: EA,
-    links: links, runAll: runAll, lookupPostcode: lookupPostcode, UA_NOTE: UA_NOTE
+    links: links, runAll: runAll, lookupPostcode: lookupPostcode, UA_NOTE: UA_NOTE, titleCase: titleCase, isMajor: isMajor
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Checks = api;

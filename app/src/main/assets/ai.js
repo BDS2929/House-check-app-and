@@ -101,7 +101,7 @@
 
   function compactData(data, input) {
     var out = [], h = input.house || {};
-    out.push('HOUSE: ' + [h.name, h.number, h.street].filter(Boolean).join(', ') + ' – postcode ' + (data.postcode || input.postcode));
+    out.push('HOUSE: ' + [h.name, h.number, h.street].filter(Boolean).join(', ') + ' – postcode ' + (data.postcode || input.postcode) + (data.address ? ' (Land Registry address: ' + data.address.line1 + ', ' + data.address.town + ')' : ''));
     if (data.location) {
       var l = data.location;
       out.push('LOCATION: ' + [l.parish && 'parish ' + l.parish, l.ward && 'ward ' + l.ward, l.district, l.county, l.region].filter(Boolean).join(', ') + ' (' + l.lat.toFixed(5) + ', ' + l.lng.toFixed(5) + ')');
@@ -118,7 +118,7 @@
       s.house.forEach(function (x) { out.push(line([x.date, money(x.price), x.type, x.tenure, x.newBuild ? 'new build' : '', x.standard ? '' : 'additional price paid (not a standard sale)', require_addr(x)])); });
       out.push('ALL SALES IN THE POSTCODE (newest first, date | price | type | tenure | address):');
       s.postcode.slice(0, 60).forEach(function (x) { out.push(line([x.date, money(x.price), x.type, x.tenure, require_addr(x)])); });
-      out.push('NEARBY SALES IN THE LAST 3 YEARS within about 800 m, by type (count, median, lowest, highest):');
+      out.push('NEARBY SALES IN THE LAST 3 YEARS within about 1 km, by type (count, median, lowest, highest):' + (s.nearError ? ' not available (' + s.nearError + ')' : ''));
       s.byType.forEach(function (t) { out.push(line([t.type, t.count, money(t.median), money(t.min), money(t.max)])); });
       out.push('NEARBY SALES LIST (newest first, date | price | type | postcode | address):');
       s.nearby.filter(function (x) { return x.standard; }).slice(0, 90).forEach(function (x) { out.push(line([x.date, money(x.price), x.type, x.postcode, [x.saon, x.paon, x.street].filter(Boolean).join(' ')])); });
@@ -136,7 +136,7 @@
       p.postcode.forEach(function (a) { out.push(row(a) + ' | address: ' + cut(a.address, 120)); });
       out.push('NEIGHBOURS WITHIN 250 m (nearest first; distance | ref | address | received | outcome | description):');
       p.nearby.slice(0, 45).forEach(function (a) { out.push(line([a.distanceM != null ? a.distanceM + ' m' : '', a.ref, cut(a.address, 90), a.received, [a.state, a.decision].filter(Boolean).join(' / '), cut(a.description, 200)])); });
-      out.push('LARGER SCHEMES WITHIN 2 km in the last 8 years (size | ref | address | received | outcome | description):');
+      out.push('LARGER DEVELOPMENTS WITHIN 2 km in the last 8 years (new homes, farms, quarries, industry, roads, masts; size | ref | address | received | outcome | description):');
       if (!(p.major || []).length) out.push(p.majorError ? 'not available: ' + p.majorError : 'none found');
       (p.major || []).slice(0, 50).forEach(function (a) { out.push(line([a.size, a.ref, cut(a.address, 90), a.received, [a.state, a.decision].filter(Boolean).join(' / '), cut(a.description, 220)])); });
       if (p.council) out.push('Council: ' + p.council);

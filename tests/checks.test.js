@@ -135,7 +135,9 @@ test('designations are cleaned', () => {
   assert.equal(e.name, 'Woodstock Conservation Area');
   assert.equal(e['documentation-url'], 'https://www.westoxon.gov.uk/x');
   assert.equal(e.geometry, undefined);
-  assert.ok(e.distanceM > 150 && e.distanceM < 300);
+  assert.equal(e.distanceM, undefined, 'an area gets no centre distance');
+  const lb = C.cleanEntity({ dataset: 'listed-building', name: 'Enslow Bridge', point: 'POINT (-1.3052 51.8560)' }, 51.8563, -1.3071);
+  assert.ok(lb.distanceM > 100 && lb.distanceM < 160, String(lb.distanceM));
 });
 
 test('flood answers: the band whatever the field is called', () => {
@@ -332,8 +334,8 @@ test('the PDF adds what the app found, and works for a data-only check', () => {
     flood: { rivers: { source: 'Rivers and the sea', band: 'Very low or none', map: { nearestM: 87 } }, surface: null, areas: [{ name: 'River Cherwell at Enslow' }] }, landfill: null };
   const pdf = (r) => Buffer.from(P.housePdf(r, { address: '4 Ingleby Paddocks', date: '14 Dec 2026' }, data), 'base64').toString('binary');
   const only = pdf(null);
-  assert.ok(only.startsWith('%PDF-1.4') && only.includes('(Data only: no AI report yet)'));
-  for (const t of ['(What the app found)', '(Sales of this house \\(HM Land Registry\\))', '(22/01903/F', 'Enslow Bridge', 'Failed: error 500']) assert.ok(only.includes(t), t);
+  assert.ok(only.startsWith('%PDF-1.4') && only.includes('(No AI report yet)'));
+  for (const t of ['(What the app found)', '(AT A GLANCE)'.replace('AT A GLANCE', 'At a glance'), '(THIS HOUSE \\(HM LAND REGISTRY\\))', '(22/01903/F)', 'Enslow Bridge', 'Not checked: Historic landfill \\(error 500\\)', '(LAST SOLD)', '/URI (https://planningregister.cherwell.gov.uk/Planning/Display/22/01903/F)']) assert.ok(only.includes(t), t);
   const full = pdf(AI.tidyReport({ verdict: 'Looks good', headline: 'h', pros: [{ title: 'Big garden', detail: 'd' }] }));
   assert.ok(full.includes('(Big garden)') && full.includes('(What the app found)'));
 });
@@ -349,4 +351,32 @@ test('the PDF shows the house photo, floor plan and EPC pictures', () => {
   assert.ok(withReport.includes('(Floor plan, from your screenshot \\(1 of 2\\))'));
   const dataOnly = Buffer.from(P.housePdf(null, meta, null), 'base64').toString('binary');
   assert.equal((dataOnly.match(/\/Subtype \/Image/g) || []).length, 3);
+});
+
+test('addresses read well, and only real developments count as larger schemes', () => {
+  assert.equal(C.titleCase('THE DELL, 4 INGLEBY PADDOCKS'), 'The Dell, 4 Ingleby Paddocks');
+  assert.equal(C.titleCase('LAND NORTH OF STATION ROAD'), 'Land North of Station Road');
+  const major = (d, extra) => C.isMajor(Object.assign({ description: d, size: '', type: 'Full', sourceType: '' }, extra || {}));
+  assert.equal(major('Proposed loggias to either side of the property. Single storey rear extensions.'), false);
+  assert.equal(major('Erection of single storey rear extension'), false);
+  assert.equal(major('Construction of agricultural livestock building and creation of new access'), true);
+  assert.equal(major('Outline application for up to 120 dwellings with access'), true);
+  assert.equal(major('Extraction of limestone and quarry restoration'), true);
+  assert.equal(major('Anything at all', { size: 'Large' }), true);
+  assert.equal(major('Rear extension', { type: 'Outline' }), false);
+});
+
+test('the sale history gives the Land Registry address, and asks about nearby sales in small groups', async () => {
+  const lrBodies = [];
+  const net = stubNet([
+    [/api\.postcodes\.io\/postcodes\/OX53ET/, ok({ result: { postcode: 'OX5 3ET', latitude: 51.857, longitude: -1.306, parish: 'Bletchingdon', admin_district: 'Cherwell' } })],
+    [/api\.postcodes\.io\/postcodes\?lon=/, ok({ result: Array.from({ length: 25 }, (_, i) => ({ postcode: 'OX5 3A' + String.fromCharCode(65 + i), distance: i * 30 })) })],
+    [/landregistry/, (spec) => { lrBodies.push(decodeURIComponent(spec.body)); return ok(SPARQL); }],
+    [/planit/, ok({ records: [] })], [/planning\.data/, ok({ entities: [] })], [/GetFeatureInfo/, ok({ features: [] })], [/flood-monitoring/, ok({ items: [] })], [/historic-landfill/, ok({ features: [] })]
+  ]);
+  const data = await C.runAll({ house: { number: '4' }, postcode: 'OX5 3ET' }, { net, pause: async () => {}, now: Date.parse('2026-12-14') });
+  assert.deepEqual(data.address, { line1: 'The Dell, 4 Ingleby Paddocks', town: 'Kidlington' });
+  assert.equal(lrBodies.length, 1 + 3, 'own postcode, then 25 nearby postcodes in groups of 10');
+  assert.ok(!/FILTER/.test(lrBodies[1]), 'dates are filtered in the app');
+  assert.match(data.steps.sales.text, /nearby sales not available/);
 });
