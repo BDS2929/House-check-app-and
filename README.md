@@ -50,7 +50,7 @@ Without the key the app still checks flood risk and puts the plain EA flood maps
 
 ### Schools data
 
-The schools list for the whole UK is built once a month by `.github/workflows/schools.yml` and published on the `data` branch (`schools/<cell>.json`): England and Wales from the Department for Education's Get Information about Schools, with Ofsted grades from Ofsted's monthly management information; Scotland from the Scottish Government's School Roll and Locations; Northern Ireland from the Department of Education's School Locations (OpenDataNI). Run it by hand from the Actions tab (Schools data → Run workflow) to refresh it.
+The schools list for the whole UK is built once a month by `.github/workflows/schools.yml` and published on the `data` branch (`schools/<cell>.json`): England and Wales from the Department for Education's Get Information about Schools, with Ofsted grades from Ofsted's monthly management information; Scotland from the Scottish Government's School Roll and Locations; Northern Ireland from the Department of Education's School Locations (OpenDataNI; the open file dates from 2016). Run it by hand from the Actions tab (Schools data → Run workflow) to refresh it.
 
 ## Across the UK
 

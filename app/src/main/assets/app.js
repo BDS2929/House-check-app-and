@@ -965,7 +965,7 @@
     England: 'Department for Education, Get Information about Schools; Ofsted',
     Wales: 'Get Information about Schools (Welsh schools)',
     Scotland: 'Scottish Government, School Roll and Locations',
-    'Northern Ireland': 'Department of Education (NI), School Locations'
+    'Northern Ireland': 'Department of Education (NI), School Locations (the open list dates from 2016: check Schools Plus for changes)'
   };
 
   /** Schools, crime, broadband and mobile, running costs and insurance. */
