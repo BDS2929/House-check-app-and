@@ -66,8 +66,8 @@
     '10. Crime. From the public crime data: the crime rate near the house against the district, the police area and England and Wales (when given), the total within 500 m over the months given, the main types, burglary and vehicle crime, and whether crimes cluster on particular streets. Facts only; do not call an area safe or unsafe.',
     '11. Schools. The nearest primary and secondary schools with distance, type, ages and Ofsted grade and date. Catchment areas are set by the council and change each year: say that the council\'s admissions team or the school\'s last allocation distance must be checked.',
     '12. Broadband and mobile. The predicted best broadband (download and upload) at the house or in the postcode, and indoor 4G and outdoor 5G by network.',
-    '13. Running costs and insurance. Council tax band and the yearly charge (the data gives the council\'s charge for each band; say where the band came from and that it should be confirmed on the official band search), EPC running costs, heating fuel. Insurance: no quote is possible; give the national average from the data and the factors for this house that push the price up or down.',
-    '14. Market evidence. Facts only, no valuation and no price estimate: this house\'s past sales, sales in the postcode, nearby sales of the same type in the last 3 years (count, median, range), the asking price and any reductions. Do not give a value, a range or an opinion on whether the price is fair.',
+    '13. Running costs and insurance. Council tax band and the yearly charge (the data gives the council\'s charge for each band; say where the band came from; a band from the official register is exact, any other source should be confirmed on the official register; never estimate or guess a band), EPC running costs, heating fuel. Insurance: no quote is possible; give the national average from the data and the factors for this house that push the price up or down.',
+    '14. Market evidence. Facts only, no valuation and no price estimate: this house\'s past sales, sales in the postcode, nearby sales of the same type in the last 3 years, or 5 on quiet streets (count, median, range), the asking price and any reductions. Do not give a value, a range or an opinion on whether the price is fair.',
     '',
     'RULES',
     '- Only state facts that the data or screenshots show, and say where each comes from in plain words (for example "public sale records", "the EPC", "planning application 22/01903/F", "public flood maps", "the advert", "your screenshot"). Never name a website, data provider, service, API or AI model: call them public data or public records. If something was not checked or is unclear, say so and put it in still_needed. Never invent prices, dates, references or room sizes.',
@@ -154,7 +154,7 @@
       s.house.forEach(function (x) { out.push(line([x.date, money(x.price), x.type, x.tenure, x.newBuild ? 'new build' : '', x.standard ? '' : 'additional price paid (not a standard sale)', require_addr(x)])); });
       out.push('ALL SALES IN THE POSTCODE (newest first, date | price | type | tenure | address):');
       s.postcode.slice(0, 60).forEach(function (x) { out.push(line([x.date, money(x.price), x.type, x.tenure, require_addr(x)])); });
-      out.push('NEARBY SALES IN THE LAST 3 YEARS within about 1 km, by type (count, median, lowest, highest):' + (s.nearError ? ' not available (' + s.nearError + ')' : ''));
+      out.push('NEARBY SALES IN THE LAST ' + (s.nearYears || 3) + ' YEARS within about ' + (s.nearKm || 1) + ' km, by type (count, median, lowest, highest):' + (s.nearError ? ' not available (' + s.nearError + ')' : ''));
       s.byType.forEach(function (t) { out.push(line([t.type, t.count, money(t.median), money(t.min), money(t.max)])); });
       out.push('NEARBY SALES LIST (newest first, date | price | type | postcode | address):');
       s.nearby.filter(function (x) { return x.standard; }).slice(0, 90).forEach(function (x) { out.push(line([x.date, money(x.price), x.type, x.postcode, [x.saon, x.paon, x.street].filter(Boolean).join(' ')])); });
@@ -194,6 +194,7 @@
         if (c.recommendations && c.recommendations.length) out.push('EPC RECOMMENDED IMPROVEMENTS (in order; cost | yearly saving | rating after): ' + c.recommendations.map(function (r, i) { return (i + 1) + '. ' + [r.title, r.cost && 'cost ' + r.cost, r.saving && 'saves about ' + r.saving + ' a year', r.ratingAfter && 'then ' + r.ratingAfter].filter(Boolean).join(', '); }).join('; '));
         else out.push('EPC RECOMMENDED IMPROVEMENTS: none listed on the certificate');
         if (c.fuelName) out.push('EPC MAIN FUEL: ' + c.fuelName);
+        if (Checks && Checks.floorsText(c)) out.push('EPC FLOORS MEASURED BY THE ASSESSOR: ' + Checks.floorsText(c) + (c.rooms ? '; habitable rooms ' + c.rooms : '') + (c.extensions ? '; extensions ' + c.extensions : ''));
         out.push('EPC DETAILS: ' + cut(Object.keys(c.details).map(function (k) { return k + ': ' + c.details[k]; }).join('; '), 3000));
         if (e.house.length > 1) out.push('EARLIER EPCs FOR THIS HOUSE: ' + e.house.slice(1).map(function (x) { return x.date + ' ' + x.band + (x.score != null ? ' (' + x.score + ')' : ''); }).join('; '));
       }
@@ -505,14 +506,15 @@
 
   /** True when a 400 is about the request's shape (an unknown field), so another shape may work. */
   function shapeProblem(status, body) {
-    return status === 400 && /Unknown name|Invalid JSON payload|Cannot find field|responseFormat|responseJsonSchema|schema|thinking|thought/i.test(String(body || ''));
+    return status === 400 && /Unknown name|Invalid JSON payload|Invalid value at|Cannot find field|response_?format|responseJsonSchema|response_mime|schema|thinking|thought/i.test(String(body || ''));
   }
 
   async function writeReportGemini(net, apiKey, data, input, model, wait, onProgress) {
     if (!apiKey) throw new Error('Add your Gemini API key in Settings first.');
     wait = wait || function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
     // Request shapes, newest first; if Gemini does not know a field, the next shape leaves it out
-    var variants = [{ f: 'format', t: true }, { f: 'json', t: true }, { f: 'json', t: false }, { f: 'plain', t: false }], busyRetried = false;
+    // the form Google accepts today first (responseFormat is refused: "Invalid value at generation_config.response_format.text.mime_type")
+    var variants = [{ f: 'json', t: true }, { f: 'format', t: true }, { f: 'json', t: false }, { f: 'plain', t: false }], busyRetried = false;
     for (var i = 0; i < variants.length; i++) {
       var res = await net({
         url: 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model || DEFAULT_GEMINI) + ':streamGenerateContent?alt=sse',
@@ -649,7 +651,7 @@
       var res = await net({
         url: 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(models[i]) + ':generateContent',
         method: 'POST', timeout: 120, headers: { 'x-goog-api-key': key, 'content-type': 'application/json' },
-        body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: advertPrompt(ctx) }] }], tools: [{ google_search: {} }], generationConfig: { temperature: 0 } })
+        body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: advertPrompt(ctx) }] }], tools: [{ google_search: {} }], generationConfig: { temperature: 0, responseMimeType: 'application/json' } })
       });
       if (res.status !== 200) {
         last = geminiError(res.status, res.body);
@@ -749,7 +751,7 @@
       var res = await net({
         url: 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent',
         method: 'POST', timeout: 120, headers: { 'x-goog-api-key': opts.geminiKey, 'content-type': 'application/json' },
-        body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { temperature: 0, responseMimeType: 'application/json' } })
+        body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { temperature: 0 } })
       });
       if (res.status !== 200) throw new Error(geminiError(res.status, res.body));
       var c = (JSON.parse(res.body).candidates || [])[0] || {};

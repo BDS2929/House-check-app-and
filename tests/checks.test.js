@@ -324,7 +324,12 @@ test('Gemini: tries another request shape if the first is not recognised', async
   const r = await AI.writeReportWith(net, { provider: 'gemini', key: 'AIzaTEST' }, GEM_DATA, GEM_INPUT, async () => {});
   assert.equal(r.report.verdict, 'Looks good');
   assert.equal(r.model, 'gemini-3.8-flash');
-  assert.deepEqual(seen, ['maxOutputTokens,temperature,responseFormat,thinkingConfig', 'maxOutputTokens,temperature,responseMimeType,responseJsonSchema,thinkingConfig']);
+  assert.deepEqual(seen, ['maxOutputTokens,temperature,responseMimeType,responseJsonSchema,thinkingConfig'], 'the accepted form first');
+  // the newer form refused as in a real check: the next form is tried
+  seen.length = 0;
+  const refuseJson = async (spec) => { const g = JSON.parse(spec.body).generationConfig; seen.push(Object.keys(g).join(',')); return g.responseMimeType ? { status: 400, body: '{"error":{"code":400,"message":"Invalid value at \'generation_config.response_format.text.mime_type\' (type.googleapis.com/google.ai.generativelanguage.v1beta.MimeType)","status":"INVALID_ARGUMENT"}}' } : ok({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: '{"verdict":"Looks good"}' }] } }] }); };
+  assert.equal((await AI.writeReportWith(refuseJson, { provider: 'gemini', key: 'AIzaTEST' }, GEM_DATA, GEM_INPUT, async () => {})).report.verdict, 'Looks good');
+  assert.deepEqual(seen, ['maxOutputTokens,temperature,responseMimeType,responseJsonSchema,thinkingConfig', 'maxOutputTokens,temperature,responseFormat,thinkingConfig']);
   await assert.rejects(AI.writeReportWith(net, { provider: 'gemini', key: '' }, GEM_DATA, GEM_INPUT), /Gemini API key/);
   const limited = async () => ({ status: 429, body: '{"error":{"status":"RESOURCE_EXHAUSTED","message":"quota"}}' });
   await assert.rejects(AI.writeReportWith(limited, { provider: 'gemini', key: 'AIzaX' }, GEM_DATA, GEM_INPUT), /limit is used up/);
@@ -382,7 +387,7 @@ test('the sale history gives the Land Registry address, and asks about nearby sa
   assert.deepEqual(data.address, { line1: 'The Willows, 4 Orchard Way', town: 'Middleton' });
   assert.equal(lrBodies.length, 1 + 3, 'own postcode, then 25 nearby postcodes in groups of 10');
   assert.ok(!/FILTER/.test(lrBodies[1]), 'dates are filtered in the app');
-  assert.match(data.steps.sales.text, /nearby sales not available/);
+  assert.match(data.steps.sales.text, /no sales within 1 km in 5 years/, 'none recent is not an error');
 });
 
 test('streamed answers are put back together, with progress along the way', async () => {
@@ -434,7 +439,7 @@ test('Gemini thinking: streamed when possible, left out if not known, and the ba
   };
   const r = await AI.writeReportWith(net, { provider: 'gemini', key: 'AQ.x' }, GEM_DATA, GEM_INPUT, async () => {});
   assert.equal(r.report.verdict, 'Looks good');
-  assert.deepEqual(shapes, ['responseFormat+thinkingConfig', 'responseMimeType+responseJsonSchema+thinkingConfig', 'responseMimeType+responseJsonSchema']);
+  assert.deepEqual(shapes, ['responseMimeType+responseJsonSchema+thinkingConfig', 'responseFormat+thinkingConfig', 'responseMimeType+responseJsonSchema']);
   assert.deepEqual(AI.buildGeminiRequest(GEM_DATA, GEM_INPUT, 'json', true).generationConfig.thinkingConfig, { includeThoughts: true });
   // waiting alone keeps creeping (it never sits still), thinking adds to it, and it stays below the writing
   const w = (t, wb, tb) => AI.writingShare('gemini', t, wb, tb);
@@ -687,7 +692,7 @@ test('the full check: street found, planning by coordinates, 5 years for the pos
   const text = AI.compactData(data, { house: data.house, postcode: 'AB1 3FE' });
   assert.match(text, /CRIME \(public street-level data/);
   assert.match(text, /BROADBAND \(predicted\): at the house up to 1000 Mbit\/s/);
-  assert.match(text, /COUNCIL TAX: Band F: £3,250 a year\. Band from a web search \(confirm it on the official band search\); Mid District charge for 2026\/27/);
+  assert.match(text, /COUNCIL TAX: Band F: £3,250 a year\. Band from a web search \(confirm it on the official register\); Mid District charge for 2026\/27/);
   assert.match(text, /Every band, Mid District 2026\/27: A £1,500 · B £1,750/);
   assert.equal(data.steps.counciltax.state, 'ok');
   assert.doesNotMatch(text, /PlanIt|Land Registry|police\.uk|Ofcom|planning\.data|Environment Agency|Gemini/, 'no service names in the AI data');
@@ -832,7 +837,7 @@ test('council tax: the band from the buyer, the advert or the search, and the co
   assert.equal(v.band, '', 'no band I in England');
   const lines = C.councilTaxLines(C.councilTaxView(Object.assign({}, data, { advert: null }), {}));
   assert.equal(lines.value, 'Band not found yet');
-  assert.match(lines.detail, /official band search or Chimnie/);
+  assert.match(lines.detail, /Find the official band/);
   assert.match(lines.all, /^Every band, Mid District 2026\/27: A £1,500 · B £1,750 · C £2,000 · D £2,250/);
   assert.equal(C.bandFromText('Council Tax: Band B'), 'B');
   assert.equal(C.bandFromText('council tax band d.'), 'D');
@@ -989,21 +994,62 @@ test('the full address to confirm: matching homes first, flats told apart, every
   assert.deepEqual(C.addressParts('Flat 2, 10 High Street, Town'), { flat: 'Flat 2', number: '10', name: '', street: 'High Street', town: 'Town' });
 });
 
-test('likely council tax band from the neighbourhood, shown as an estimate until the real band is known', async () => {
-  const net = stubNet([[/voa\/E07000999\.json/, ok({ year: '2026', lsoa: { E01099999: { house_semi: { C: 20, D: 70, E: 10 }, house_detached: { E: 30, F: 40 } } } })]]);
-  const loc = { districtCode: 'E07000999', lsoaCode: 'E01099999' };
-  const semi = await C.likelyBand(net, loc, 'Semi-Detached House');
-  assert.deepEqual([semi.band, semi.share, semi.type], ['D', 70, 'semi-detached houses']);
-  const any = await C.likelyBand(net, loc, '');
-  assert.equal(any.type, 'homes'); assert.equal(any.total, 170);
+test('council tax band from the official register page the buyer opened, never estimated', () => {
+  const { JSDOM } = (() => { try { return require('jsdom'); } catch (e) { return {}; } })();
+  const page = (html) => JSDOM ? new JSDOM(html).window.document : null;
+  const voa = '<html><body><h1>Council Tax band details for 4, ORCHARD WAY, MIDDLETON, AB1 3FE</h1><dl><dt>Local Authority</dt><dd>Mid District</dd><dt>Council Tax band</dt><dd>E</dd><dt>Improvement indicator</dt><dd>No</dd></dl><p>The band the property is currently in.</p></body></html>';
   const t = { council: 'Mid District', year: '2026/27', bandD: 2250, bands: { C: 2000, D: 2250, E: 2750 } };
-  const v = C.councilTaxView({ nation: 'England', councilTax: t, councilTaxLikely: semi, location: {} }, {});
-  assert.equal(v.band, ''); assert.equal(v.likely.annual, 2250);
+  if (JSDOM) {
+    assert.deepEqual(C.bandFromPage(page(voa)), { band: 'E', address: '4, ORCHARD WAY, MIDDLETON, AB1 3FE' });
+    assert.equal(C.bandFromPage(page('<html><body><table><tr><th>Council Tax Band</th><td>B</td></tr></table></body></html>')).band, 'B');
+    assert.deepEqual(C.bandFromPage(page('<html><body><p>Capital Value: £185,000</p><p>Estimated Rate Bill: £1,234.56</p></body></html>')), { rates: 1234.56, capitalValue: 185000, address: '' });
+    assert.equal(C.bandFromPage(page('<html><body><h1>Search for a property</h1><p>Council Tax band</p><p>The band the property is in</p></body></html>')), null, 'a page without a band gives nothing');
+  }
+  const v = C.councilTaxView({ nation: 'England', councilTax: t, location: {} }, { councilBand: 'E', councilBandFrom: 'the official register', councilBandAddress: '4, ORCHARD WAY' });
+  assert.equal(v.official, true); assert.equal(v.annual, 2750);
   const l = C.councilTaxLines(v);
-  assert.equal(l.value, 'Likely band D: about £2,250 a year (estimate)');
-  assert.match(l.detail, /^70% of the semi-detached houses in this neighbourhood are band D \(C 20%, D 70%, E 10%\)/);
-  const seen = C.councilTaxView({ nation: 'England', councilTax: t, councilTaxLikely: semi, location: {} }, { bandSeen: { band: 'E' } });
-  assert.equal(seen.band, 'E'); assert.equal(seen.from, 'your screenshots'); assert.equal(seen.likely, null);
+  assert.equal(l.value, 'Band E: £2,750 a year');
+  assert.match(l.detail, /^Band from the official register \(4, ORCHARD WAY\); Mid District charge for 2026\/27/);
+  const none = C.councilTaxLines(C.councilTaxView({ nation: 'England', councilTax: t, location: {} }, {}));
+  assert.equal(none.value, 'Band not found yet', 'no estimate');
+  assert.match(none.detail, /Find the official band/);
+  const web = C.councilTaxLines(C.councilTaxView({ nation: 'England', councilTax: t, location: {}, advert: { councilTax: { band: 'D' } } }, {}));
+  assert.match(web.detail, /^Band from a web search \(confirm it on the official register\)/);
+  assert.equal(typeof C.likelyBand, 'undefined');
+});
+
+test('EPC in the register\'s newer format: parts by name, improvements by number, floors measured, codes in words', () => {
+  const doc = {
+    uprn: 1, address_line_1: '4 Orchard Way', post_town: 'Middleton', current_energy_efficiency_band: 'E', energy_rating_current: 50, energy_rating_potential: 72,
+    dwelling_type: 'Mid-terrace house', property_type: 0, built_form: 4, total_floor_area: 91.6, habitable_room_count: 5, extensions_count: 1, registration_date: '2024-05-04',
+    roofs: [{ description: 'Pitched, 25 mm loft insulation', energy_efficiency_rating: 2 }], walls: [{ description: 'Solid brick, as built, no insulation (assumed)', energy_efficiency_rating: 1 }],
+    floors: [{ description: 'Suspended, no insulation (assumed)', energy_efficiency_rating: 0 }], window: { description: 'Fully double glazed', energy_efficiency_rating: 3 },
+    main_heating: [{ description: 'Boiler and radiators, mains gas', energy_efficiency_rating: 4 }], main_heating_controls: [{ description: 'Programmer, room thermostat and TRVs', energy_efficiency_rating: 4 }],
+    hot_water: { description: 'From main system', energy_efficiency_rating: 4 }, lighting: { description: 'Low energy lighting in all fixed outlets', energy_efficiency_rating: 5 },
+    sap_windows: [{ orientation: 1, window_area: 2 }], heating_cost_current: 900, heating_cost_potential: 600,
+    renewable_heat_incentive: { impact_of_loft_insulation: -2114, impact_of_solid_wall_insulation: -3560 },
+    suggested_improvements: [{ sequence: 1, typical_saving: 360, indicative_cost: '£100 - £350', improvement_details: { improvement_number: 5 }, energy_performance_rating: 56 },
+      { sequence: 2, typical_saving: 210, indicative_cost: 9000, improvement_details: { improvement_number: 65 }, energy_performance_rating: 70 }],
+    sap_building_parts: [{ identifier: 'Main Dwelling', construction_age_band: 'B', sap_floor_dimensions: [{ floor: 0, total_floor_area: { value: 45.82 }, room_height: { value: 2.45 } }, { floor: 1, total_floor_area: { value: 45.82 }, room_height: { value: 2.6 } }] }]
+  };
+  const c = C.cleanEpc(doc);
+  assert.deepEqual([c.band, c.score, c.potentialBand, c.potentialScore], ['E', 50, 'C', 72]);
+  assert.equal(c.propertyType, 'Mid-terrace house'); assert.equal(c.ageBand, '1900-1929'); assert.equal(c.address, '4 Orchard Way, Middleton');
+  assert.deepEqual(c.features.map((f) => f.name), ['Walls', 'Roof', 'Floor', 'Windows', 'Main heating', 'Heating controls', 'Hot water', 'Lighting']);
+  assert.equal(c.features[0].rating, 'Very poor');
+  assert.deepEqual(c.recommendations.map((r) => [r.title, r.cost, r.saving, r.ratingAfter]), [['Increase loft insulation to 270 mm', '£100 - £350', '£360', 'D 56'], ['External wall insulation', '£9,000', '£210', 'C 70']]);
+  assert.equal(c.insulation.find((x) => x.part === 'Roof').status, 'Little insulation (25 mm in the loft)');
+  assert.deepEqual(c.insulationSavings.map((x) => x.what), ['loft insulation', 'solid wall insulation']);
+  assert.equal(C.floorsText(c), 'Ground floor 45.8 m² (ceiling 2.45 m), First floor 45.8 m² (ceiling 2.6 m)');
+  assert.equal(c.rooms, '5'); assert.equal(c.extensions, '1');
+});
+
+test('police data refusals (too many requests) wait and try again', async () => {
+  let calls = 0;
+  const net = stubNet([[/crimes-street-dates/, ok([{ date: '2026-10' }])], [/all-crime/, () => (++calls < 3 ? { status: 429, body: '{"error":"too_many_requests"}' } : ok([{ category: 'burglary', location: { latitude: '51.8563', longitude: '-1.3071', street: { name: 'On or near Orchard Way' } } }]))]]);
+  const waits = [];
+  const cr = await C.crime(net, 51.8563, -1.3071, async (ms) => { waits.push(ms); });
+  assert.equal(cr.total, 1); assert.equal(calls, 3); assert.ok(waits.includes(1500) && waits.includes(3000));
 });
 
 test('crime rate per 1,000 residents near the house against the district, police area and England and Wales', async () => {

@@ -34,8 +34,8 @@ final class Browser {
         void captured(String kind, String dataUrl);
         void closed();
 
-        /** What advert-reader.js read from the page, as a JSON string literal. */
-        void advert(String jsonLiteral);
+        /** The buyer asked for the page they are looking at to be read ("advert" or "band"): the app reads that one page itself. */
+        void readPage(String kind, String url, String html);
     }
 
     private static final int BG = 0xFF0D1321, BAR = 0xFF121A2B, YELLOW = 0xFFFACC15, INK = 0xFFF4F6FB, MUTED = 0xFF9AA6BF;
@@ -46,6 +46,7 @@ final class Browser {
     private LinearLayout box;
     private WebView view;
     private TextView title;
+    private TextView readButton;
     private final Handler main = new Handler(Looper.getMainLooper());
 
     Browser(MainActivity activity, FrameLayout root, Sink sink) {
@@ -127,6 +128,7 @@ final class Browser {
             @Override
             public void onPageFinished(WebView v, String u) {
                 if (title != null) title.setText(v.getTitle() == null || v.getTitle().isEmpty() ? u : v.getTitle());
+                if (readButton != null) readButton.setText(readLabel(u));
             }
         });
         box.addView(view, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
@@ -135,8 +137,8 @@ final class Browser {
         LinearLayout advertRow = new LinearLayout(activity);
         advertRow.setBackgroundColor(BAR);
         advertRow.setPadding(dp(8), dp(8), dp(8), 0);
-        advertRow.addView(button("Take photos, floor plan and price from this advert", true, v -> readAdvert()),
-                new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        readButton = button(readLabel(url), true, v -> readPage());
+        advertRow.addView(readButton, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         box.addView(advertRow, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         TextView hint = new TextView(activity);
         hint.setText("Or keep exactly what is on screen: scroll to it, then tap where it goes.");
@@ -182,29 +184,32 @@ final class Browser {
         else close();
     }
 
-    /** Reads the open advert (photos, floor plans, price, description) with advert-reader.js. */
-    private void readAdvert() {
+    /** On an official council tax (or rates) site the button takes the band; elsewhere the advert's photos, plans and price. */
+    private static boolean bandSite(String url) {
+        String u = url == null ? "" : url.toLowerCase(java.util.Locale.ROOT);
+        return u.contains("tax.service.gov.uk/check-council-tax-band") || u.contains("saa.gov.uk") || u.contains("valuationservices.finance-ni.gov.uk");
+    }
+
+    private static String readLabel(String url) {
+        return bandSite(url) ? "Use the council tax band on this page" : "Take photos, floor plan and price from this advert";
+    }
+
+    /**
+     * Reads the page on screen: the same page is fetched once more as this browser (its cookies, its
+     * name) and handed to the app as text. No script runs in the website.
+     */
+    private void readPage() {
         final WebView v = view;
-        if (v == null) return;
-        String script;
-        try (java.io.InputStream in = activity.getAssets().open("advert-reader.js")) {
-            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
-            byte[] buf = new byte[8192];
-            int n;
-            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
-            script = out.toString("UTF-8");
-        } catch (Exception e) {
-            Toast.makeText(activity, "Could not read the advert", Toast.LENGTH_SHORT).show();
-            return;
-        }
-        Toast.makeText(activity, "Reading the advert…", Toast.LENGTH_SHORT).show();
-        v.evaluateJavascript(script, value -> {
-            if (value == null || "null".equals(value) || value.length() < 4) {
-                Toast.makeText(activity, "Nothing could be read from this page. Use the buttons below to keep what is on screen.", Toast.LENGTH_LONG).show();
-                return;
-            }
-            sink.advert(value);
-        });
+        if (v == null || v.getUrl() == null) return;
+        final String u = v.getUrl(), kind = bandSite(u) ? "band" : "advert";
+        final String cookie = android.webkit.CookieManager.getInstance().getCookie(u);
+        final String ua = v.getSettings().getUserAgentString();
+        Toast.makeText(activity, bandSite(u) ? "Reading the band…" : "Reading the advert…", Toast.LENGTH_SHORT).show();
+        final Handler main = new Handler(Looper.getMainLooper());
+        new Thread(() -> {
+            final String html = Net.page(u, cookie, ua);
+            main.post(() -> sink.readPage(kind, u, html));
+        }).start();
     }
 
     /** Keeps exactly what is on screen in the page area, like a screenshot of it. */

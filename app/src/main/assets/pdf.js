@@ -457,7 +457,7 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
       this.table([{ title: 'Improvement', w: 0.44 }, { title: 'Cost', w: 0.22 }, { title: 'Saving a year', w: 0.17, align: 'right' }, { title: 'Rating after', w: 0.17, align: 'right' }],
         c.recommendations.map(function (x, i) { return [(i + 1) + '. ' + x.title, x.cost || '', x.saving || '', { text: x.ratingAfter || '', bold: true }]; }));
     } else if (c.features && c.features.length) this.para('The certificate lists no recommended improvements.', { size: 9, color: GREY });
-    var rows = [['Certificate date', c.date && day(c.date)], ['Total floor area', c.floorArea && c.floorArea + ' m²'], ['Property', [c.builtForm, c.propertyType].filter(Boolean).join(' ')], ['Built', c.ageBand], ['Main fuel', c.fuelName || c.fuel], ['Habitable rooms', c.rooms], ['Storeys', c.storeys], ['Extensions', c.extensions], ['Open fireplaces', c.fireplaces], ['Address on the certificate', c.address]];
+    var rows = [['Certificate date', c.date && day(c.date)], ['Total floor area', c.floorArea && c.floorArea + ' m²'], ['Property', [c.builtForm, c.propertyType].filter(Boolean).join(' ')], ['Built', c.ageBand], ['Main fuel', c.fuelName || c.fuel], ['Habitable rooms', c.rooms], ['Floors measured', Checks.floorsText(c)], ['Storeys', c.storeys], ['Extensions', c.extensions], ['Open fireplaces', c.fireplaces], ['Address on the certificate', c.address]];
     if (!(c.features && c.features.length)) rows = rows.concat([['Walls', c.walls], ['Roof', c.roof], ['Floor', c.floor], ['Windows', c.windows], ['Heating', c.heating], ['Hot water', c.hotWater]]);
     rows = rows.filter(function (r) { return r[1]; }).map(function (r) { return [{ text: r[0], color: GREY }, r[1]]; });
     if (c.url) rows.push([{ text: 'Certificate', color: GREY }, { text: c.certificate + ' (open the certificate)', link: c.url, color: BLUE }]);
@@ -662,7 +662,7 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
       if (s.postcode.length) d.table([{ title: 'Date', w: 0.17 }, { title: 'Address', w: 0.5 }, { title: 'Type', w: 0.15 }, { title: 'Price', w: 0.18, align: 'right' }],
         s.postcode.slice(0, 30).map(function (x) { return [day(x.date), addr(x), x.type, { text: money(x.price), bold: true }]; }));
       else d.para('None found.', { color: GREY, size: 9 });
-      d.sub('Nearby sales, last 3 years (about 1 km)');
+      d.sub('Nearby sales, last ' + (s.nearYears || 3) + ' years (about ' + (s.nearKm || 1) + ' km)');
       if (s.byType.length) d.table([{ title: 'Type', w: 0.34 }, { title: 'Sales', w: 0.14, align: 'right' }, { title: 'Median', w: 0.22, align: 'right' }, { title: 'Range', w: 0.3, align: 'right' }],
         s.byType.map(function (t) { return [t.type, String(t.count), { text: money(t.median), bold: true }, money(t.min) + ' to ' + money(t.max)]; }));
       else d.para('Not available' + (s.nearError ? ': ' + s.nearError : '.'), { color: GREY, size: 9 });

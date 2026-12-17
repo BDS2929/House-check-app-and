@@ -163,8 +163,8 @@ public class MainActivity extends Activity {
                 }
 
                 @Override
-                public void advert(String jsonLiteral) {
-                    js("window.__advert && window.__advert(" + jsonLiteral + ")");
+                public void readPage(String kind, String url, String html) {
+                    js("window.__readPage && window.__readPage(" + JSONObject.quote(kind) + "," + JSONObject.quote(url) + "," + JSONObject.quote(html == null ? "" : html) + ")");
                 }
             });
             setContentView(root);

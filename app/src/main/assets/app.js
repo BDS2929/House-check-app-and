@@ -229,7 +229,9 @@
     // only the number (or name) and the postcode: the street is found from the records
     input.house = { number: h.number, name: h.name, street: '' };
     input.postcode = $('#fPostcode').value.trim();
-    input.councilBand = $('#fBand').value;
+    var nb = $('#fBand').value;
+    if (nb !== (input.councilBand || '')) { input.councilBandFrom = ''; input.councilBandAddress = ''; }   // chosen by hand
+    input.councilBand = nb;
   }
 
   function renderFormLinks() {
@@ -252,7 +254,8 @@
     renderThumbs();
   };
   window.__browserClosed = function () {
-    var id = pendingRewrite; pendingRewrite = null; browseFor = null;
+    var id = pendingRewrite, again = pendingRender; pendingRewrite = null; pendingRender = null; browseFor = null;
+    if (!id && again) { var s0 = store.load(again); if (s0) renderReport(s0); return; }
     if (!id) { if (input) renderThumbs(); return; }
     var saved = store.load(id);
     if (!saved) return;
@@ -541,7 +544,7 @@
       if (data.councilTax) {
         // the band may have come from the estate agent's page just read
         var ctv = Checks.councilTaxView(data, input), ctt = Checks.councilTaxLines(ctv);
-        var ctText = data.councilTax.council + ' ' + data.councilTax.year + ': ' + (ctv.band ? ctt.value + ' (band from ' + ctv.from + ')' : (ctv.likely ? ctt.value : 'band not found; every band is in the report'));
+        var ctText = data.councilTax.council + ' ' + data.councilTax.year + ': ' + (ctv.band ? ctt.value + ' (band from ' + ctv.from + ')' : 'band not found yet: "Find the official band" in the report');
         setStep('counciltax', 'ok', ctText); data.steps.counciltax = { state: 'ok', text: ctText };
       }
       if (key) {
@@ -719,8 +722,7 @@
   function councilTaxCell(saved) {
     var v = Checks.councilTaxView(saved.data || {}, saved.input || {}), t = Checks.councilTaxLines(v);
     var html = '<b>' + esc(t.value) + '</b><div class="src">' + esc(t.detail) + '</div>' + (t.all ? '<div class="src">' + esc(t.all) + '</div>' : '') +
-      '<div class="src"><a href="' + esc(v.lookup) + '" data-browse>' + (v.nation === 'Northern Ireland' ? 'Official valuation search' : 'Official band search') + '</a>' +
-      (v.nation === 'Northern Ireland' ? '' : ' · <a href="' + esc(v.chimnie) + '" data-browse>Chimnie</a>') + '</div>';
+      (v.official ? '' : '<button class="btn small band-lookup" data-url="' + esc(v.lookup) + '" style="margin-top:6px">Find the official band</button>');
     return { label: t.label, html: html, short: t.short };
   }
 
@@ -799,7 +801,57 @@
       pendingRewrite = target.id;
     } else renderThumbs();
   };
-  var pendingRewrite = null;
+  var pendingRewrite = null, pendingRender = null;
+
+  /**
+   * The page the buyer is looking at in the app's browser, read by the app itself when they tap the
+   * button (one request for that page, as their own view: no script runs in the website).
+   */
+  window.__readPage = async function (kind, url, html) {
+    var target = browseFor ? store.load(browseFor) : null;
+    var inp = target ? target.input : input;
+    if (!inp) return;
+    try {
+      // the app's browser hands over the page as it fetched it; otherwise the app asks for it once
+      if (!html) {
+        var res = await net({ url: url, timeout: 40 });
+        if (res.status !== 200 || !res.body) throw new Error('the page did not open (' + res.status + ')');
+        html = res.body;
+      }
+      var doc = new DOMParser().parseFromString(html, 'text/html');
+      if (kind === 'band') {
+        var b = Checks.bandFromPage(doc);
+        if (!b) { say('No band on this page: open the house in the list of addresses, then tap the button again.'); return; }
+        // a house in another postcode is not taken (the buyer opened the wrong one)
+        var pc = /\b([A-Z]{1,2}\d[A-Z\d]?\s*\d[A-Z]{2})\s*$/i.exec(b.address || '');
+        if (pc && inp.postcode && Checks.normPostcode(pc[1]) !== Checks.normPostcode(inp.postcode)) {
+          say('This page is for ' + b.address + ', not ' + Checks.normPostcode(inp.postcode) + '. Open the right house in the list, then tap the button again.');
+          return;
+        }
+        if (b.band) {
+          inp.councilBand = b.band; inp.councilBandFrom = 'the official register'; inp.councilBandAddress = b.address || ''; inp.councilBandAt = new Date().toISOString();
+          say('Council tax band ' + b.band + (b.address ? ' for ' + b.address : '') + ', from the official register. Tap Done to go back.');
+        } else {
+          inp.niRates = { annual: b.rates, capitalValue: b.capitalValue, from: 'the official register', address: b.address || '' };
+          say('Rates of about £' + Math.round(b.rates).toLocaleString('en-GB') + ' a year, from the official valuation search. Tap Done to go back.');
+        }
+        if (target) { store.save(target.id, target); pendingRender = target.id; }
+        else { if (b.band) $('#fBand').value = b.band; renderThumbs(); }
+        return;
+      }
+      var a = window.readAdvertPage(doc, url, null);
+      if (!a.photos.length && !a.plans.length && !a.price) { say('Nothing could be read from this page. Use the buttons below to keep what is on screen.'); return; }
+      await window.__advert(a);
+    } catch (e) { say('This page could not be read (' + (e.message || e) + '). Use the buttons below to keep what is on screen.'); }
+  };
+
+  /* "Find the official band": the official register in the app's browser, for this check */
+  document.addEventListener('click', function (ev) {
+    var b = ev.target.closest && ev.target.closest('.band-lookup');
+    if (!b) return;
+    ev.preventDefault();
+    browse(b.getAttribute('data-url'), current && $('#report').classList.contains('on') ? current.id : null);
+  });
 
   /**
    * The estate agent's own advert, found by the web search, is read during the check: one page,
@@ -972,7 +1024,7 @@
       }) + '</table>' : '<p class="small muted">None found.</p>');
       if (!d.sales.byType.length && d.sales.nearError) h += '<h3>Nearby sales, last 3 years</h3><p class="small muted">Not available: ' + esc(d.sales.nearError) + '</p>';
       if (d.sales.byType.length) {
-        h += '<h3>Nearby sales, last 3 years (about 800 m)</h3><table class="t"><tr><th>Type</th><th class="n">Sales</th><th class="n">Median</th><th class="n">Range</th></tr>' + list(d.sales.byType, function (t) {
+        h += '<h3>Nearby sales, last ' + (d.sales.nearYears || 3) + ' years (about ' + (d.sales.nearKm || 1) + ' km)</h3><table class="t"><tr><th>Type</th><th class="n">Sales</th><th class="n">Median</th><th class="n">Range</th></tr>' + list(d.sales.byType, function (t) {
           return '<tr><td>' + esc(t.type) + '</td><td class="n">' + t.count + '</td><td class="n">' + money(t.median) + '</td><td class="n">' + money(t.min) + '–' + money(t.max) + '</td></tr>';
         }) + '</table>';
       }
@@ -1069,7 +1121,7 @@
       return '<div class="er"><span class="eb" style="width:' + (34 + i * 9) + '%;background:' + EPC_COLOURS[b] + '">' + b + '</span>' +
         (cur ? '<span class="ea">Now ' + (c.score != null ? c.score : b) + '</span>' : '') + (pot ? '<span class="ea pot">Could be ' + (c.potentialScore != null ? c.potentialScore : b) + '</span>' : '') + '</div>';
     }).join('') + '</div>';
-    var rows = [['Certificate date', c.date && niceDate(c.date)], ['Floor area', c.floorArea && c.floorArea + ' m²'], ['Property', [c.builtForm, c.propertyType].filter(Boolean).join(' ')], ['Built', c.ageBand], ['Fuel', c.fuelName || c.fuel], ['Habitable rooms', c.rooms], ['Heated rooms', c.heatedRooms], ['Storeys', c.storeys], ['Extensions', c.extensions], ['Open fireplaces', c.fireplaces], ['Floor of the flat', c.flatLevel]];
+    var rows = [['Certificate date', c.date && niceDate(c.date)], ['Floor area', c.floorArea && c.floorArea + ' m²'], ['Property', [c.builtForm, c.propertyType].filter(Boolean).join(' ')], ['Built', c.ageBand], ['Fuel', c.fuelName || c.fuel], ['Habitable rooms', c.rooms], ['Floors measured', Checks.floorsText(c)], ['Heated rooms', c.heatedRooms], ['Storeys', c.storeys], ['Extensions', c.extensions], ['Open fireplaces', c.fireplaces], ['Floor of the flat', c.flatLevel]];
     if (!(c.features && c.features.length)) rows = rows.concat([['Walls', c.walls], ['Roof', c.roof], ['Floor', c.floor], ['Windows', c.windows], ['Heating', c.heating], ['Hot water', c.hotWater]]);
     rows = rows.filter(function (r) { return r[1]; });
     h += '<table class="t">' + rows.map(function (r) { return '<tr><td>' + r[0] + '</td><td>' + esc(r[1]) + '</td></tr>'; }).join('') + '</table>';

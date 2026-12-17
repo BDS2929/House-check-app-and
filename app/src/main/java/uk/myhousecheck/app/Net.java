@@ -29,6 +29,33 @@ final class Net {
         void onBytes(long bytes, boolean thinking);
     }
 
+    /**
+     * The page the buyer has open in the app's browser, fetched once more as that browser (same
+     * sign-in cookies, same browser name) so the app can read it without running anything in the
+     * website. Returns the page's text, or "" if it could not be read.
+     */
+    static String page(String url, String cookie, String userAgent) {
+        HttpURLConnection c = null;
+        try {
+            if (url == null || !url.startsWith("https://")) return "";
+            c = (HttpURLConnection) new URL(url).openConnection();
+            c.setConnectTimeout(20000);
+            c.setReadTimeout(30000);
+            c.setInstanceFollowRedirects(true);
+            if (cookie != null && !cookie.isEmpty()) c.setRequestProperty("Cookie", cookie);
+            if (userAgent != null && !userAgent.isEmpty()) c.setRequestProperty("User-Agent", userAgent);
+            c.setRequestProperty("Accept", "text/html,application/xhtml+xml");
+            if (c.getResponseCode() / 100 != 2) return "";
+            byte[] b = read(c.getInputStream(), null);
+            if (b.length > 8 * 1024 * 1024) return "";
+            return new String(b, StandardCharsets.UTF_8);
+        } catch (Exception e) {
+            return "";
+        } finally {
+            if (c != null) c.disconnect();
+        }
+    }
+
     /** Plain GET returning {"status": code, "body": text}. */
     static String get(String url) throws Exception {
         JSONObject spec = new JSONObject();
@@ -42,6 +69,10 @@ final class Net {
      * Returns {"status", "body"} for text, or {"status", "type", "base64"} for binary answers.
      * Throws only if the request could not be made at all.
      */
+    private static final java.util.Set<String> ALLOWED_HEADERS = new java.util.HashSet<>(java.util.Arrays.asList(
+            "authorization", "x-api-key", "x-goog-api-key", "anthropic-version", "anthropic-beta", "content-type", "accept",
+            "ocp-apim-subscription-key", "referer"));
+
     static String request(String specJson) throws Exception {
         return request(specJson, null);
     }
@@ -52,6 +83,7 @@ final class Net {
         String url = spec.getString("url");
         if (!url.startsWith("https://")) throw new IllegalArgumentException("Only https addresses are allowed");
         String method = spec.optString("method", "GET").toUpperCase(java.util.Locale.ROOT);
+        if (!"GET".equals(method) && !"POST".equals(method)) throw new IllegalArgumentException("Only GET and POST are used");
         boolean binary = spec.optBoolean("binary", false);
         int timeout = Math.max(10, Math.min(900, spec.optInt("timeout", 60)));
         HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
@@ -67,7 +99,8 @@ final class Net {
                 Iterator<String> keys = headers.keys();
                 while (keys.hasNext()) {
                     String k = keys.next();
-                    c.setRequestProperty(k, headers.getString(k));
+                    // only the headers the app's own requests need (keys for the services, content type, referer for pictures)
+                    if (ALLOWED_HEADERS.contains(k.toLowerCase(java.util.Locale.ROOT))) c.setRequestProperty(k, headers.getString(k));
                 }
             }
             if (spec.has("body") && !"GET".equals(method)) {
