@@ -139,7 +139,8 @@ def ofsted_grades():
     urn_c = col('urn')
     overall_c = col('overall effectiveness') or col('overall', 'effectiveness')
     date_c = col('inspection', 'end', 'date') or col('publication', 'date') or col('inspection', 'date')
-    card = [h for h in heads if any(w in h.lower() for w in REPORT_CARD) and 'previous' not in h.lower()]
+    card = [h for h in heads if any(w in h.lower() for w in REPORT_CARD) and 'previous' not in h.lower() and 'oeif' not in h.lower()]
+    oeif_date_c = next((h for h in heads if 'oeif' in h.lower() and 'publication' in h.lower()), None) or next((h for h in heads if 'oeif' in h.lower() and 'start date' in h.lower()), None)
     out = {}
     for r in reader:
         urn = num(r.get(urn_c)) if urn_c else None
@@ -156,12 +157,15 @@ def ofsted_grades():
                 area = next((n for w, n in SHORT_AREA if w in h.lower()), h.strip())
                 parts.append(area + ' ' + SHORT_GRADE.get(v.lower(), v))
             grade = ('Report card: ' + ', '.join(parts)) if parts else ''
+        when = iso(r.get(date_c)) if date_c and grade else ''
         if not grade and overall_c:
             v = (r.get(overall_c) or '').strip()
             grade = GRADES.get(v, v if v and v.lower() not in ('null', 'not judged', '9', 'na') else '')
-        out[urn] = (grade[:220], iso(r.get(date_c)) if date_c else '')
+            when = iso(r.get(oeif_date_c)) if oeif_date_c and grade else ''
+        out[urn] = (grade[:220], when)
     print('Ofsted grades read:', len(out), 'overall column:', overall_c, 'report card columns:', card)
-    print('examples:', [v for v in list(out.values()) if v[0].startswith('Report')][:2], [v for v in list(out.values()) if not v[0].startswith('Report')][:2])
+    from collections import Counter
+    print('examples:', [v for v in list(out.values()) if v[0].startswith('Report')][:2], Counter(v[0] for v in out.values() if not v[0].startswith('Report')).most_common(6), 'with a date:', sum(1 for v in out.values() if v[1]))
     return out
 
 
