@@ -192,7 +192,7 @@ def pop(out_dir):
         print('  columns', head)
         pi = next(i for i, h in enumerate(low) if 'postcode' in h)
         si = next((i for i, h in enumerate(low) if h == 'sex' or 'sex' in h and 'count' not in h and 'value' not in h), None)
-        ti = next((i for i, h in enumerate(low) if re.search(r'total|all persons|usual residents|count|value|observation', h) and i != pi and i != si), None)
+        ti = next((i for i, h in enumerate(low) if re.search(r'^count$|total|all persons|usual residents|value|observation', h) and i != pi and i != si and 'code' not in h and 'label' not in h), None)
         if ti is None:
             ti = len(head) - 1
         print('  reading postcode', head[pi], '; residents', head[ti], '; sex', head[si] if si is not None else None)
@@ -200,18 +200,17 @@ def pop(out_dir):
         for r in rows:
             if len(r) <= max(pi, ti):
                 continue
-            if si is not None:
-                sx = r[si].strip().lower()
-                if shown < 3:
-                    print('   row', r)
-                    shown += 1
-                if sx and not re.search(r'all|total|persons', sx):
-                    continue
             v = num(r[ti])
             pc = re.sub(r'\s+', '', r[pi]).upper()
             if v is None or len(pc) < 5:
                 continue
-            by_district.setdefault(pc[:-3], {})[pc] = int(v)
+            if shown < 3:
+                print('   row', r)
+                shown += 1
+            d = by_district.setdefault(pc[:-3], {})
+            if si is not None and re.search(r'all|total|persons', r[si], re.I):
+                continue   # a total row: the rows by sex are added up instead
+            d[pc] = d.get(pc, 0) + int(v)   # female + male
     n = sum(len(v) for v in by_district.values())
     total = sum(sum(v.values()) for v in by_district.values())
     print('  residents for', n, 'postcodes in', len(by_district), 'districts; total', total)
