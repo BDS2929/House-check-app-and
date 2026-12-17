@@ -67,7 +67,11 @@ OFSTED_PAGES = [
     'https://www.gov.uk/api/content/government/statistics/monthly-management-information-ofsteds-school-inspections-outcomes',
     'https://www.gov.uk/api/content/government/statistical-data-sets/monthly-management-information-ofsteds-school-inspections-outcomes',
 ]
-REPORT_CARD = ('inclusion', 'curriculum', 'achievement', 'attendance', 'behaviour', 'personal development', 'leadership', 'early years', 'sixth form', 'safeguarding')
+REPORT_CARD = ('inclusion', 'curriculum', 'achievement', 'attendance', 'behaviour', 'personal development', 'leadership', 'early years', 'post-16', 'safeguarding')
+SHORT_AREA = [('safeguarding', 'Safeguarding'), ('inclusion', 'Inclusion'), ('curriculum', 'Curriculum'), ('achievement', 'Achievement'), ('behaviour', 'Behaviour'),
+              ('personal development', 'Personal development'), ('leadership', 'Leadership'), ('early years', 'Early years'), ('post-16', 'Post-16')]
+SHORT_GRADE = {'strong standard': 'Strong', 'expected standard': 'Expected', 'exceptional': 'Exceptional', 'needs attention': 'Needs attention',
+               'urgent improvement': 'Urgent improvement', 'met': 'met', 'not met': 'not met'}
 GRADES = {'1': 'Outstanding', '2': 'Good', '3': 'Requires improvement', '4': 'Inadequate'}
 
 
@@ -144,14 +148,20 @@ def ofsted_grades():
         grade = ''
         # a report card (inspections from November 2025) comes first: it is the newer judgement
         if card:
-            parts = ['%s: %s' % (h.strip(), (r.get(h) or '').strip()) for h in card
-                     if (r.get(h) or '').strip() and (r.get(h) or '').strip().lower() not in ('null', 'na', 'n/a', 'not applicable', '9', '')]
-            grade = '; '.join(parts[:5])
+            parts = []
+            for h in card:
+                v = (r.get(h) or '').strip()
+                if not v or v.lower() in ('null', 'na', 'n/a', 'not applicable', '9', 'not inspected'):
+                    continue
+                area = next((n for w, n in SHORT_AREA if w in h.lower()), h.strip())
+                parts.append(area + ' ' + SHORT_GRADE.get(v.lower(), v))
+            grade = ('Report card: ' + ', '.join(parts)) if parts else ''
         if not grade and overall_c:
             v = (r.get(overall_c) or '').strip()
             grade = GRADES.get(v, v if v and v.lower() not in ('null', 'not judged', '9', 'na') else '')
         out[urn] = (grade[:220], iso(r.get(date_c)) if date_c else '')
-    print('Ofsted grades read:', len(out), 'overall column:', overall_c, 'report card columns:', card[:6])
+    print('Ofsted grades read:', len(out), 'overall column:', overall_c, 'report card columns:', card)
+    print('examples:', [v for v in list(out.values()) if v[0].startswith('Report')][:2], [v for v in list(out.values()) if not v[0].startswith('Report')][:2])
     return out
 
 
