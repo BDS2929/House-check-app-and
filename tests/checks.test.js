@@ -798,7 +798,7 @@ test('a refused web search says why, model by model', async () => {
     [/gemini-3\.8-flash:generateContent/, { status: 429, body: '{"error":{"code":429,"message":"Quota exceeded for metric: generate_content_free_tier_requests, limit: 0, model: gemini-3.8-flash"}}' }]
   ]);
   await assert.rejects(AI.findAdvert(net, { geminiKey: 'k', geminiModel: 'gemini-3.8-flash' }, { address: 'x' }),
-    /Gemini 2\.5 Flash: model not available to this key; .*Google Search not included in the free tier[\s\S]*5,000 searches a month/);
+    /Add a free web search key in Settings[\s\S]*Gemini 2\.5 Flash: model not available to this key; .*Google Search not included in the free tier/);
 });
 
 
@@ -901,4 +901,56 @@ test('EPC lookup: the certificate answer is one document under "data", with its 
   assert.equal(e.latest.insulation[1].status, 'Insulated (270 mm in the loft)');
   assert.equal(e.latest.recommendations[0].title, '50 mm internal or external wall insulation');
   assert.ok(!net.calls.some((c) => /recommendations/.test(c.url)), 'no call to an endpoint that does not exist');
+});
+
+
+test('advert search with the free web search key: portals, agents and council tax, read by the AI, addresses checked', async () => {
+  const bodies = [];
+  const net = stubNet([
+    [/api\.tavily\.com\/search/, (spec) => {
+      assert.equal(spec.headers.Authorization, 'Bearer tvly-testkey0123456789');
+      const b = JSON.parse(spec.body); bodies.push(b);
+      if (b.include_domains) return ok({ results: [
+        { url: 'https://www.rightmove.co.uk/properties/123456789', title: '4 bedroom detached house for sale in Orchard Way, Middleton, AB1', content: 'Guide price £650,000. Council Tax Band: F' },
+        { url: 'https://www.zoopla.co.uk/for-sale/details/70000001/', title: '3 bed semi-detached house for sale, Mill Road, AB1', content: '£300,000' }] });
+      if (/council tax/.test(b.query)) return ok({ results: [{ url: 'https://counciltax.example/abc', title: 'Council tax', content: 'Band F' }] });
+      return ok({ results: [{ url: 'https://www.smithandco.example/property/4-orchard-way', title: 'The Willows, 4 Orchard Way - Smith & Co', content: 'Guide price £650,000' }] });
+    }],
+    [/generativelanguage.*gemini-3\.5-flash:generateContent/, (spec) => {
+      const b = JSON.parse(spec.body);
+      assert.equal(b.tools, undefined, 'no paid Google Search tool');
+      assert.match(b.contents[0].parts[0].text, /SEARCH RESULTS:\n\[1\] https:\/\/www\.rightmove\.co\.uk\/properties\/123456789/);
+      return ok({ candidates: [{ content: { parts: [{ text: JSON.stringify({ listings: [
+        { site: 'Rightmove', url: 'https://www.rightmove.co.uk/properties/123456789', price: 650000, status: 'For sale', summary: 'Street, postcode and type match' },
+        { site: 'Smith & Co', url: 'https://www.smithandco.example/property/4-orchard-way', price: 650000 },
+        { site: 'Zoopla', url: 'https://www.zoopla.co.uk/for-sale/details/99999999/', price: 1 }],
+        councilTax: { band: 'F', year: '2026/27' } }) }] } }] });
+    }]
+  ]);
+  const out = await AI.findAdvert(net, { searchKey: 'tvly-testkey0123456789', geminiKey: 'AQ.test', geminiModel: 'gemini-3.5-flash' },
+    { address: 'The Willows, 4 Orchard Way, Middleton, AB1 3FE', street: 'Orchard Way', postcode: 'AB1 3FE', nation: 'England' });
+  assert.equal(bodies.length, 3, 'three searches in England');
+  assert.deepEqual(bodies[0].include_domains, ['rightmove.co.uk', 'zoopla.co.uk', 'onthemarket.com', 'primelocation.com']);
+  assert.ok(bodies[1].exclude_domains.includes('rightmove.co.uk'));
+  assert.deepEqual(out.listings.map((l) => l.url), ['https://www.rightmove.co.uk/properties/123456789', 'https://www.smithandco.example/property/4-orchard-way', 'https://www.zoopla.co.uk/for-sale/details/70000001/'].slice(0, 2).concat(out.listings[2] ? [out.listings[2].url] : []));
+  assert.ok(!out.listings.some((l) => l.url === 'https://www.zoopla.co.uk/for-sale/details/99999999/'), 'a made-up address is never used');
+  assert.equal(out.councilTax.band, 'F');
+  assert.equal(out.by, 'Web search');
+
+  // Scotland adds a search for past prices
+  const n2 = []; const net2 = stubNet([[/tavily/, (spec) => { n2.push(JSON.parse(spec.body)); return ok({ results: [] }); }]]);
+  await AI.findAdvertTavily(net2, { searchKey: 'tvly-testkey0123456789' }, { address: '2 Glen Road, Glen, AB1 2CD', nation: 'Scotland' });
+  assert.equal(n2.length, 4); assert.match(n2[3].query, /sold price$/);
+});
+
+test('advert search: without an AI the street decides; a used-up or wrong key says so; Gemini search refusal points to the free key', async () => {
+  const g = AI.guessAdverts({ street: 'Orchard Way', postcode: 'AB1 3FE' }, [
+    { url: 'https://www.rightmove.co.uk/properties/1', title: 'Detached house, Orchard Way, AB1', content: '£650,000 Council Tax Band: F' },
+    { url: 'https://www.rightmove.co.uk/properties/2', title: 'Flat, High Street, AB1', content: '£200,000' }]);
+  assert.equal(g.listings.length, 1); assert.match(g.listings[0].summary, /Possible match/); assert.equal(g.councilTax.band, 'F');
+  await assert.rejects(AI.findAdvert(stubNet([[/tavily/, { status: 432, body: '{"detail":{"error":"limit"}}' }]]), { searchKey: 'tvly-testkey0123456789' }, { address: 'x' }), /free web searches are used up/);
+  await assert.rejects(AI.findAdvert(stubNet([[/tavily/, { status: 401, body: '{}' }]]), { searchKey: 'tvly-testkey0123456789' }, { address: 'x' }), /key was not accepted/);
+  const refused = stubNet([[/generativelanguage/, { status: 404, body: '{"error":{"message":"models/x is not found"}}' }]]);
+  await assert.rejects(AI.findAdvert(refused, { geminiKey: 'AQ.test', geminiModel: 'gemini-3.5-flash' }, { address: 'x' }), /Add a free web search key in Settings/);
+  assert.ok(AI.isSearchKey('tvly-dev-abcdefghijk1234')); assert.ok(!AI.isSearchKey('AQ.abc'));
 });

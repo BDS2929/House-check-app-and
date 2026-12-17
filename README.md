@@ -80,7 +80,7 @@ The app works for any UK postcode. It reads the nation from the postcode and use
 | Crime within 500 m, last 12 months | police.uk street-level data | Open Government Licence |
 | Schools within 5 km with Ofsted grades | Department for Education, Get Information about Schools | Open Government Licence |
 | Broadband speeds and 4G/5G coverage (with free keys) | Ofcom Connected Nations API | Ofcom API terms of use |
-| The advert, asking price and council tax band | Gemini with Google Search (free allowance on the 2.5 models) | Search results; confirm on the advert and the VOA site |
+| The advert, asking price and council tax band | Tavily web search (free key: 1,000 searches a month, no card; 3 or 4 per check), read by the user's Gemini model. Without that key: Gemini with Google Search, which Google only gives free on the 2.5 models | Search results; confirm on the advert and the official band search |
 | Council tax for each band | Official Band D tables (MHCLG, Welsh Government, Scottish Government), built monthly | Open Government Licence |
 | Council tax band lookup by hand | VOA (England and Wales), Scottish Assessors, Chimnie (links only: Chimnie's terms forbid automated collection) | – |
 | Photos, floor plan, price, description | The estate agent's own advert page (read once during the check), or the advert the buyer opens in the app's browser | The agent's content: for the buyer's own use |
@@ -105,6 +105,7 @@ The report and the PDF say "public data" rather than naming the services. The at
 - Move the AI keys to a small server, so users don't need their own and each report can be paid for (Google Play Billing).
 - Google's Gemini API terms allow only its paid service for apps offered to users in the UK, the EEA or Switzerland, so the public free version needs paid Gemini (cheap Flash models) or another provider.
 - Check the licences for paid use: Environment Agency conditional licence (historic landfill), PlanIt's terms and rate limits, the EPC data licence, Ofcom's API terms, and Google's terms for Grounding with Google Search (its search suggestions must be shown with the results; the app shows them).
+- Tavily: check its terms and pricing for a public app (one shared key on a server, or each user's own free key).
 - Reading estate agents' own pages: check each large agent's website terms before going public, and keep it to one page per check.
 - Keep the disclaimer on the welcome screen and in the PDF.
 

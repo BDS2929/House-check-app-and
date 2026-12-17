@@ -359,6 +359,12 @@
     <div class="row" style="margin-top:10px"><button class="btn small" id="sKeySave">Save key</button><button class="btn small danger" id="sKeyClear">Remove</button></div>
   </div>
   <div class="card">
+    <h2>Web search key (free): finds the advert</h2>
+    <div class="hint">Finds the house's advert, the council tax band and past prices on the web. Free, no card: open <a href="https://app.tavily.com/">app.tavily.com</a>, sign up (Google account or email), and copy the <b>API key</b> that starts with <b>tvly-</b>. It gives 1,000 searches a month; each check uses 3 or 4. The key stays on this phone and is only sent to Tavily. Your Gemini key then reads the results.</div>
+    <div class="row"><input class="t" id="sSearchKey" type="password" autocomplete="off" placeholder="tvly-…"><button class="btn small" data-show="sSearchKey" style="flex:none">Show</button></div>
+    <div class="row" style="margin-top:10px"><button class="btn small" id="sSearchSave">Save key</button><button class="btn small danger" id="sSearchClear">Remove</button></div>
+  </div>
+  <div class="card">
     <h2>AI model</h2>
     <div id="sModels"></div>
   </div>

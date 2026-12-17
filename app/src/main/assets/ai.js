@@ -626,7 +626,7 @@
   }
 
   /** Gemini with Google Search. Free with the 2.5 models (a daily allowance); the 3.x models need billing for search. */
-  var SEARCH_MODELS = ['gemini-2.5-flash', 'gemini-2.5-flash-lite'];
+  var SEARCH_MODELS = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.5-flash-lite-preview-09-2025'];
   /** Why Google refused a web search on one model, in a few words. */
   function searchRefusal(status, body) {
     var msg = '';
@@ -694,12 +694,138 @@
     return out;
   }
 
-  /** opts: {geminiKey, geminiModel, claudeKey, claudeModel}; ctx: {address}. Gemini (free) first. */
+  /* ------------------------------------------------------------------ the web search through Tavily
+   * A free key (1,000 searches a month, no card) from app.tavily.com. Three or four searches per
+   * check; the AI then picks out the adverts for this exact house, using only the addresses found. */
+
+  var PORTAL_HOSTS = ['rightmove.co.uk', 'zoopla.co.uk', 'onthemarket.com', 'primelocation.com'];
+  function isSearchKey(k) { return /^tvly-[0-9A-Za-z_-]{10,}$/.test(String(k || '').trim()); }
+
+  async function tavily(net, key, body) {
+    var res = await net({
+      url: 'https://api.tavily.com/search', method: 'POST', timeout: 60,
+      headers: { Authorization: 'Bearer ' + key, 'content-type': 'application/json' },
+      body: JSON.stringify(Object.assign({ search_depth: 'basic', max_results: 10, country: 'united kingdom', include_answer: false }, body))
+    });
+    var msg = '';
+    try { var e = JSON.parse(res.body); msg = (e.detail && (e.detail.error || e.detail)) || e.error || e.message || ''; } catch (x) { msg = ''; }
+    if (res.status === 401 || res.status === 403) { var a = new Error('The web search key was not accepted. Check it in Settings.'); a.fatal = true; throw a; }
+    if (res.status === 432 || res.status === 433) { var q = new Error('This month\'s free web searches are used up (they start again on the 1st).'); q.fatal = true; throw q; }
+    if (res.status === 429) throw new Error('The web search is busy; try again in a minute.');
+    if (res.status !== 200) throw new Error('The web search answered ' + res.status + (msg ? ': ' + String(msg).slice(0, 120) : ''));
+    var j = JSON.parse(res.body);
+    return (j.results || []).filter(function (r) { return r && /^https:\/\//.test(r.url); })
+      .map(function (r) { return { url: r.url, title: String(r.title || '').slice(0, 200), content: String(r.content || '').replace(/\s+/g, ' ').slice(0, 600) }; });
+  }
+
+  /** The searches for one house: the portals, the agents' own sites, the council tax, and past prices where there is no open price data. */
+  function searchQueries(ctx) {
+    var a = ctx.address, out = [
+      { why: 'portals', query: a + ' for sale', include_domains: PORTAL_HOSTS },
+      { why: 'agents', query: a + ' for sale estate agent', exclude_domains: PORTAL_HOSTS },
+      { why: 'tax', query: a + (ctx.nation === 'Northern Ireland' ? ' domestic rates capital value' : ' council tax band') }
+    ];
+    if (ctx.nation === 'Scotland' || ctx.nation === 'Northern Ireland') out.push({ why: 'sold', query: a + ' sold price' });
+    return out;
+  }
+
+  function judgePrompt(ctx, results) {
+    return [advertPrompt(ctx).replace(/^Find the estate agent advert/, 'Below are web search results. From them, find the estate agent advert').replace(/Search Rightmove, Zoopla, OnTheMarket and local estate agents' websites\. /, ''),
+      'Use only these results: every web address in your answer must be one of them. Portal adverts often hide the house number: then match the street, the postcode, the type and the bedrooms, and say in the summary how sure the match is.',
+      '', 'SEARCH RESULTS:'
+    ].concat(results.map(function (r, i) { return '[' + (i + 1) + '] ' + r.url + '\n' + r.title + '\n' + r.content; })).join('\n');
+  }
+
+  /** The AI (no web access needed) reads the results and answers in JSON. */
+  async function judgeResults(net, opts, prompt) {
+    if (opts.geminiKey) {
+      var model = opts.geminiModel || DEFAULT_GEMINI;
+      var res = await net({
+        url: 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent',
+        method: 'POST', timeout: 120, headers: { 'x-goog-api-key': opts.geminiKey, 'content-type': 'application/json' },
+        body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { temperature: 0, responseMimeType: 'application/json' } })
+      });
+      if (res.status !== 200) throw new Error(geminiError(res.status, res.body));
+      var c = (JSON.parse(res.body).candidates || [])[0] || {};
+      return { json: jsonIn(((c.content && c.content.parts) || []).map(function (p) { return p.thought ? '' : p.text || ''; }).join('')), by: modelName(model) };
+    }
+    if (opts.claudeKey) {
+      var r = await net({
+        url: 'https://api.anthropic.com/v1/messages', method: 'POST', timeout: 120,
+        headers: { 'x-api-key': opts.claudeKey, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
+        body: JSON.stringify({ model: opts.claudeModel || 'claude-haiku-5-5', max_tokens: 2000, messages: [{ role: 'user', content: prompt }] })
+      });
+      if (r.status !== 200) throw new Error(apiError(r.status, r.body));
+      return { json: jsonIn((JSON.parse(r.body).content || []).map(function (b) { return b.type === 'text' ? b.text : ''; }).join('')), by: modelName(opts.claudeModel || 'claude-haiku-5-5') };
+    }
+    return null;
+  }
+
+  /** Without an AI: portal and agent pages that name the street, as possible adverts. */
+  function guessAdverts(ctx, results) {
+    var street = String(ctx.street || '').toLowerCase(), pc = String(ctx.postcode || '').toLowerCase().split(' ')[0];
+    var listings = results.filter(function (r) {
+      var t = (r.title + ' ' + r.content).toLowerCase();
+      return propertyPage(r.url) && street && t.indexOf(street) >= 0 && (!pc || t.indexOf(pc) >= 0 || siteOf(r.url));
+    }).slice(0, 3).map(function (r) {
+      var site = siteOf(r.url), price = /£\s?([\d,]{5,})/.exec(r.title + ' ' + r.content);
+      return { site: site ? site.name : hostOf(r.url), url: r.url, priceText: price ? '£' + price[1] : '', summary: 'Possible match (same street): check it is this house. ' + r.title.slice(0, 120) };
+    });
+    var band = null;
+    results.some(function (r) { var m = /council\s*tax\s*band[:\s-]*([A-I])\b/i.exec(r.content); if (m && street && (r.title + r.content).toLowerCase().indexOf(street) >= 0) { band = m[1].toUpperCase(); return true; } return false; });
+    return { listings: listings, councilTax: band ? { band: band } : null, notes: 'Matched by street name only.' };
+  }
+
+  async function findAdvertTavily(net, opts, ctx) {
+    var qs = searchQueries(ctx), results = [], seen = {}, failed = [];
+    for (var i = 0; i < qs.length; i++) {
+      var body = Object.assign({}, qs[i]); delete body.why;
+      try {
+        (await tavily(net, opts.searchKey, body)).forEach(function (r) { var k = bareUrl(r.url); if (!seen[k]) { seen[k] = 1; results.push(r); } });
+      } catch (e) {
+        if (e.fatal) throw e;
+        failed.push(qs[i].why + ': ' + e.message);
+      }
+    }
+    if (!results.length && failed.length) throw new Error('The web search failed (' + failed.join('; ') + ')');
+    var judged = null, why = '';
+    if (results.length) {
+      try { judged = await judgeResults(net, opts, judgePrompt(ctx, results.slice(0, 30))); } catch (e) { why = e.message; }
+    }
+    var out = tidyAdverts(judged && judged.json ? judged.json : guessAdverts(ctx, results), results);
+    if (!judged || !judged.json) out.notes = (out.notes ? out.notes + ' ' : '') + (why ? '(The AI could not check the results: ' + why + ')' : '');
+    // other pages: only those about the same street (a search also returns other houses nearby)
+    var street = String(ctx.street || '').toLowerCase();
+    out.pages = out.pages.filter(function (pg) {
+      var r = results.filter(function (x) { return x.url === pg.url; })[0];
+      return street && r && (r.title + ' ' + r.content + ' ' + r.url).toLowerCase().replace(/-/g, ' ').indexOf(street) >= 0;
+    });
+    out.by = 'Web search';
+    out.searched = qs.length - failed.length;
+    return out;
+  }
+
+  /**
+   * opts: {searchKey, geminiKey, geminiModel, claudeKey, claudeModel}; ctx: {address, street, postcode, nation}.
+   * The free web search key first; then Gemini's own Google Search (free only where Google still allows it); then Claude.
+   */
   async function findAdvert(net, opts, ctx) {
-    var out;
-    if (opts.geminiKey) out = await findAdvertGemini(net, opts.geminiKey, ctx, opts.geminiModel);
-    else if (opts.claudeKey) out = await findAdvertClaude(net, opts.claudeKey, ctx, opts.claudeModel);
-    else throw new Error('Add a Gemini key in Settings to search for the advert.');
+    var out, first = null;
+    if (opts.searchKey) {
+      try { out = await findAdvertTavily(net, opts, ctx); } catch (e) { first = e; }
+    }
+    if (!out) {
+      try {
+        if (opts.geminiKey) out = await findAdvertGemini(net, opts.geminiKey, ctx, opts.geminiModel);
+        else if (opts.claudeKey) out = await findAdvertClaude(net, opts.claudeKey, ctx, opts.claudeModel);
+      } catch (e) {
+        if (first) throw first;
+        if (opts.geminiKey && e.tried) throw new Error('Google\'s search is not free with this Gemini key. Add a free web search key in Settings (1,000 searches a month, no card) and the check will find the advert. (' + e.tried.join('; ') + ')');
+        throw e;
+      }
+      if (!out && first) throw first;
+      if (!out) throw new Error('Add a free web search key or a Gemini key in Settings to search for the advert.');
+    }
     out.address = ctx.address;
     out.checkedAt = new Date().toISOString();
     return out;
@@ -719,7 +845,7 @@
     MODELS: MODELS, DEFAULT_MODEL: DEFAULT_MODEL, SECTIONS: SECTIONS, SYSTEM: SYSTEM, REPORT_TOOL: REPORT_TOOL,
     compactData: compactData, buildRequest: buildRequest, parseResponse: parseResponse, tidyReport: tidyReport, publicWords: publicWords,
     apiError: apiError, writeReport: writeReport, money: money,
-    findAdvert: findAdvert, tidyAdverts: tidyAdverts, searchRefusal: searchRefusal, jsonIn: jsonIn, advertPrompt: advertPrompt, siteOf: siteOf
+    findAdvert: findAdvert, findAdvertTavily: findAdvertTavily, searchQueries: searchQueries, guessAdverts: guessAdverts, isSearchKey: isSearchKey, tidyAdverts: tidyAdverts, searchRefusal: searchRefusal, jsonIn: jsonIn, advertPrompt: advertPrompt, siteOf: siteOf
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.AI = api;
