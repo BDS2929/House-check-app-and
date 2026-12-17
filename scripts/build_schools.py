@@ -145,7 +145,7 @@ def ofsted_grades():
     oeif_parts = [(h, n) for w, n in (('quality of education', 'Quality of education'), ('behaviour and attitudes', 'Behaviour'), ('personal development', 'Personal development'), ('leadership and management', 'Leadership'))
                   for h in heads if 'oeif' in h.lower() and w in h.lower()]
     oeif_date_c = next((h for h in heads if 'oeif' in h.lower() and 'publication' in h.lower()), None) or next((h for h in heads if 'oeif' in h.lower() and 'start date' in h.lower()), None)
-    out = {}
+    out, empty_examples = {}, []
     for r in reader:
         urn = num(r.get(urn_c)) if urn_c else None
         if not urn:
@@ -180,8 +180,11 @@ def ofsted_grades():
                         bits.append(name + ' ' + GRADES[v].lower())
                 grade = ('Judgements: ' + ', '.join(bits)) if bits else ''
             when = iso(r.get(oeif_date_c)) if oeif_date_c and grade else ''
+        if not grade and len(empty_examples) < 3:
+            empty_examples.append({h: r.get(h) for h in heads if any(w in h.lower() for w in ('urn', 'inspection type', 'overall', 'quality', 'relate', 'category', 'publication'))})
         out[urn] = (grade[:220], when)
     print('Ofsted grades read:', len(out), 'overall column:', overall_c, 'report card columns:', card)
+    print('without a grade, e.g.:', empty_examples)
     from collections import Counter
     print('examples:', [v for v in list(out.values()) if v[0].startswith('Report')][:2], Counter(v[0] for v in out.values() if not v[0].startswith('Report')).most_common(6), 'with a date:', sum(1 for v in out.values() if v[1]))
     return out
