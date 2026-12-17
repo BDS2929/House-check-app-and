@@ -4,6 +4,11 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Release to publish to: "latest" for the app, any other name for a separate test download'
+        required: false
+        default: 'latest'
 
 permissions:
   contents: write
@@ -26,6 +31,10 @@ jobs:
         with:
           gradle-version: '8.13'
 
+      - name: A key made for this test build only (test branches with test.keystore in the Gradle file)
+        if: hashFiles('app/test-key.txt') != ''
+        run: keytool -genkeypair -keystore app/test.keystore -storepass test-only -keypass test-only -alias test -keyalg RSA -keysize 2048 -validity 3650 -dname "CN=My House Check test"
+
       - name: Build the APK
         run: gradle --no-daemon assembleDevRelease bundlePlayRelease
 
@@ -41,13 +50,16 @@ jobs:
             my-house-check.apk
             my-house-check-play.aab
 
-      - name: Publish as the "latest" release
+      - name: Publish as the "latest" release (or a separate test release)
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.release_tag || 'latest' }}
         run: |
-          gh release delete latest --yes --cleanup-tag || true
-          gh release create latest my-house-check.apk my-house-check-play.aab \
+          EXTRA=""
+          if [ "$TAG" != "latest" ]; then EXTRA="--prerelease"; fi
+          gh release delete "$TAG" --yes --cleanup-tag || true
+          gh release create "$TAG" my-house-check.apk my-house-check-play.aab $EXTRA \
             --target "$GITHUB_SHA" \
-            --title "My House Check - build ${GITHUB_RUN_NUMBER}" \
+            --title "My House Check - build ${GITHUB_RUN_NUMBER}$( [ "$TAG" != latest ] && echo " ($TAG)" )" \
             --notes "Test version: open this page on your Android phone, tap my-house-check.apk under Assets, then open the download to install. my-house-check-play.aab is the Google Play version, to upload in Play Console."
