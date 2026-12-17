@@ -372,7 +372,7 @@
   var STEP_LABELS = {
     postcode: 'Postcode', sales: 'Sale history', epc: 'Energy certificate (EPC)', broadband: 'Broadband', mobile: '4G and 5G',
     advert: 'The advert', agent: 'The estate agent\'s advert (photos, floor plan)', planning: 'Planning applications', designations: 'Designations',
-    flood: 'Flood risk', landfill: 'Historic landfill', hazards: 'Radon, subsidence, mining, past floods', crime: 'Crime', schools: 'Schools', counciltax: 'Council tax', ai: 'Writing the report'
+    flood: 'Flood risk', landfill: 'Historic landfill', hazards: 'Radon, subsidence, coal mining', crime: 'Crime', schools: 'Schools', counciltax: 'Council tax', ai: 'Writing the report'
   };
 
   function setStep(id, state, text) {
@@ -990,6 +990,10 @@
           return '<figure><div class="box"><img src="' + f.image + '" alt=""><span class="ring"></span><span class="pin"></span></div><figcaption>' + esc(f.source) + ' · 300 m square, ring 50 m</figcaption></figure>';
         }) + '</div>';
       }
+      var pf = d.flood.pastFlood;
+      if (pf) h += '<h3>Past flooding within 250 m</h3>' + (pf.count ? '<p class="small"><b class="' + (pf.atHouse ? 'hz-bad' : 'hz-warn') + '">' + (pf.atHouse ? 'A recorded flood covers the house' : pf.count + ' recorded, nearest ' + pf.nearestM + ' m') + '</b></p><table class="t"><tr><th>Flood</th><th>Date</th><th class="n">Distance</th></tr>' +
+        pf.floods.map(function (f) { return '<tr><td>' + esc(f.name || 'Recorded flood') + (f.source || f.cause ? '<div class="src">' + esc([f.source, f.cause].filter(Boolean).join('; ')) + '</div>' : '') + '</td><td>' + esc(f.start || '') + '</td><td class="n">' + (f.at ? 'At the house' : f.distanceM + ' m') + '</td></tr>'; }).join('') + '</table>' : '<p class="small"><b class="hz-good">None recorded</b> in the Environment Agency\'s records.</p>');
+      else if (d.flood.pastFloodNote) h += '<p class="small muted">Past flooding: not open data here. ' + esc(d.flood.pastFloodNote) + '</p>';
       if (d.flood.areas.length) h += '<p class="small" style="margin:8px 0 0">Flood warning or alert areas within 1.5 km: ' + esc(d.flood.areas.map(function (a) { return a.name; }).join('; ')) + '</p>';
     }
     if (d.hazards) h += hazardsHtml(d.hazards);
@@ -1091,8 +1095,8 @@
   /** Radon, clay subsidence, coal mining and floods recorded nearby. */
   function hazardsHtml(hz) {
     var row = function (what, value, cls, detail) { return '<tr><td>' + what + '</td><td><b class="' + cls + '">' + esc(value) + '</b>' + (detail ? '<div class="src">' + esc(detail) + '</div>' : '') + '</td></tr>'; };
-    var h = '<h3>Ground and past floods</h3><table class="t">';
-    var pf = hz.pastFlood;
+    var h = '<h3>Radon, subsidence and coal mining</h3><table class="t">';
+    var pf = null;
     if (pf) h += row('Past flooding within 250 m', pf.count ? (pf.atHouse ? 'Recorded at the house' : pf.count + ' recorded, nearest ' + pf.nearestM + ' m') : 'None recorded', pf.atHouse ? 'hz-bad' : pf.count ? 'hz-warn' : 'hz-good', pf.floods.slice(0, 4).map(function (f) { return [f.name, f.start && f.start.slice(0, 4), f.source].filter(Boolean).join(', '); }).join('; '));
     else if (hz.pastFloodNote) h += row('Past flooding', 'Not open data', '', hz.pastFloodNote);
     if (hz.radon) h += row('Radon (1 km square)', 'Band ' + hz.radon.band + ' of 6', hz.radon.band >= 4 ? 'hz-bad' : hz.radon.band >= 2 ? 'hz-warn' : 'hz-good', hz.radon.homes + ' of homes above the action level. ' + hz.radon.meaning);

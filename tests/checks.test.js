@@ -538,7 +538,7 @@ test('the advert search uses Gemini with Google Search and follows its links wit
   const answer = { candidates: [{ content: { parts: [{ text: '{"listings":[{"site":"Rightmove","url":"https://www.rightmove.co.uk/properties/150912345","price":650000,"status":"Under offer","agent":"Savills"}],"notes":""}' }] },
     groundingMetadata: { searchEntryPoint: { renderedContent: '<div>chips</div>' }, groundingChunks: [{ web: { uri: 'https://vertexaisearch.cloud.google.com/grounding-api-redirect/AAA', title: 'rightmove.co.uk' } }] } }] };
   const net = stubNet([
-    [/gemini-2\.5-flash:generateContent/, (spec) => {
+    [/gemini-3\.5-flash:generateContent/, (spec) => {
       const b = JSON.parse(spec.body);
       assert.deepEqual(b.tools, [{ google_search: {} }]);
       assert.match(b.contents[0].parts[0].text, /The Willows, 4 Orchard Way/);
@@ -550,13 +550,9 @@ test('the advert search uses Gemini with Google Search and follows its links wit
   assert.equal(a.listings[0].url, 'https://www.rightmove.co.uk/properties/150912345');
   assert.equal(a.listings[0].status, 'Under offer');
   assert.equal(a.searchHtml, '<div>chips</div>');
-  assert.equal(a.by, 'Gemini 2.5 Flash with Google Search');
+  assert.equal(a.by, 'Gemini 3.5 Flash with Google Search', 'the default model when none is chosen');
   // no page on Rightmove itself was requested
   assert.ok(!net.calls.some((c) => /rightmove/.test(c.url)));
-  // when the free 2.5 model has no search left, the next one is tried
-  const net2 = stubNet([[/gemini-2\.5-flash:/, { status: 429, body: '{"error":{"message":"quota"}}' }], [/gemini-2\.5-flash-lite:/, ok(answer)], [/grounding-api-redirect/, { status: 302, location: 'https://www.rightmove.co.uk/properties/150912345' }]]);
-  const b = await AI.findAdvert(net2, { geminiKey: 'k' }, { address: 'x' });
-  assert.equal(b.by, 'Gemini 2.5 Flash-Lite with Google Search');
 });
 
 
@@ -800,7 +796,7 @@ test('a refused web search says why, model by model', async () => {
     [/gemini-3\.5-flash:generateContent/, { status: 429, body: '{"error":{"code":429,"message":"Quota exceeded for metric: generate_content_free_tier_requests, limit: 0, model: gemini-3.8-flash"}}' }]
   ]);
   await assert.rejects(AI.findAdvert(net, { geminiKey: 'k', geminiModel: 'gemini-3.5-flash' }, { address: 'x' }),
-    /Add a free web search key in Settings[\s\S]*Gemini 2\.5 Flash: model not available to this key; .*Google Search not included in the free tier/);
+    /Add a free web search key in Settings[\s\S]*Gemini 3\.5 Flash: Google Search not included in the free tier/);
 });
 
 
@@ -1005,7 +1001,7 @@ test('radon, clay subsidence, coal mining and past floods from public maps', asy
   assert.equal(pf.count, 2); assert.equal(pf.atHouse, true); assert.equal(pf.floods[0].name, 'At the house');
   assert.ok(pf.floods[1].distanceM > 50 && pf.floods[1].distanceM < 150, String(pf.floods[1].distanceM));
   assert.match(seen.find((u) => /recorded-flood/.test(u)), /bbox=-1\.31\d+,51\.85\d+,-1\.30\d+,51\.85\d+/);
-  const pdf = Buffer.from(P.housePdf(null, { address: '4 Orchard Way', date: '17 Dec 2026' }, { checkedAt: '2026-12-17', steps: {}, flood: { rivers: { source: 'Rivers and the sea', band: 'Very low' }, surface: null, areas: [] }, landfill: [], hazards: { radon: r, clay: { class: 'Possible', meaning: 'm' }, coal: coal, pastFlood: pf, errors: [] } }), 'base64').toString('latin1');
+  const pdf = Buffer.from(P.housePdf(null, { address: '4 Orchard Way', date: '17 Dec 2026' }, { checkedAt: '2026-12-17', steps: {}, flood: { rivers: { source: 'Rivers and the sea', band: 'Very low' }, surface: null, areas: [], pastFlood: pf }, landfill: [], hazards: { radon: r, clay: { class: 'Possible', meaning: 'm' }, coal: coal, errors: [] } }), 'base64').toString('latin1');
   for (const t of ['(Band 4 of 6)', '(Possible)', '(Coal mining area)', '(PAST FLOODING WITHIN 250 M)', '(At the house)', '(Radon 4/6, Clay possible)']) assert.ok(pdf.includes(t), t);
 });
 

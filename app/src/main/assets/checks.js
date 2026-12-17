@@ -1639,7 +1639,11 @@
       else { var w = (ELSEWHERE[nation] || {}).warnings; if (w) f.warningsLink = { text: w[0], url: w[1] }; }
       if (!f.rivers && !f.surface) throw new Error(errs.join('; ') || 'no answer');
       f.errors = errs;
-      note('flood', 'ok', 'Rivers and sea: ' + (f.rivers ? f.rivers.band : '?') + '; surface water: ' + (f.surface ? f.surface.band : '?'));
+      // floods recorded within 250 m (England); elsewhere, where to look
+      if (nation === 'England') { try { f.pastFlood = await pastFloods(net, lat, lng); } catch (e) { f.pastFlood = null; diag('Past floods: ' + (e.message || e)); } }
+      else f.pastFloodNote = nation === 'Wales' ? 'Recorded flood extents in Wales: Natural Resources Wales flood maps.' : 'Past flooding in Scotland: SEPA flood maps.';
+      note('flood', 'ok', 'Rivers and sea: ' + (f.rivers ? f.rivers.band : '?') + '; surface water: ' + (f.surface ? f.surface.band : '?') +
+        (f.pastFlood ? '; ' + (f.pastFlood.count ? f.pastFlood.count + ' past flood' + (f.pastFlood.count > 1 ? 's' : '') + ' within 250 m' : 'no past floods within 250 m') : ''));
       return f;
     });
 
@@ -1652,15 +1656,13 @@
 
     // ground hazards (Great Britain) and past flooding (England)
     if (nation === 'Northern Ireland') data.hazards = notHere('hazards', 'hazards');
-    else data.hazards = await attempt('hazards', 'Radon, clay subsidence, coal mining and past floods…', async function () {
+    else data.hazards = await attempt('hazards', 'Radon, clay subsidence and coal mining…', async function () {
       var hz = { errors: [] };
       async function one(key, fn) { try { hz[key] = await fn(net, lat, lng); } catch (e) { hz[key] = null; hz.errors.push(key + ': ' + (e.message || e)); } }
       await one('radon', radonAt); await one('clay', clayAt); await one('coal', coalAt);
-      if (nation === 'England') await one('pastFlood', pastFloods);
-      else hz.pastFloodNote = nation === 'Wales' ? 'Recorded flood extents in Wales: Natural Resources Wales flood maps.' : 'Past flooding in Scotland: SEPA flood maps.';
-      if (!hz.radon && !hz.clay && !hz.coal && !hz.pastFlood) throw new Error(hz.errors.join('; ') || 'no answer');
+      if (!hz.radon && !hz.clay && !hz.coal) throw new Error(hz.errors.join('; ') || 'no answer');
       if (hz.errors.length) diag('Ground hazards: ' + hz.errors.join('; '));
-      note('hazards', 'ok', [hz.radon ? 'radon band ' + hz.radon.band + ' of 6' : '', hz.clay ? 'clay ' + hz.clay.class.toLowerCase() : '', hz.coal ? (hz.coal.reporting ? 'coal mining area' : 'outside the coalfield') : '', hz.pastFlood ? (hz.pastFlood.count ? hz.pastFlood.count + ' past flood' + (hz.pastFlood.count > 1 ? 's' : '') + ' within 250 m' : 'no recorded floods within 250 m') : ''].filter(Boolean).join(', '));
+      note('hazards', 'ok', [hz.radon ? 'radon band ' + hz.radon.band + ' of 6' : '', hz.clay ? 'clay ' + hz.clay.class.toLowerCase() : '', hz.coal ? (hz.coal.reporting ? 'coal mining area' : 'outside the coalfield') : ''].filter(Boolean).join(', '));
       return hz;
     });
 

@@ -265,8 +265,11 @@
       if (hz.radon) out.push('RADON (UKHSA-BGS indicative atlas, the 1 km square): band ' + hz.radon.band + ' of 6, ' + hz.radon.homes + ' of homes above the action level; ' + hz.radon.meaning);
       if (hz.clay) out.push('CLAY SHRINK-SWELL SUBSIDENCE, 2030s (BGS, 2 km grid, higher emissions): ' + hz.clay.class + '; ' + hz.clay.meaning);
       if (hz.coal) out.push('COAL MINING (Coal Authority): ' + hz.coal.meaning + (hz.coal.coalfield ? ' (' + hz.coal.coalfield + ')' : ''));
-      if (hz.pastFlood) out.push('PAST FLOODING (Environment Agency recorded flood outlines within 250 m): ' + (hz.pastFlood.count ? hz.pastFlood.count + ' recorded' + (hz.pastFlood.atHouse ? ', one covers the house itself' : ', nearest ' + hz.pastFlood.nearestM + ' m') + ': ' + hz.pastFlood.floods.slice(0, 8).map(function (f) { return [f.name, f.start, f.source, f.cause, f.at ? 'at the house' : f.distanceM + ' m'].filter(Boolean).join(', '); }).join('; ') : 'none recorded'));
-      else if (hz.pastFloodNote) out.push('PAST FLOODING: not open data here. ' + hz.pastFloodNote);
+    }
+    var fl = data.flood;
+    if (fl) {
+      if (fl.pastFlood) out.push('PAST FLOODING (Environment Agency recorded flood outlines within 250 m): ' + (fl.pastFlood.count ? fl.pastFlood.count + ' recorded' + (fl.pastFlood.atHouse ? ', one covers the house itself' : ', nearest ' + fl.pastFlood.nearestM + ' m') + ': ' + fl.pastFlood.floods.slice(0, 8).map(function (f) { return [f.name, f.start, f.source, f.cause, f.at ? 'at the house' : f.distanceM + ' m'].filter(Boolean).join(', '); }).join('; ') : 'none recorded'));
+      else if (fl.pastFloodNote) out.push('PAST FLOODING: not open data here. ' + fl.pastFloodNote);
     }
 
     var failed = Object.keys(data.steps || {}).filter(function (k) { return data.steps[k].state === 'fail'; });
@@ -653,7 +656,8 @@
   }
 
   /** Gemini with Google Search. Free with the 2.5 models (a daily allowance); the 3.x models need billing for search. */
-  var SEARCH_MODELS = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.5-flash-lite-preview-09-2025'];
+  // the Gemini 2.5 models are gone; only the model chosen in Settings is tried (Google Search is rarely in the free tier)
+  var SEARCH_MODELS = [];
   /** Why Google refused a web search on one model, in a few words. */
   function searchRefusal(status, body) {
     var msg = '';
@@ -665,7 +669,8 @@
     return 'error ' + status + (msg ? ': ' + msg.slice(0, 90) : '');
   }
   async function findAdvertGemini(net, key, ctx, userModel) {
-    var models = SEARCH_MODELS.concat(userModel && SEARCH_MODELS.indexOf(userModel) < 0 ? [userModel] : []), last = '', tried = [];
+    userModel = userModel || DEFAULT_GEMINI;
+    var models = SEARCH_MODELS.concat(SEARCH_MODELS.indexOf(userModel) < 0 ? [userModel] : []), last = '', tried = [];
     for (var i = 0; i < models.length; i++) {
       var res = await net({
         url: 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(models[i]) + ':generateContent',
