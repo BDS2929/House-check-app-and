@@ -599,8 +599,18 @@
 
   /** Gemini with Google Search. Free with the 2.5 models (a daily allowance); the 3.x models need billing for search. */
   var SEARCH_MODELS = ['gemini-2.5-flash', 'gemini-2.5-flash-lite'];
+  /** Why Google refused a web search on one model, in a few words. */
+  function searchRefusal(status, body) {
+    var msg = '';
+    try { msg = (JSON.parse(body).error || {}).message || ''; } catch (x) { msg = String(body || ''); }
+    if (status === 404 || /no longer available|not found/i.test(msg)) return 'model not available to this key';
+    if (status === 429 && /limit: ?0|free_tier|FreeTier|grounding|search/i.test(msg)) return 'Google Search not included in the free tier for this model';
+    if (status === 429) return 'free daily or per-minute limit reached';
+    if (status === 400 && /search|grounding|tool/i.test(msg)) return 'Google Search not allowed on this model';
+    return 'error ' + status + (msg ? ': ' + msg.slice(0, 90) : '');
+  }
   async function findAdvertGemini(net, key, ctx, userModel) {
-    var models = SEARCH_MODELS.concat(userModel && SEARCH_MODELS.indexOf(userModel) < 0 ? [userModel] : []), last = '';
+    var models = SEARCH_MODELS.concat(userModel && SEARCH_MODELS.indexOf(userModel) < 0 ? [userModel] : []), last = '', tried = [];
     for (var i = 0; i < models.length; i++) {
       var res = await net({
         url: 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(models[i]) + ':generateContent',
@@ -609,7 +619,8 @@
       });
       if (res.status !== 200) {
         last = geminiError(res.status, res.body);
-        if (res.status === 401 || res.status === 403) throw new Error(last);
+        if (res.status === 401 || /API key not valid/i.test(String(res.body))) throw new Error(last);
+        tried.push(modelName(models[i]) + ': ' + searchRefusal(res.status, res.body));
         continue;   // model gone, or no search allowance left on it: try the next
       }
       var j = JSON.parse(res.body), c = (j.candidates || [])[0] || {}, gm = c.groundingMetadata || {};
@@ -627,7 +638,11 @@
       out.by = modelName(models[i]) + ' with Google Search';
       return out;
     }
-    throw new Error(last || 'The web search did not answer.');
+    var e = new Error('Google\'s web search is not available with this Gemini key (' + tried.join('; ') + '). ' +
+      (tried.some(function (t) { return /free tier/.test(t); }) ? 'With billing turned on for the key\'s Google Cloud project, Gemini 3 includes 5,000 searches a month at no charge. ' : '') +
+      'Use "Search Google for the advert" in the report instead.');
+    e.tried = tried;
+    throw e;
   }
 
   async function findAdvertClaude(net, key, ctx, model) {
@@ -676,7 +691,7 @@
     MODELS: MODELS, DEFAULT_MODEL: DEFAULT_MODEL, SECTIONS: SECTIONS, SYSTEM: SYSTEM, REPORT_TOOL: REPORT_TOOL,
     compactData: compactData, buildRequest: buildRequest, parseResponse: parseResponse, tidyReport: tidyReport,
     apiError: apiError, writeReport: writeReport, money: money,
-    findAdvert: findAdvert, tidyAdverts: tidyAdverts, jsonIn: jsonIn, advertPrompt: advertPrompt, siteOf: siteOf
+    findAdvert: findAdvert, tidyAdverts: tidyAdverts, searchRefusal: searchRefusal, jsonIn: jsonIn, advertPrompt: advertPrompt, siteOf: siteOf
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.AI = api;

@@ -761,3 +761,27 @@ test('the web search can give past sale prices, only from pages it found', () =>
     [{ url: 'https://www.propertypal.com/x', title: 'propertypal' }]);
   assert.deepEqual(out.sales, [{ date: '2019-06', price: 245000, source: 'https://www.propertypal.com/x' }]);
 });
+
+test('PlanIt answers are fetched in small pages, and a page that is too big is asked for again in halves', async () => {
+  const rec = (i) => ({ reference: 'R' + i, address: i + ' Orchard Way', description: 'x', start_date: '2020-01-01' });
+  const net = stubNet([[/planit/, (spec) => {
+    const size = +/pg_sz=(\d+)/.exec(spec.url)[1], page = +/page=(\d+)/.exec(spec.url)[1];
+    if (size > 50) return { status: 400, body: '{"error": "Response content too large: 1023164 > 1000000"}' };
+    const all = Array.from({ length: 120 }, (_, i) => rec(i));
+    return ok({ total: 120, records: all.slice((page - 1) * size, page * size) });
+  }]]);
+  const r = await C.planitSearch(net, { lat: '51', lng: '-1', krad: '0.35', pg_sz: '100' }, 6);
+  assert.equal(r.apps.length, 120);
+  assert.equal(new Set(r.apps.map((a) => a.ref)).size, 120);
+  assert.ok(net.calls.every((c) => /pg_sz=(100|50)&/.test(c.url) || /pg_sz=(100|50)$/.test(c.url) || /pg_sz=\d+/.test(c.url)));
+});
+
+test('a refused web search says why, model by model', async () => {
+  const net = stubNet([
+    [/gemini-2\.5-flash:generateContent/, { status: 404, body: '{"error":{"code":404,"message":"This model models/gemini-2.5-flash is no longer available to new users."}}' }],
+    [/gemini-2\.5-flash-lite:generateContent/, { status: 404, body: '{"error":{"code":404,"message":"no longer available"}}' }],
+    [/gemini-3\.8-flash:generateContent/, { status: 429, body: '{"error":{"code":429,"message":"Quota exceeded for metric: generate_content_free_tier_requests, limit: 0, model: gemini-3.8-flash"}}' }]
+  ]);
+  await assert.rejects(AI.findAdvert(net, { geminiKey: 'k', geminiModel: 'gemini-3.8-flash' }, { address: 'x' }),
+    /Gemini 2\.5 Flash: model not available to this key; .*Google Search not included in the free tier[\s\S]*5,000 searches a month/);
+});

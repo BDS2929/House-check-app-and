@@ -333,11 +333,33 @@
     return best ? best + '/' : '';
   }
 
-  async function planitSearch(net, params) {
-    var res = await net({ url: planitUrl(params), timeout: 60 });
-    var j = parseJson(res, 'Planning applications');
-    if (j.error) throw new Error('Planning applications: ' + j.error);
-    return { total: j.total || 0, apps: (j.records || []).map(cleanApp) };
+  /**
+   * PlanIt, a page at a time: it refuses answers over 1 MB, so pages are kept small, and a page
+   * that is still too big is asked for again in halves.
+   */
+  async function planitSearch(net, params, maxPages, pause) {
+    var size = Math.min(parseInt(params.pg_sz, 10) || 100, 100), apps = [], total = 0, page = 1, pages = maxPages || 3;
+    while (page <= pages) {
+      var res = await net({ url: planitUrl(Object.assign({}, params, { pg_sz: String(size), page: String(page) })), timeout: 60 });
+      if (res.status === 400 && /too large/i.test(String(res.body)) && size > 20) {
+        // the same records again in smaller pages
+        var first = (page - 1) * size;
+        size = Math.floor(size / 2);
+        page = Math.floor(first / size) + 1;
+        pages = Math.ceil((maxPages || 3) * 100 / size);
+        continue;
+      }
+      var j = parseJson(res, 'Planning applications');
+      if (j.error) throw new Error('Planning applications: ' + j.error);
+      var recs = (j.records || []).map(cleanApp);
+      total = j.total || total;
+      apps = apps.concat(recs);
+      if (recs.length < size || (total && apps.length >= total)) break;
+      page++;
+      if (pause) await pause(600);
+    }
+    var seen = {};
+    return { total: total || apps.length, apps: apps.filter(function (a) { var k = a.ref + '|' + a.council; if (seen[k]) return false; seen[k] = 1; return true; }) };
   }
 
   /** Developments that can change an area: new homes, quarries, farms, industry, roads, masts… */
@@ -1216,7 +1238,7 @@
     data.planning = await attempt('planning', 'Planning applications…', async function () {
       // Searched by the postcode's coordinates: PlanIt does not know new postcodes (new-build estates)
       var where = { lat: lat.toFixed(6), lng: lng.toFixed(6) };
-      var near = await planitSearch(net, Object.assign({ krad: '0.35', pg_sz: '500', compress: '1' }, where));
+      var near = await planitSearch(net, Object.assign({ krad: '0.35', pg_sz: '100', compress: '1' }, where), 6, pause);
       var g = groupPlanning(near.apps, house, data.postcode);
       // this house: its whole history; the rest of the postcode: the last 5 years
       var since = iso(yearsAgo(5, now));
@@ -1229,7 +1251,7 @@
       var seenRefs = {};
       g.house.concat(g.postcode).forEach(function (a) { seenRefs[a.ref] = 1; });
       try {
-        var big = await planitSearch(net, Object.assign({ krad: '2', start_date: iso(yearsAgo(8, now)), pg_sz: '500', compress: '1' }, where));
+        var big = await planitSearch(net, Object.assign({ krad: '2', start_date: iso(yearsAgo(8, now)), pg_sz: '100', compress: '1' }, where), 5, pause);
         // larger schemes: within 2 km in the last 8 years, and any age close by (a new estate's own permission)
         g.major = nearMajor.concat(big.apps.filter(isMajor)).filter(function (a) { if (seenRefs[a.ref]) return false; seenRefs[a.ref] = 1; return true; })
           .sort(function (a, b) { return (a.distanceM || 0) - (b.distanceM || 0); }).slice(0, 30);
@@ -1292,7 +1314,7 @@
     normPostcode: normPostcode, normText: normText, matchesHouse: matchesHouse, distanceM: distanceM, boxAround: boxAround,
     circleWkt: circleWkt, polygonDistance: polygonDistance, analyseFloodPixels: analyseFloodPixels,
     sparqlSales: sparqlSales, parseSales: parseSales, saleAddress: saleAddress, summariseSales: summariseSales, median: median,
-    cleanApp: cleanApp, groupPlanning: groupPlanning, planitUrl: planitUrl, cleanEntity: cleanEntity, LABELS: LABELS,
+    cleanApp: cleanApp, planitSearch: planitSearch, groupPlanning: groupPlanning, planitUrl: planitUrl, cleanEntity: cleanEntity, LABELS: LABELS,
     bandFrom: bandFrom, parseFloodInfo: parseFloodInfo, parseLandfill: parseLandfill, wmsUrl: wmsUrl, EA: EA,
     links: links, runAll: runAll, lookupPostcode: lookupPostcode, UA_NOTE: UA_NOTE, titleCase: titleCase, isMajor: isMajor,
     epcRecords: epcRecords, cleanEpc: cleanEpc, epcLookup: epcLookup, bandOf: bandOf, epcBreakdown: epcBreakdown, ratingWord: ratingWord,
