@@ -1,0 +1,44 @@
+name: Restore an earlier build
+
+# Puts the exact app file of an earlier build (kept by GitHub for 90 days) back as the "latest"
+# release, byte for byte, so the phone gets the same file that installed before.
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: 'Id of the "Build APK" run whose app file is restored'
+        required: true
+      build:
+        description: 'Its build number (shown in the release name, which the app reads for updates)'
+        required: true
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  restore:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: my-house-check-apk
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ github.token }}
+          path: out
+
+      - name: Publish it as the "latest" release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ inputs.run_id }}
+          BUILD: ${{ inputs.build }}
+        run: |
+          ls -la out
+          sha256sum out/*
+          SHA=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID" -q .head_sha)
+          gh release delete latest --yes --cleanup-tag || true
+          gh release create latest out/my-house-check.apk out/my-house-check-play.aab \
+            --target "$SHA" \
+            --title "My House Check - build $BUILD" \
+            --notes "Build $BUILD, restored exactly as it was first built. Open this page on your Android phone, tap my-house-check.apk under Assets, then open the download to install."

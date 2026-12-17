@@ -22,11 +22,9 @@ The report follows a structured pre-offer assessment: sale and listing history, 
 2. Tap **my-house-check.apk** under **Assets**, then open the download.
 3. If Android asks, allow installs from your browser.
 
-The test version is called **My House Check** on the phone (package uk.myhousecheck.beta). Each time it opens it checks GitHub for a newer build and offers it.
+The test version is called **My House dev** on the phone. Each time it opens it checks GitHub for a newer build and offers it.
 
-Builds up to 42 were called **My House dev** (uk.myhousecheck.dev). From build 43 the test version has a new package name and signing key. It installs next to the old one: enter the keys again in Settings, then uninstall My House dev when you no longer need its saved checks.
-
-Play Protect blocked builds 37 to 43 as harmful. Build 44 is the app as it was in builds 31 to 36, the last that installed without a warning. The features added in builds 37 to 43 are kept on the `later-features` branch, to be added back a few at a time.
+Play Protect blocked builds 37 to 44 as harmful. The app is back to build 31, the last that installed without a warning: the "latest" release is build 31's own file, restored byte for byte. Android cannot install an older build over a newer one, so uninstall My House dev (and My House Check, builds 43 and 44) first. The features added in builds 37 to 43 are kept on the `later-features` branch.
 
 ## Set up
 
