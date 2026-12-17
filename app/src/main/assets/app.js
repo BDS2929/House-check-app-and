@@ -203,8 +203,9 @@
     $('#fPostcode').value = input.postcode || '';
     $('#fBand').value = input.councilBand || '';
     $('#formMsg').innerHTML = '';
-    $('#runNote').textContent = !aiKey() ? 'No ' + aiName() + ' key yet: the app will collect the data only. Add a key in Settings for the pros and cons.'
-      : provider() === 'claude' ? 'Takes two to four minutes. Each report uses your Claude credit.' : 'Takes two to four minutes. Free with Google Gemini (a limited number of reports a day).';
+    $('#runNote').textContent = (!aiKey() ? 'No ' + aiName() + ' key yet: add one in Settings for the AI report (pros and cons, questions to ask). '
+      : provider() === 'claude' ? 'With the AI report: two to four minutes, using your Claude credit. ' : 'With the AI report: two to four minutes, free with Google Gemini (a limited number a day). ') +
+      'Without AI: every check on public data, quicker; the AI report can be added later.';
     renderThumbs();
     renderFormLinks();
     var af = $('#advertFound'); if (af) af.innerHTML = input.advert ? '<div class="ok-note">Taken from the ' + esc(input.advert.site) + ' advert' + (input.advert.price ? ': ' + esc(input.advert.price) : '') + '.</div>' : '';
@@ -400,13 +401,15 @@
     return [first || 'House', place, Checks.normPostcode(inp.postcode)].filter(Boolean).join(', ');
   }
 
-  async function runCheck() {
+  /** useAi: true for the checks and the AI report, false for the public data only. */
+  async function runCheck(useAi) {
+    if (useAi && !aiKey()) { openSettings(); toast('Add a free Google Gemini key for the AI report, or tap "Check only, without AI".', 6000); return; }
     readForm();
     var msg = $('#formMsg');
     if (!Checks.normPostcode(input.postcode)) { msg.innerHTML = '<div class="err">Enter a full postcode, like SW1A 1AA.</div>'; return; }
     if (!input.house.number && !input.house.name) { msg.innerHTML = '<div class="err">Enter the house number or its name.</div>'; return; }
     msg.innerHTML = '';
-    var key = aiKey();
+    var key = useAi ? aiKey() : '';
     var epcKey = getPref('epcKey');
     var searchOpts = advertSearchOpts(), bbKey = getPref('broadbandKey'), mobKey = getPref('mobileKey');
     $('#steps').innerHTML = Object.keys(STEP_LABELS).filter(function (k) {
@@ -533,8 +536,10 @@
       $('#runDone').hidden = false;
     }
   }
-  $('#runCheck').addEventListener('click', runCheck);
-  $('#runCheck2').addEventListener('click', runCheck);
+  $('#runCheck').addEventListener('click', function () { runCheck(true); });
+  $('#runCheck2').addEventListener('click', function () { runCheck(true); });
+  $('#runData').addEventListener('click', function () { runCheck(false); });
+  $('#runData2').addEventListener('click', function () { runCheck(false); });
   $('#repPdf').addEventListener('click', function () { if (current) savePdf(current); });
   $('#runDone').addEventListener('click', function () { show('form', true); });
 
@@ -1133,7 +1138,7 @@
   async function rewrite(saved) {
     if (!aiKey()) { openSettings(); toast('Add a free Google Gemini key first.'); return; }
     openForm(saved.input, saved.id);
-    runCheck();
+    runCheck(true);
   }
 
   function confirmDelete(saved) {
