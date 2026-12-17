@@ -1,9 +1,11 @@
 """
-Builds the schools list the app uses, from the Department for Education's
-Get Information about Schools (GIAS) daily download (Open Government Licence).
+Builds the schools list the app uses, for the whole UK (all Open Government Licence):
+- England and Wales: the Department for Education's Get Information about Schools (GIAS)
+  daily download, with Ofsted grades from Ofsted's monthly management information;
+- Scotland: the Scottish Government's School Roll and Locations (maps.gov.scot);
+- Northern Ireland: the Department of Education's School Locations (OpenDataNI).
 
-Open state and independent schools in England (and the Welsh schools GIAS lists),
-with their Ofsted grade, ages, type and coordinates, split into map cells of
+Schools with their grade (England), ages, type and coordinates, split into map cells of
 0.2 degrees of latitude by 0.3 degrees of longitude: schools/<lat cell>_<lng cell>.json.
 The app downloads the cells within 5 km of a house.
 
@@ -16,6 +18,7 @@ import io
 import json
 import math
 import os
+import re
 import sys
 import urllib.request
 
@@ -25,7 +28,12 @@ BASE = 'https://ea-edubase-api-prod.azurewebsites.net/edubase/downloads/public/e
 CELL_LAT, CELL_LNG = 0.2, 0.3
 GROUPS = {'Academies', 'Free Schools', 'Local authority maintained schools', 'Independent schools', 'Special schools', 'Welsh schools'}
 FIELDS = ['urn', 'name', 'phase', 'type', 'ages', 'gender', 'religion', 'admissions', 'pupils', 'capacity', 'lat', 'lng',
-          'ofsted', 'ofstedDate', 'postcode', 'la', 'website', 'independent', 'special']
+          'ofsted', 'ofstedDate', 'postcode', 'la', 'website', 'independent', 'special', 'nation']
+SCOT_SCHOOLS = 'https://maps.gov.scot/server/rest/services/ScotGov/UtilityGovernmental/MapServer/0/query'
+NI_PACKAGE = 'https://admin.opendatani.gov.uk/api/3/action/package_show?id=locate-a-school'
+WELSH_PRIMARY = re.compile(r'primary|infant|junior|\bc\.?\s?p\.?\b|\bcp\b|gynradd|babanod|iau\b|church in wales|\br\.?c\.?\b', re.I)
+WELSH_SECONDARY = re.compile(r'high school|comprehensive|uwchradd|gyfun|secondary|\bacademy\b|grammar|\bcollege\b', re.I)
+WELSH_SKIP = re.compile(r'nursery|meithrin|pupil referral|\bpru\b', re.I)
 
 
 def download():
@@ -194,6 +202,77 @@ def ofsted_grades():
     return out
 
 
+def keyed(attrs):
+    """Case- and punctuation-free keys, to read datasets whose column names vary."""
+    return {re.sub(r'[^a-z0-9]', '', k.lower()): v for k, v in attrs.items()}
+
+
+def first(d, *names):
+    for n in names:
+        for k, v in d.items():
+            if n in k and v not in (None, '', 'NULL'):
+                return v
+    return None
+
+
+def scotland():
+    """Scottish Government School Roll and Locations: every school with its position."""
+    out, offset = [], 0
+    while True:
+        url = SCOT_SCHOOLS + '?where=1%3D1&outFields=*&outSR=4326&returnGeometry=true&f=json&resultRecordCount=1000&resultOffset=' + str(offset)
+        page = json.loads(get(url))
+        feats = page.get('features') or []
+        if offset == 0 and feats:
+            print('Scotland fields:', list(feats[0].get('attributes', {}).keys()))
+        for f in feats:
+            a, g = keyed(f.get('attributes') or {}), f.get('geometry') or {}
+            if g.get('x') is None or g.get('y') is None:
+                continue
+            uid = str(first(a, 'schuid') or '')
+            kind = str(first(a, 'schooltype', 'type') or '')
+            phase = 'Secondary' if uid.endswith('S') and not uid.endswith('SP') or 'second' in kind.lower() else 'Primary' if uid.endswith('P') or 'primary' in kind.lower() else ''
+            special = uid.endswith('SP') or 'special' in kind.lower()
+            out.append([num(first(a, 'seedcode', 'seed')), str(first(a, 'schoolname', 'name') or '').strip(), phase, kind or ('Special school' if special else ''), '', '',
+                        str(first(a, 'denomination') or '') if str(first(a, 'denomination') or '').lower() not in ('non-denominational', 'non denominational', 'none') else '',
+                        '', num(first(a, 'pupilroll', 'roll', 'pupils')), None, round(g['y'], 5), round(g['x'], 5), '', '', str(first(a, 'postcode') or ''),
+                        str(first(a, 'laname', 'localauthority', 'council') or ''), '', False, special, 'Scotland'])
+        if not page.get('exceededTransferLimit') and len(feats) < 1000:
+            break
+        offset += len(feats)
+        if offset > 20000:
+            break
+    return out
+
+
+def northern_ireland():
+    """Department of Education (NI) School Locations, from OpenDataNI."""
+    pkg = json.loads(get(NI_PACKAGE))
+    res = [r for r in pkg['result']['resources'] if str(r.get('format', '')).lower() == 'csv' or str(r.get('url', '')).lower().endswith('.csv')]
+    if not res:
+        raise RuntimeError('no CSV in the OpenDataNI dataset')
+    res.sort(key=lambda r: r.get('last_modified') or r.get('created') or '', reverse=True)
+    raw = get(res[0]['url'])
+    text = raw.decode('utf-8-sig', errors='replace')
+    rows = list(csv.DictReader(io.StringIO(text)))
+    print('NI file:', res[0]['url'], 'columns:', list(rows[0].keys()) if rows else [])
+    out = []
+    for r in rows:
+        a = keyed(r)
+        lat, lng = first(a, 'latitude'), first(a, 'longitude')
+        try:
+            lat, lng = float(lat), float(lng)
+        except (TypeError, ValueError):
+            continue
+        kind = str(first(a, 'institutiontype', 'institut1', 'type') or '')
+        if 'nursery' in kind.lower() and 'primary' not in kind.lower():
+            continue
+        phase = 'Primary' if 'primary' in kind.lower() and 'post' not in kind.lower() else 'Secondary' if any(w in kind.lower() for w in ('secondary', 'grammar', 'post primary', 'post-primary')) else ''
+        out.append([num(first(a, 'deref', 'reference', 'institutionref')), str(first(a, 'institutionname', 'institutio', 'name') or '').strip(), phase, kind, '', '', str(first(a, 'management', 'category') or ''),
+                    'Selective' if 'grammar' in kind.lower() else '', num(first(a, 'enrolment', 'pupils')), None, round(lat, 5), round(lng, 5), '', '', str(first(a, 'postcode') or ''),
+                    str(first(a, 'county', 'town') or ''), '', False, 'special' in kind.lower(), 'Northern Ireland'])
+    return out
+
+
 def main(out_dir):
     day, body = download()
     csv.field_size_limit(10_000_000)
@@ -210,6 +289,13 @@ def main(out_dir):
         if group not in GROUPS:
             continue
         phase = r.get('PhaseOfEducation (name)') or ''
+        name = (r.get('EstablishmentName') or '').strip()
+        nation = 'Wales' if group == 'Welsh schools' else 'England'
+        if nation == 'Wales':
+            # GIAS gives Welsh schools without a phase: it is read from the name
+            if WELSH_SKIP.search(name):
+                continue
+            phase = 'Secondary' if WELSH_SECONDARY.search(name) else 'Primary' if WELSH_PRIMARY.search(name) else ''
         independent = group == 'Independent schools'
         special = group == 'Special schools' or 'special' in (r.get('TypeOfEstablishment (name)') or '').lower()
         if phase in ('Nursery', '16 plus') and not independent:
@@ -226,7 +312,7 @@ def main(out_dir):
         if g and g[0]:
             rating, insp = g[0], g[1] or insp
         rec = [
-            num(r.get('URN')), (r.get('EstablishmentName') or '').strip(), phase if phase != 'Not applicable' else '',
+            num(r.get('URN')), name, phase if phase != 'Not applicable' else '',
             (r.get('TypeOfEstablishment (name)') or '').strip(),
             '%s to %s' % (low, high) if low is not None and high is not None else '',
             (r.get('Gender (name)') or '').strip(),
@@ -235,11 +321,22 @@ def main(out_dir):
             num(r.get('NumberOfPupils')), num(r.get('SchoolCapacity')), round(lat, 5), round(lng, 5),
             '' if rating in ('', 'Not applicable') else rating, insp,
             (r.get('Postcode') or '').strip(), (r.get('LA (name)') or '').strip(), (r.get('SchoolWebsite') or '').strip(),
-            independent, special,
+            independent, special, nation,
         ]
         key = '%d_%d' % (math.floor(lat / CELL_LAT), math.floor(lng / CELL_LNG))
         cells.setdefault(key, []).append(rec)
         count += 1
+    for reader in (scotland, northern_ireland):
+        try:
+            extra = reader()
+        except Exception as e:  # noqa: BLE001 - the rest of the UK is still published
+            print(reader.__name__, 'failed:', e)
+            extra = []
+        for rec in extra:
+            key = '%d_%d' % (math.floor(rec[10] / CELL_LAT), math.floor(rec[11] / CELL_LNG))
+            cells.setdefault(key, []).append(rec)
+            count += 1
+        print(reader.__name__, 'schools:', len(extra))
     os.makedirs(os.path.join(out_dir, 'schools'), exist_ok=True)
     built = '%s-%s-%s' % (day[:4], day[4:6], day[6:])
     for key, recs in cells.items():
