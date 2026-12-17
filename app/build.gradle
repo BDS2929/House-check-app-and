@@ -26,7 +26,7 @@ android {
     productFlavors {
         dev {
             dimension 'channel'
-            applicationId 'uk.myhousecheck.dev'
+            applicationId 'uk.myhousecheck.test'
             buildConfigField 'boolean', 'STORE', 'false'
         }
         play {
@@ -39,10 +39,10 @@ android {
     // One fixed key, so each new build installs over the previous one. For Google Play it is the upload key.
     signingConfigs {
         shared {
-            storeFile file('house-check.keystore')
-            storePassword 'house-check'
-            keyAlias 'house'
-            keyPassword 'house-check'
+            storeFile file('test.keystore')
+            storePassword 'test-only'
+            keyAlias 'test'
+            keyPassword 'test-only'
         }
     }
 

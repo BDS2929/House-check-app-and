@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- The GitHub test version, named so it is easy to tell apart from the Play version. -->
 <resources>
-    <string name="app_name">My House dev</string>
+    <string name="app_name">My House test</string>
 </resources>
