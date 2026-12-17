@@ -29,33 +29,6 @@ final class Net {
         void onBytes(long bytes, boolean thinking);
     }
 
-    /**
-     * The page the buyer has open in the app's browser, fetched once more as that browser (same
-     * sign-in cookies, same browser name) so the app can read it without running anything in the
-     * website. Returns the page's text, or "" if it could not be read.
-     */
-    static String page(String url, String cookie, String userAgent) {
-        HttpURLConnection c = null;
-        try {
-            if (url == null || !url.startsWith("https://")) return "";
-            c = (HttpURLConnection) new URL(url).openConnection();
-            c.setConnectTimeout(20000);
-            c.setReadTimeout(30000);
-            c.setInstanceFollowRedirects(true);
-            if (cookie != null && !cookie.isEmpty()) c.setRequestProperty("Cookie", cookie);
-            if (userAgent != null && !userAgent.isEmpty()) c.setRequestProperty("User-Agent", userAgent);
-            c.setRequestProperty("Accept", "text/html,application/xhtml+xml");
-            if (c.getResponseCode() / 100 != 2) return "";
-            byte[] b = read(c.getInputStream(), null);
-            if (b.length > 8 * 1024 * 1024) return "";
-            return new String(b, StandardCharsets.UTF_8);
-        } catch (Exception e) {
-            return "";
-        } finally {
-            if (c != null) c.disconnect();
-        }
-    }
-
     /** Plain GET returning {"status": code, "body": text}. */
     static String get(String url) throws Exception {
         JSONObject spec = new JSONObject();

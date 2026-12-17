@@ -163,8 +163,13 @@ public class MainActivity extends Activity {
                 }
 
                 @Override
-                public void readPage(String kind, String url, String html) {
-                    js("window.__readPage && window.__readPage(" + JSONObject.quote(kind) + "," + JSONObject.quote(url) + "," + JSONObject.quote(html == null ? "" : html) + ")");
+                public void readPage(String kind, String url) {
+                    js("window.__readPage && window.__readPage(" + JSONObject.quote(kind) + "," + JSONObject.quote(url) + ")");
+                }
+
+                @Override
+                public void bandPicked(String band, String url) {
+                    js("window.__bandPicked && window.__bandPicked(" + JSONObject.quote(band) + "," + JSONObject.quote(url) + ")");
                 }
             });
             setContentView(root);

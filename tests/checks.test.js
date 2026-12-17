@@ -994,22 +994,13 @@ test('the full address to confirm: matching homes first, flats told apart, every
   assert.deepEqual(C.addressParts('Flat 2, 10 High Street, Town'), { flat: 'Flat 2', number: '10', name: '', street: 'High Street', town: 'Town' });
 });
 
-test('council tax band from the official register page the buyer opened, never estimated', () => {
-  const { JSDOM } = (() => { try { return require('jsdom'); } catch (e) { return {}; } })();
-  const page = (html) => JSDOM ? new JSDOM(html).window.document : null;
-  const voa = '<html><body><h1>Council Tax band details for 4, ORCHARD WAY, MIDDLETON, AB1 3FE</h1><dl><dt>Local Authority</dt><dd>Mid District</dd><dt>Council Tax band</dt><dd>E</dd><dt>Improvement indicator</dt><dd>No</dd></dl><p>The band the property is currently in.</p></body></html>';
+test('council tax band from the official register the buyer opened, never estimated', () => {
   const t = { council: 'Mid District', year: '2026/27', bandD: 2250, bands: { C: 2000, D: 2250, E: 2750 } };
-  if (JSDOM) {
-    assert.deepEqual(C.bandFromPage(page(voa)), { band: 'E', address: '4, ORCHARD WAY, MIDDLETON, AB1 3FE' });
-    assert.equal(C.bandFromPage(page('<html><body><table><tr><th>Council Tax Band</th><td>B</td></tr></table></body></html>')).band, 'B');
-    assert.deepEqual(C.bandFromPage(page('<html><body><p>Capital Value: £185,000</p><p>Estimated Rate Bill: £1,234.56</p></body></html>')), { rates: 1234.56, capitalValue: 185000, address: '' });
-    assert.equal(C.bandFromPage(page('<html><body><h1>Search for a property</h1><p>Council Tax band</p><p>The band the property is in</p></body></html>')), null, 'a page without a band gives nothing');
-  }
-  const v = C.councilTaxView({ nation: 'England', councilTax: t, location: {} }, { councilBand: 'E', councilBandFrom: 'the official register', councilBandAddress: '4, ORCHARD WAY' });
+  const v = C.councilTaxView({ nation: 'England', councilTax: t, location: {} }, { councilBand: 'E', councilBandFrom: 'the official register', councilBandAt: '2026-12-17T19:00:00Z' });
   assert.equal(v.official, true); assert.equal(v.annual, 2750);
   const l = C.councilTaxLines(v);
   assert.equal(l.value, 'Band E: £2,750 a year');
-  assert.match(l.detail, /^Band from the official register \(4, ORCHARD WAY\); Mid District charge for 2026\/27/);
+  assert.match(l.detail, /^Band from the official register, checked 2026-12-17; Mid District charge for 2026\/27/);
   const none = C.councilTaxLines(C.councilTaxView({ nation: 'England', councilTax: t, location: {} }, {}));
   assert.equal(none.value, 'Band not found yet', 'no estimate');
   assert.match(none.detail, /Find the official band/);

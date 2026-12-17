@@ -807,42 +807,34 @@
    * The page the buyer is looking at in the app's browser, read by the app itself when they tap the
    * button (one request for that page, as their own view: no script runs in the website).
    */
-  window.__readPage = async function (kind, url, html) {
+  /**
+   * The advert the buyer is looking at in the app's browser, read by the app itself when they tap the
+   * button (one request for that page; no script runs in the website).
+   */
+  window.__readPage = async function (kind, url) {
     var target = browseFor ? store.load(browseFor) : null;
     var inp = target ? target.input : input;
-    if (!inp) return;
+    if (!inp || kind !== 'advert') return;
     try {
-      // the app's browser hands over the page as it fetched it; otherwise the app asks for it once
-      if (!html) {
-        var res = await net({ url: url, timeout: 40 });
-        if (res.status !== 200 || !res.body) throw new Error('the page did not open (' + res.status + ')');
-        html = res.body;
-      }
-      var doc = new DOMParser().parseFromString(html, 'text/html');
-      if (kind === 'band') {
-        var b = Checks.bandFromPage(doc);
-        if (!b) { say('No band on this page: open the house in the list of addresses, then tap the button again.'); return; }
-        // a house in another postcode is not taken (the buyer opened the wrong one)
-        var pc = /\b([A-Z]{1,2}\d[A-Z\d]?\s*\d[A-Z]{2})\s*$/i.exec(b.address || '');
-        if (pc && inp.postcode && Checks.normPostcode(pc[1]) !== Checks.normPostcode(inp.postcode)) {
-          say('This page is for ' + b.address + ', not ' + Checks.normPostcode(inp.postcode) + '. Open the right house in the list, then tap the button again.');
-          return;
-        }
-        if (b.band) {
-          inp.councilBand = b.band; inp.councilBandFrom = 'the official register'; inp.councilBandAddress = b.address || ''; inp.councilBandAt = new Date().toISOString();
-          say('Council tax band ' + b.band + (b.address ? ' for ' + b.address : '') + ', from the official register. Tap Done to go back.');
-        } else {
-          inp.niRates = { annual: b.rates, capitalValue: b.capitalValue, from: 'the official register', address: b.address || '' };
-          say('Rates of about £' + Math.round(b.rates).toLocaleString('en-GB') + ' a year, from the official valuation search. Tap Done to go back.');
-        }
-        if (target) { store.save(target.id, target); pendingRender = target.id; }
-        else { if (b.band) $('#fBand').value = b.band; renderThumbs(); }
-        return;
-      }
-      var a = window.readAdvertPage(doc, url, null);
+      var res = await net({ url: url, timeout: 40 });
+      if (res.status !== 200 || !res.body) throw new Error('the page did not open (' + res.status + ')');
+      var a = window.readAdvertPage(new DOMParser().parseFromString(res.body, 'text/html'), url, null);
       if (!a.photos.length && !a.plans.length && !a.price) { say('Nothing could be read from this page. Use the buttons below to keep what is on screen.'); return; }
       await window.__advert(a);
     } catch (e) { say('This page could not be read (' + (e.message || e) + '). Use the buttons below to keep what is on screen.'); }
+  };
+
+  /** On the official council tax register, the buyer tapped the band the page shows for the house. */
+  window.__bandPicked = function (band, url) {
+    band = String(band || '').toUpperCase();
+    if (!/^[A-I]$/.test(band)) return;
+    var target = browseFor ? store.load(browseFor) : null;
+    var inp = target ? target.input : input;
+    if (!inp) return;
+    inp.councilBand = band; inp.councilBandFrom = 'the official register'; inp.councilBandAddress = ''; inp.councilBandAt = new Date().toISOString();
+    if (target) { store.save(target.id, target); pendingRender = target.id; }
+    else { $('#fBand').value = band; renderThumbs(); }
+    say('Council tax band ' + band + ' saved, from the official register. Tap Done to go back.');
   };
 
   /* "Find the official band": the official register in the app's browser, for this check */

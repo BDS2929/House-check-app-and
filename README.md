@@ -22,7 +22,9 @@ The report follows a structured pre-offer assessment: sale and listing history, 
 2. Tap **my-house-check.apk** under **Assets**, then open the download.
 3. If Android asks, allow installs from your browser.
 
-The test version is called **My House dev** on the phone. Each time it opens it checks GitHub for a newer build and offers it.
+The test version is called **My House Check** on the phone (package uk.myhousecheck.beta). Each time it opens it checks GitHub for a newer build and offers it.
+
+Builds up to 42 were called **My House dev** (uk.myhousecheck.dev). Play Protect blocked every build of that one from build 37, so from build 43 the test version has a new package name and signing key. It installs next to the old one: enter the keys again in Settings, then uninstall My House dev when you no longer need its saved checks.
 
 ## Set up
 

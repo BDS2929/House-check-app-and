@@ -1,8 +1,10 @@
 name: Build APK
 
 on:
+  # a new app build only when the app changes (the public data scripts have their own workflow)
   push:
     branches: [main]
+    paths: ['app/**', 'tests/**', 'build.gradle', 'settings.gradle', 'gradle.properties', '.github/workflows/build.yml']
   workflow_dispatch:
     inputs:
       release_tag:

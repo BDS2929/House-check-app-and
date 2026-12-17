@@ -1303,28 +1303,6 @@
       parishAverage: nation === 'England' || nation === 'Wales' };
   }
 
-  /**
-   * The band on an official register page the buyer opened (England and Wales: VOA; Scotland: the
-   * Scottish Assessors), or, in Northern Ireland, the rates: { band, address } or { rates, capitalValue }.
-   */
-  function bandFromPage(doc) {
-    var text = String((doc.body && (doc.body.innerText || doc.body.textContent)) || '').replace(/\s+/g, ' ');
-    var band = '', els = doc.querySelectorAll('dt, th, td, span, strong, b, p, div, h2, h3, label');
-    for (var i = 0; i < els.length && !band; i++) {
-      if (!/^\s*council\s*tax\s*band\s*:?\s*$/i.test(els[i].textContent || '')) continue;
-      var next = els[i].nextElementSibling || (els[i].parentNode && els[i].parentNode.nextElementSibling);
-      var m0 = next && /^\s*(?:band\s*)?([A-I])\b/i.exec(next.textContent || '');
-      if (m0) band = m0[1].toUpperCase();
-    }
-    if (!band) { var m1 = /council\s*tax\s*band\s*:?\s*(?:band\s*)?([A-I])(?![a-z])/i.exec(text); if (m1) band = m1[1].toUpperCase(); }
-    var h = doc.querySelector('h1'), head = h ? String(h.textContent || '').replace(/\s+/g, ' ').trim() : '';
-    var addr = (/details for (.+)$/i.exec(head) || [])[1] || '';
-    if (band) return { band: band, address: addr };
-    var rate = /estimated\s+(?:annual\s+)?rate\s*(?:bill)?\s*:?\s*£\s?([\d,]+(?:\.\d\d)?)/i.exec(text), cv = /capital\s+value\s*:?\s*£\s?([\d,]+)/i.exec(text);
-    if (rate) return { rates: parseFloat(rate[1].replace(/,/g, '')), capitalValue: cv ? parseFloat(cv[1].replace(/,/g, '')) : null, address: addr };
-    return null;
-  }
-
   /** "Council Tax Band: E", "Council tax band - E", "Council Tax: Band E" in an advert's text. */
   function bandFromText(t) {
     var m = /council\s*tax(?:\s*band)?\s*(?:[:\-–]\s*)?(?:band\s*)?([A-I])\b/i.exec(String(t || ''));
@@ -1346,7 +1324,7 @@
     });
     var annual = band && t && t.bands[band] ? t.bands[band] : null, annualFrom = annual ? 'council' : '';
     if (!annual && band && ad && ad.band === band && ad.annual) { annual = ad.annual; annualFrom = 'web search'; }
-    return { nation: nation, band: band, from: from, official: from === 'the official register', bandAddress: from === 'the official register' ? input.councilBandAddress || '' : '', annual: annual, annualFrom: annualFrom, council: (t && t.council) || (data.location && data.location.district) || '',
+    return { nation: nation, band: band, from: from, official: from === 'the official register', bandAddress: from === 'the official register' ? input.councilBandAddress || '' : '', bandAt: from === 'the official register' && input.councilBandAt ? 'checked ' + String(input.councilBandAt).slice(0, 10) : '', annual: annual, annualFrom: annualFrom, council: (t && t.council) || (data.location && data.location.district) || '',
       year: (t && t.year) || '', bands: (t && t.bands) || null, parishAverage: !!(t && t.parishAverage),
       rates: nation === 'Northern Ireland' ? (input.niRates || (ad && ad.band === 'Rates' ? ad : {})) : null,
       lookup: BAND_LOOKUP[nation] || BAND_LOOKUP.England };
@@ -1382,10 +1360,10 @@
     }
     var value = v.band ? 'Band ' + v.band + (v.annual ? ': ' + money(v.annual) + ' a year' : '') : 'Band not found yet';
     var detail = [];
-    if (v.band) detail.push('Band from ' + v.from + (v.bandAddress ? ' (' + v.bandAddress + ')' : '') + (v.official || v.from === 'you' ? '' : ' (confirm it on the official register)'));
+    if (v.band) detail.push('Band from ' + v.from + (v.bandAddress ? ' (' + v.bandAddress + ')' : '') + (v.official && v.bandAt ? ', ' + v.bandAt : '') + (v.official || v.from === 'you' ? '' : ' (confirm it on the official register)'));
     if (v.annualFrom === 'council') detail.push(v.council + ' charge for ' + v.year + (v.parishAverage ? ', including the average parish charge' : ''));
     if (v.annualFrom === 'web search') detail.push('yearly amount from a web search');
-    if (!v.band) detail.push('Tap "Find the official band", open the house in the official list, then tap "Use the council tax band on this page"');
+    if (!v.band) detail.push('Tap "Find the official band", open the house in the official list, then tap the band it shows');
     var all = v.bands ? Object.keys(v.bands).map(function (b) { return b + ' ' + money(v.bands[b]); }).join(' · ') : '';
     return { label: 'Council tax', value: value, detail: detail.join('; '), all: all ? 'Every band, ' + v.council + ' ' + v.year + ': ' + all : '', short: v.band ? 'Band ' + v.band : '' };
   }
@@ -1783,7 +1761,7 @@
     sparqlSales: sparqlSales, parseSales: parseSales, saleAddress: saleAddress, summariseSales: summariseSales, median: median,
     cleanApp: cleanApp, planitSearch: planitSearch, groupPlanning: groupPlanning, planitUrl: planitUrl, cleanEntity: cleanEntity, LABELS: LABELS,
     bandFrom: bandFrom, parseFloodInfo: parseFloodInfo, parseLandfill: parseLandfill, wmsUrl: wmsUrl, EA: EA,
-    floorsText: floorsText, findAddresses: findAddresses, addressParts: addressParts, completeEpc: completeEpc, chooseEpc: chooseEpc, residentsWithin: residentsWithin, crimeRateOf: crimeRateOf, crimeRateLines: crimeRateLines, broadbandOpen: broadbandOpen, broadbandLines: broadbandLines, licences: licences, councilTaxTable: councilTaxTable, councilTaxView: councilTaxView, councilTaxLines: councilTaxLines, bandFromText: bandFromText, bandFromPage: bandFromPage,
+    floorsText: floorsText, findAddresses: findAddresses, addressParts: addressParts, completeEpc: completeEpc, chooseEpc: chooseEpc, residentsWithin: residentsWithin, crimeRateOf: crimeRateOf, crimeRateLines: crimeRateLines, broadbandOpen: broadbandOpen, broadbandLines: broadbandLines, licences: licences, councilTaxTable: councilTaxTable, councilTaxView: councilTaxView, councilTaxLines: councilTaxLines, bandFromText: bandFromText,
     links: links, runAll: runAll, lookupPostcode: lookupPostcode, UA_NOTE: UA_NOTE, titleCase: titleCase, isMajor: isMajor,
     epcRecords: epcRecords, cleanEpc: cleanEpc, epcLookup: epcLookup, bandOf: bandOf, epcBreakdown: epcBreakdown, ratingWord: ratingWord,
     googleSearch: googleSearch, registerOf: registerOf,

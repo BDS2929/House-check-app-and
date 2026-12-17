@@ -34,8 +34,11 @@ final class Browser {
         void captured(String kind, String dataUrl);
         void closed();
 
-        /** The buyer asked for the page they are looking at to be read ("advert" or "band"): the app reads that one page itself. */
-        void readPage(String kind, String url, String html);
+        /** The buyer asked for the advert they are looking at to be read: the app asks for that one page itself. */
+        void readPage(String kind, String url);
+
+        /** On the official council tax register, the buyer tapped the band shown for the house. */
+        void bandPicked(String band, String url);
     }
 
     private static final int BG = 0xFF0D1321, BAR = 0xFF121A2B, YELLOW = 0xFFFACC15, INK = 0xFFF4F6FB, MUTED = 0xFF9AA6BF;
@@ -47,6 +50,8 @@ final class Browser {
     private WebView view;
     private TextView title;
     private TextView readButton;
+    private LinearLayout advertBox, bandBox;
+    private TextView bandI;
     private final Handler main = new Handler(Looper.getMainLooper());
 
     Browser(MainActivity activity, FrameLayout root, Sink sink) {
@@ -128,25 +133,52 @@ final class Browser {
             @Override
             public void onPageFinished(WebView v, String u) {
                 if (title != null) title.setText(v.getTitle() == null || v.getTitle().isEmpty() ? u : v.getTitle());
-                if (readButton != null) readButton.setText(readLabel(u));
+                showBars(u);
             }
         });
         box.addView(view, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        // Bottom bar: take the advert's own pictures, or keep what is on screen
+        // On the official council tax register: the buyer taps the band the page shows for the house
+        bandBox = new LinearLayout(activity);
+        bandBox.setOrientation(LinearLayout.VERTICAL);
+        bandBox.setBackgroundColor(BAR);
+        bandBox.setPadding(dp(8), dp(8), dp(8), dp(10));
+        TextView bandHint = new TextView(activity);
+        bandHint.setText("Open the house in the list, then tap the band the page shows for it:");
+        bandHint.setTextColor(MUTED);
+        bandHint.setTextSize(11.5f);
+        bandHint.setPadding(dp(4), 0, dp(4), dp(6));
+        bandBox.addView(bandHint);
+        LinearLayout letters = new LinearLayout(activity);
+        letters.setOrientation(LinearLayout.HORIZONTAL);
+        String[] bands = {"A", "B", "C", "D", "E", "F", "G", "H", "I"};
+        for (int i = 0; i < bands.length; i++) {
+            final String b = bands[i];
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            if (i > 0) lp.setMargins(dp(4), 0, 0, 0);
+            TextView t = button(b, true, v -> pickBand(b));
+            letters.addView(t, lp);
+            if ("I".equals(b)) bandI = t;
+        }
+        bandBox.addView(letters);
+        box.addView(bandBox, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // Elsewhere: take the advert's own pictures, or keep what is on screen
+        advertBox = new LinearLayout(activity);
+        advertBox.setOrientation(LinearLayout.VERTICAL);
         LinearLayout advertRow = new LinearLayout(activity);
         advertRow.setBackgroundColor(BAR);
         advertRow.setPadding(dp(8), dp(8), dp(8), 0);
-        readButton = button(readLabel(url), true, v -> readPage());
+        readButton = button("Take photos, floor plan and price from this advert", true, v -> readPage());
         advertRow.addView(readButton, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        box.addView(advertRow, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        advertBox.addView(advertRow, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         TextView hint = new TextView(activity);
         hint.setText("Or keep exactly what is on screen: scroll to it, then tap where it goes.");
         hint.setTextColor(MUTED);
         hint.setTextSize(11.5f);
         hint.setPadding(dp(12), dp(8), dp(12), dp(2));
         hint.setBackgroundColor(BAR);
-        box.addView(hint, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        advertBox.addView(hint, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         LinearLayout bar = new LinearLayout(activity);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setBackgroundColor(BAR);
@@ -158,7 +190,9 @@ final class Browser {
             if (i > 0) lp.setMargins(dp(6), 0, 0, 0);
             bar.addView(button(label, false, v -> capture(kind, label)), lp);
         }
-        box.addView(bar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        advertBox.addView(bar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        box.addView(advertBox, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        showBars(url);
 
         root.addView(box, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         view.loadUrl(url);
@@ -184,32 +218,32 @@ final class Browser {
         else close();
     }
 
-    /** On an official council tax (or rates) site the button takes the band; elsewhere the advert's photos, plans and price. */
+    /** The official council tax registers (England and Wales; Scotland), where the band letters are shown instead of the advert buttons. */
     private static boolean bandSite(String url) {
         String u = url == null ? "" : url.toLowerCase(java.util.Locale.ROOT);
-        return u.contains("tax.service.gov.uk/check-council-tax-band") || u.contains("saa.gov.uk") || u.contains("valuationservices.finance-ni.gov.uk");
+        return u.contains("tax.service.gov.uk/check-council-tax-band") || u.contains("saa.gov.uk");
     }
 
-    private static String readLabel(String url) {
-        return bandSite(url) ? "Use the council tax band on this page" : "Take photos, floor plan and price from this advert";
+    private void showBars(String url) {
+        if (bandBox == null || advertBox == null) return;
+        boolean band = bandSite(url);
+        bandBox.setVisibility(band ? View.VISIBLE : View.GONE);
+        advertBox.setVisibility(band ? View.GONE : View.VISIBLE);
+        if (bandI != null) bandI.setVisibility(url != null && url.contains("saa.gov.uk") ? View.GONE : View.VISIBLE);   // band I is Welsh only
     }
 
-    /**
-     * Reads the page on screen: the same page is fetched once more as this browser (its cookies, its
-     * name) and handed to the app as text. No script runs in the website.
-     */
+    private void pickBand(String band) {
+        final WebView v = view;
+        if (v == null) return;
+        sink.bandPicked(band, v.getUrl() == null ? "" : v.getUrl());
+    }
+
+    /** Hands the address of the advert on screen to the app, which asks for that one page itself (nothing runs in the website). */
     private void readPage() {
         final WebView v = view;
         if (v == null || v.getUrl() == null) return;
-        final String u = v.getUrl(), kind = bandSite(u) ? "band" : "advert";
-        final String cookie = android.webkit.CookieManager.getInstance().getCookie(u);
-        final String ua = v.getSettings().getUserAgentString();
-        Toast.makeText(activity, bandSite(u) ? "Reading the band…" : "Reading the advert…", Toast.LENGTH_SHORT).show();
-        final Handler main = new Handler(Looper.getMainLooper());
-        new Thread(() -> {
-            final String html = Net.page(u, cookie, ua);
-            main.post(() -> sink.readPage(kind, u, html));
-        }).start();
+        Toast.makeText(activity, "Reading the advert…", Toast.LENGTH_SHORT).show();
+        sink.readPage("advert", v.getUrl());
     }
 
     /** Keeps exactly what is on screen in the page area, like a screenshot of it. */
