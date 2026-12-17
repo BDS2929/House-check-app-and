@@ -1,9 +1,15 @@
-name: Public data (schools, council tax)
+name: Public data (schools, council tax, area)
 
-# Builds the schools list from the Department for Education's GIAS download once a month
-# and publishes it on the "data" branch, where the app reads it.
+# Builds the public data the app reads (schools, council tax, broadband, residents by output area,
+# crime rates, council tax bands by neighbourhood) once a month and publishes it on the "data" branch.
+# What fails to build keeps last month's files.
 on:
   workflow_dispatch:
+    inputs:
+      parts:
+        description: 'Only these parts (e.g. "area" or "area:broadband crime"); empty = everything'
+        required: false
+        default: ''
   schedule:
     - cron: '17 4 3 * *'
 
@@ -13,19 +19,37 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
+      - name: Last month's data (kept for anything that fails to build)
+        run: |
+          mkdir -p out
+          git fetch -q --depth 1 origin data && git --work-tree=out checkout -q FETCH_HEAD -- . || echo "no data branch yet"
+          ls out | head -20
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
       - run: pip install pyproj pandas odfpy openpyxl
-      - run: python scripts/build_schools.py out
+      - name: Schools
+        if: inputs.parts == '' || contains(inputs.parts, 'schools')
+        continue-on-error: true
+        run: python scripts/build_schools.py out
       - name: Council tax by council
+        if: inputs.parts == '' || contains(inputs.parts, 'counciltax')
         continue-on-error: true
         run: python scripts/build_counciltax.py out
+      - name: Area data
+        if: inputs.parts == '' || startsWith(inputs.parts, 'area')
+        continue-on-error: true
+        run: |
+          P="${{ inputs.parts }}"
+          case "$P" in area:*) python scripts/build_area.py out ${P#area:} ;; *) python scripts/build_area.py out ;; esac
       - name: Publish to the data branch
         run: |
           cd out
+          rm -rf .git
+          du -sh . ; ls
           git init -q
           git checkout -q -b data
           git config user.name "github-actions"
