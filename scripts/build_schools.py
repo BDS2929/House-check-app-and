@@ -63,11 +63,88 @@ def num(v):
         return None
 
 
+OFSTED_PAGE = 'https://www.gov.uk/api/content/government/statistical-data-sets/monthly-management-information-ofsteds-school-inspections-outcomes'
+GRADES = {'1': 'Outstanding', '2': 'Good', '3': 'Requires improvement', '4': 'Inadequate'}
+
+
+def get(url, timeout=180):
+    req = urllib.request.Request(url, headers={'User-Agent': 'MyHouseCheck schools data build (github.com/BDS2929/House-check-app-and)'})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.read()
+
+
+def ofsted_grades():
+    """URN -> (grade text, date), from Ofsted's monthly management information (latest inspections)."""
+    try:
+        page = json.loads(get(OFSTED_PAGE))
+    except Exception as e:  # noqa: BLE001
+        print('Ofsted page not available:', e)
+        return {}
+    links = []
+    def walk(o):
+        if isinstance(o, dict):
+            for k, v in o.items():
+                if k in ('url', 'href') and isinstance(v, str) and v.lower().endswith(('.csv', '.ods', '.xlsx')):
+                    links.append((o.get('title') or '', v))
+                walk(v)
+        elif isinstance(o, list):
+            for x in o:
+                walk(x)
+    walk(page)
+    print('Ofsted files:', [t for t, _ in links][:12])
+    pick = [l for l in links if l[1].lower().endswith('.csv') and 'latest' in (l[0] + l[1]).lower() and 'state' in (l[0] + l[1]).lower() and 'independent' not in (l[0] + l[1]).lower()]
+    if not pick:
+        pick = [l for l in links if l[1].lower().endswith('.csv')]
+    if not pick:
+        print('no Ofsted CSV found')
+        return {}
+    url = pick[0][1]
+    if url.startswith('/'):
+        url = 'https://www.gov.uk' + url
+    try:
+        raw = get(url)
+    except Exception as e:  # noqa: BLE001
+        print('Ofsted CSV not available:', url, e)
+        return {}
+    text = raw.decode('utf-8-sig', errors='replace') if raw[:3] == b'\xef\xbb\xbf' else raw.decode('cp1252', errors='replace')
+    reader = csv.DictReader(io.StringIO(text))
+    heads = reader.fieldnames or []
+    print('Ofsted CSV:', url)
+    print('Ofsted columns:', [h for h in heads][:60])
+    def col(*words):
+        for h in heads:
+            hl = h.lower()
+            if all(w in hl for w in words):
+                return h
+        return None
+    urn_c = col('urn')
+    overall_c = col('overall effectiveness') or col('overall', 'effectiveness')
+    date_c = col('inspection', 'end', 'date') or col('publication', 'date') or col('inspection', 'date')
+    card = [h for h in heads if any(w in h.lower() for w in ('achievement', 'leadership', 'behaviour', 'personal development', 'curriculum', 'attendance', 'inclusion'))]
+    out = {}
+    for r in reader:
+        urn = num(r.get(urn_c)) if urn_c else None
+        if not urn:
+            continue
+        grade = ''
+        if overall_c:
+            v = (r.get(overall_c) or '').strip()
+            grade = GRADES.get(v, v if v and v.lower() not in ('null', 'not judged', '9') else '')
+        if not grade and card:
+            parts = ['%s: %s' % (h.strip(), (r.get(h) or '').strip()) for h in card if (r.get(h) or '').strip() and (r.get(h) or '').strip().lower() not in ('null', 'na', 'n/a')]
+            grade = '; '.join(parts[:4])
+        out[urn] = (grade[:160], iso(r.get(date_c)) if date_c else '')
+    print('Ofsted grades read:', len(out), 'overall column:', overall_c, 'report card columns:', card[:6])
+    return out
+
+
 def main(out_dir):
     day, body = download()
     csv.field_size_limit(10_000_000)
     text = body.decode('cp1252', errors='replace')
     rows = csv.DictReader(io.StringIO(text))
+    print('GIAS Ofsted columns:', [h for h in (rows.fieldnames or []) if 'fsted' in h.lower() or 'inspect' in h.lower()])
+    grades = ofsted_grades()
     to_wgs = Transformer.from_crs('EPSG:27700', 'EPSG:4326', always_xy=True)
     cells, count, skipped = {}, 0, 0
     for r in rows:
@@ -88,6 +165,10 @@ def main(out_dir):
         lng, lat = to_wgs.transform(e, n)
         low, high = num(r.get('StatutoryLowAge')), num(r.get('StatutoryHighAge'))
         rating = (r.get('OfstedRating (name)') or '').strip()
+        insp = iso(r.get('OfstedLastInsp'))
+        g = grades.get(num(r.get('URN')))
+        if g and g[0]:
+            rating, insp = g[0], g[1] or insp
         rec = [
             num(r.get('URN')), (r.get('EstablishmentName') or '').strip(), phase if phase != 'Not applicable' else '',
             (r.get('TypeOfEstablishment (name)') or '').strip(),
@@ -96,7 +177,7 @@ def main(out_dir):
             '' if (r.get('ReligiousCharacter (name)') or '').strip() in ('', 'None', 'Does not apply', 'Not applicable') else r.get('ReligiousCharacter (name)').strip(),
             (r.get('AdmissionsPolicy (name)') or '').strip() if (r.get('AdmissionsPolicy (name)') or '').strip() not in ('Not applicable', 'Non-selective') else '',
             num(r.get('NumberOfPupils')), num(r.get('SchoolCapacity')), round(lat, 5), round(lng, 5),
-            '' if rating in ('', 'Not applicable') else rating, iso(r.get('OfstedLastInsp')),
+            '' if rating in ('', 'Not applicable') else rating, insp,
             (r.get('Postcode') or '').strip(), (r.get('LA (name)') or '').strip(), (r.get('SchoolWebsite') or '').strip(),
             independent, special,
         ]
