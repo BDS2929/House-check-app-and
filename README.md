@@ -114,3 +114,17 @@ The report and the PDF say "public data" rather than naming the services. The at
 - `app/src/main/assets/`: the app (HTML and JavaScript). `checks.js` gathers the data, `ai.js` builds the Claude request and reads the report, `pdf.js` writes the PDF, `app.js` runs the screens.
 - `app/src/main/java/`: the Android shell (web screen, web requests, files, sharing, PDF saving, self-update).
 - Tests: `node --test tests/*.test.js`. GitHub Actions runs them, builds the APK and the Play bundle, and publishes them as the `latest` release.
+
+## Area data (built monthly into the data branch)
+
+`scripts/build_area.py`, run by the same monthly job (Actions › Public data › Run workflow; `area` or `area:pop crime` to run only some parts):
+
+| File | What | Source (Open Government Licence) |
+|---|---|---|
+| `pop/<district>.json` | Usual residents of each postcode | ONS Census 2021, Nomis P001 |
+| `crime_rates.json` | Crimes per 1,000 residents (excluding fraud) by police force area, by district (community safety partnership) and England and Wales | ONS police recorded crime tables |
+| `voa/<council code>.json` | Homes by council tax band and property type in each neighbourhood (LSOA) | VOA Council Tax stock of properties, CTSOP3.1 |
+| `broadband/<district>.json` | Share of homes per postcode for each broadband speed | Ofcom Connected Nations (Ofcom's site refuses automated downloads, so this part is empty: broadband needs the free Ofcom key) |
+
+The crime rate near a house counts residents in the postcodes within 500 m (fewer metres when 100 postcodes are reached first) and the street-level crimes over the same distance, not counting anti-social behaviour.
+The likely council tax band is the commonest band for homes of the same type in the house's neighbourhood, shown as an estimate until the band is known.

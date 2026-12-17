@@ -457,7 +457,7 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
       this.table([{ title: 'Improvement', w: 0.44 }, { title: 'Cost', w: 0.22 }, { title: 'Saving a year', w: 0.17, align: 'right' }, { title: 'Rating after', w: 0.17, align: 'right' }],
         c.recommendations.map(function (x, i) { return [(i + 1) + '. ' + x.title, x.cost || '', x.saving || '', { text: x.ratingAfter || '', bold: true }]; }));
     } else if (c.features && c.features.length) this.para('The certificate lists no recommended improvements.', { size: 9, color: GREY });
-    var rows = [['Certificate date', c.date && day(c.date)], ['Total floor area', c.floorArea && c.floorArea + ' m²'], ['Property', [c.builtForm, c.propertyType].filter(Boolean).join(' ')], ['Built', c.ageBand], ['Main fuel', c.fuelName || c.fuel]];
+    var rows = [['Certificate date', c.date && day(c.date)], ['Total floor area', c.floorArea && c.floorArea + ' m²'], ['Property', [c.builtForm, c.propertyType].filter(Boolean).join(' ')], ['Built', c.ageBand], ['Main fuel', c.fuelName || c.fuel], ['Habitable rooms', c.rooms], ['Storeys', c.storeys], ['Extensions', c.extensions], ['Open fireplaces', c.fireplaces], ['Address on the certificate', c.address]];
     if (!(c.features && c.features.length)) rows = rows.concat([['Walls', c.walls], ['Roof', c.roof], ['Floor', c.floor], ['Windows', c.windows], ['Heating', c.heating], ['Hot water', c.hotWater]]);
     rows = rows.filter(function (r) { return r[1]; }).map(function (r) { return [{ text: r[0], color: GREY }, r[1]]; });
     if (c.url) rows.push([{ text: 'Certificate', color: GREY }, { text: c.certificate + ' (open the certificate)', link: c.url, color: BLUE }]);
@@ -571,6 +571,13 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
     var cr = data.crime;
     if (cr) {
       d.heading('Crime within ' + cr.radiusM + ' m', BLUE);
+      var crl = Checks.crimeRateLines(cr.rate);
+      if (crl) {
+        d.para(crl.head, { size: 9.5, bold: true });
+        if (crl.rows.length) d.table([{ title: 'Crimes per 1,000 residents a year', w: 0.78 }, { title: 'Rate', w: 0.22, align: 'right' }],
+          crl.rows.map(function (x, i) { return [x[0] + (x[2] ? ' (' + x[2] + ')' : ''), { text: String(x[1]), bold: i === 0 }]; }));
+        d.para(crl.note, { size: 8, color: GREY });
+      }
       d.para(cr.total + ' crimes recorded from ' + cr.from + ' to ' + cr.to + ' (' + cr.months + ' months). Burglary ' + cr.burglary + ', vehicle crime ' + cr.vehicle + '; burglary or vehicle crime within 150 m: ' + cr.near150 + '.', { size: 9.5 });
       d.table([{ title: 'Type', w: 0.75 }, { title: 'Count', w: 0.25, align: 'right' }], cr.byCategory.slice(0, 10).map(function (c) { return [c.category, { text: String(c.count), bold: true }]; }));
       if (cr.streets.length) d.para('Most often recorded on: ' + cr.streets.map(function (x) { return x.street + ' (' + x.count + ')'; }).join(', ') + '. Public crime data (locations are approximate).', { size: 8, color: GREY });
@@ -578,7 +585,12 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
     if (data.broadband || data.mobile) {
       d.heading('Broadband and mobile', BLUE);
       var bb = data.broadband;
-      if (bb) d.para(bb.house ? 'Broadband at the house: ' + bb.house.tier + ', up to ' + bb.house.down + ' Mbit/s download and ' + bb.house.up + ' Mbit/s upload.' : 'Broadband (house not matched): up to ' + bb.postcodeBest + ' Mbit/s in the postcode; slowest ' + bb.postcodeWorst + ' Mbit/s.', { size: 9.5 });
+      if (bb) {
+        var bbl = Checks.broadbandLines(bb);
+        d.para('Broadband: ' + bbl.head, { size: 9.5, bold: true });
+        if (bbl.lines.length) d.table([{ title: 'Speed', w: 0.7 }, { title: 'Homes in the postcode', w: 0.3, align: 'right' }], bbl.lines.map(function (x) { return [x[0], { text: x[1], bold: true }]; }));
+        if (bbl.note) d.para(bbl.note, { size: 8, color: GREY });
+      }
       var mo = data.mobile;
       if (mo) {
         var ops = mo.operators, mcols = ['4G indoor', '4G outdoor', '5G outdoor', 'Calls indoor'].filter(function (c) { return Object.keys(ops).some(function (o) { return ops[o][c]; }); });
@@ -788,6 +800,8 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
           d.table([{ title: 'Room', w: 0.36 }, { title: 'Size', w: 0.22 }, { title: 'Area', w: 0.14, align: 'right' }, { title: 'Note', w: 0.28 }],
             r.rooms.map(function (x) { return [{ text: x.room, bold: true }, x.size || '', x.area_m2 != null ? x.area_m2 + ' m²' : '', { text: x.note || '', color: GREY }]; }));
         }
+        var fpc = s.title === 'Layout and floor plan' && r.floor_plan_check, fpRows = fpc ? [['Floor plan total', fpc.plan_total], ['EPC floor area', fpc.epc_total], ['Bedrooms', fpc.bedrooms], ['Bathrooms', fpc.bathrooms], ['Reception rooms', fpc.receptions], ['Difference', fpc.difference]].filter(function (x) { return x[1]; }) : [];
+        if (fpRows.length) { d.y += 4; d.table([{ title: 'Floor plan against the EPC', w: 0.3 }, { title: '', w: 0.7 }], fpRows.map(function (x) { return [{ text: x[0], bold: true }, x[1]]; })); }
         if (s.title === 'Layout and floor plan') (pics.floorplan || []).forEach(function (u, i, a) { d.picture(u, W - 2 * M, 560, 'Floor plan, from your screenshot' + (a.length > 1 ? ' (' + (i + 1) + ' of ' + a.length + ')' : '')); });
         if (s.title === 'Energy and construction' && data && data.epc && data.epc.latest) { d.y += 4; d.epcChart(data.epc.latest); d.epcDetails(data.epc.latest); }
         if (s.title === 'Energy and construction') (pics.epc || []).forEach(function (u, i, a) { d.picture(u, W - 2 * M, 560, 'EPC, from your screenshot' + (a.length > 1 ? ' (' + (i + 1) + ' of ' + a.length + ')' : '')); });

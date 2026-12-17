@@ -55,7 +55,7 @@
     'METHOD',
     '1. Identify the house. Confirm the address, type, bedrooms, bathrooms, tenure, council tax band, EPC rating and floor area from the data, the advert and any screenshots. If the advert seems to show a different house from the address, say so first.',
     '2. Listing and sale history. From the advert, the online search and the public sale records: asking price and qualifier, date first listed, reductions, relistings, agent, every past sale with date and price. Market signals (time on market, reductions, fallen-through sale, change of agent).',
-    '3. Layout and floor plan. Make a room table from the floor plan (room, dimensions, area in m2 you calculate). Check bedroom sizes against the nationally described space standard: single at least 7.5 m2 and 2.15 m wide; double at least 11.5 m2 (main double at least 2.75 m wide, others 2.55 m). Say plainly if the listing overstates bedrooms. Reconcile the floor plan total with the EPC floor area; floor plan totals often include garages and stores. A garage under about 2.6 m inside width is storage, not parking. Comment on practicality, storage, utility, downstairs WC, home office, flow and light, and orientation where the compass or photos show it.',
+    '3. Layout and floor plan. Make a room table from the floor plan, floor by floor (room, the dimensions exactly as printed, area in m2 you calculate; when metric and imperial are both printed use the metric). Read every room: do not guess a size that is not printed; write "not shown" instead. Count bedrooms, bathrooms and reception rooms from the plan, not from the advert text. Fill floor_plan_check: the plan total (as printed, and whether it includes a garage or outbuildings), the EPC floor area and habitable rooms, and what a difference of more than 10% may mean (an extension or loft room not on the certificate, a garage counted, or a certificate for another home). Check bedroom sizes against the nationally described space standard: single at least 7.5 m2 and 2.15 m wide; double at least 11.5 m2 (main double at least 2.75 m wide, others 2.55 m). Say plainly if the listing overstates bedrooms. Reconcile the floor plan total with the EPC floor area; floor plan totals often include garages and stores. A garage under about 2.6 m inside width is storage, not parking. Comment on practicality, storage, utility, downstairs WC, home office, flow and light, and orientation where the compass or photos show it.',
     '4. Energy and construction. From the EPC breakdown: for each rated part (walls, roof, floor, windows, heating, controls, hot water, lighting) say what it is and whether it is good or bad, and what that means in practice (for example "cavity walls insulated: good"; "solid floor, no insulation: cold floors, hard to improve"). Name the weakest parts first. Then the insulation: walls, loft or roof (with the depth when given), floor and glazing, each insulated or not, and the heating demand each missing insulation adds. Then every improvement the EPC recommends, in its order, with the cost, the yearly saving and the rating it would reach. Give the running costs. EPC entries marked "assumed" were not inspected. Estimate the build period and construction type, and flag anything non-standard for lending and insurance. For LPG or oil, ask whether the tank is owned or leased and for a year of bills. Note what a heat pump or solar panels would involve if relevant.',
     '5. Planning at the house. List every application for this house (from the data and any screenshots): reference, what it was, decision and date. Explain what each means: extensions approved (built or not?), refusals and why, conditions (for example removal of permitted development rights; that does not remove Part 14 rights for solar panels and heat pumps by itself), certificates of lawful use, enforcement, trees. Plot numbers in old permissions often differ from house numbers; say if a record may belong to another house. Say "needs planning permission", not "prohibited".',
     '6. Planning in the postcode (last 5 years) and larger schemes. What neighbours in the same postcode have done recently, which shows what the council allows. Larger schemes nearby and within 2 km: what, where, status, and the likely effect on traffic, schools and views. For a new-build estate, the estate\'s own permission (often a larger scheme close by) is where conditions on the houses are set. PlanIt can miss older records and building control records: say so if the house\'s own history looks thin.',
@@ -63,7 +63,7 @@
     '7. Flood risk. Use the public flood maps in the data, not commercial postcode ratings. Report rivers and sea and surface water separately: the band at the house, and how close the nearest mapped flood area is. Flood Zone 1 homes can still suffer surface water or sewer flooding and flooded access roads; say whether the surroundings suggest that. Mention flood warning areas nearby. Note that homes built from 2009 are not covered by Flood Re, so insurance can cost more.',
     '8. Ground and environment. Historic landfill within 1 km (distance and what it means; under about 250 m is worth asking the environmental search about). Past land use clues (quarries, gravel pits, industry, farms). Radon and ground stability are not checked by the app: say which checks the solicitor\'s searches and the surveyor should cover. Main roads, railways, airfields, pylons, sewage works or farms if the data or screenshots show them.',
     '9. Designations. Conservation area, listed building, Article 4 direction, tree preservation orders, green belt, National Landscape, and what each means for alterations, solar panels, windows and trees. If none apply, say so in one line. An empty result does not prove there are none; coverage varies by council.',
-    '10. Crime. From the public crime data: the total within 500 m over the months given, the main types, burglary and vehicle crime, and whether crimes cluster on particular streets. Facts only; do not call an area safe or unsafe.',
+    '10. Crime. From the public crime data: the crime rate near the house against the district, the police area and England and Wales (when given), the total within 500 m over the months given, the main types, burglary and vehicle crime, and whether crimes cluster on particular streets. Facts only; do not call an area safe or unsafe.',
     '11. Schools. The nearest primary and secondary schools with distance, type, ages and Ofsted grade and date. Catchment areas are set by the council and change each year: say that the council\'s admissions team or the school\'s last allocation distance must be checked.',
     '12. Broadband and mobile. The predicted best broadband (download and upload) at the house or in the postcode, and indoor 4G and outdoor 5G by network.',
     '13. Running costs and insurance. Council tax band and the yearly charge (the data gives the council\'s charge for each band; say where the band came from and that it should be confirmed on the official band search), EPC running costs, heating fuel. Insurance: no quote is possible; give the national average from the data and the factors for this house that push the price up or down.',
@@ -96,6 +96,8 @@
         cons: { type: 'array', items: { type: 'object', properties: { title: STR, detail: STR, severity: { type: 'string', enum: ['High', 'Medium', 'Low'] }, source: STR }, required: ['title', 'detail', 'severity'] } },
         key_facts: { type: 'array', description: 'Asking price, last sold, type, bedrooms, bathrooms, floor area, EPC, council tax, tenure, heating, flood risk, designations.', items: { type: 'object', properties: { label: STR, value: STR, source: STR }, required: ['label', 'value'] } },
         price_history: { type: 'array', description: 'Listing events and sales in date order, oldest first.', items: { type: 'object', properties: { date: STR, event: STR, price: STR, source: STR }, required: ['date', 'event'] } },
+        floor_plan_check: { type: 'object', description: 'The floor plan against the EPC; empty strings when there is no floor plan.', properties: { plan_total: STR, epc_total: STR, bedrooms: STR, bathrooms: STR, receptions: STR, difference: STR } },
+        council_tax_band_seen: { type: 'object', description: 'The council tax band if a screenshot or the advert text states it (letter A to I), with where it was seen; empty when not seen.', properties: { band: STR, source: STR } },
         rooms: { type: 'array', description: 'Room table from the floor plan; empty if no floor plan.', items: { type: 'object', properties: { room: STR, size: STR, area_m2: { type: ['number', 'null'] }, note: STR }, required: ['room'] } },
         restrictions: { type: 'array', description: 'Every restriction on changes to the house or garden, found or suspected.', items: { type: 'object', properties: { restriction: STR, detail: STR, source: STR, certainty: { type: 'string', enum: ['Confirmed', 'Likely', 'To check'] } }, required: ['restriction', 'detail', 'certainty'] } },
         sections: { type: 'array', items: { type: 'object', properties: { title: { type: 'string', enum: SECTIONS }, rating: { type: 'string', enum: ['Good', 'Watch', 'Concern', 'Not checked'] }, summary: STR, findings: { type: 'array', items: { type: 'object', properties: { text: STR, source: STR }, required: ['text'] } } }, required: ['title', 'rating', 'summary'] } },
@@ -114,7 +116,8 @@
 
   function compactData(data, input) {
     var out = [], h = input.house || {};
-    out.push('HOUSE: ' + [h.name, h.number, h.street].filter(Boolean).join(', ') + ' – postcode ' + (data.postcode || input.postcode) + (data.address ? ' (address in the sale records: ' + data.address.line1 + ', ' + data.address.town + ')' : ''));
+    out.push('HOUSE: ' + [h.flat, h.name, h.number, h.street].filter(Boolean).join(', ') + ' – postcode ' + (data.postcode || input.postcode) + (data.address ? ' (address in the sale records: ' + data.address.line1 + ', ' + data.address.town + ')' : ''));
+    if (input.address) out.push('ADDRESS CONFIRMED BY THE BUYER: ' + input.address);
     if (data.location) {
       var l = data.location;
       out.push('LOCATION: ' + [l.parish && 'parish ' + l.parish, l.ward && 'ward ' + l.ward, l.district, l.county, l.region].filter(Boolean).join(', ') + ' (' + l.lat.toFixed(5) + ', ' + l.lng.toFixed(5) + ')');
@@ -211,6 +214,8 @@
       out.push('');
       out.push('CRIME (public street-level data, within ' + cr.radiusM + ' m, ' + cr.from + ' to ' + cr.to + ', ' + cr.months + ' months): ' + cr.total + ' in total; burglary ' + cr.burglary + '; vehicle crime ' + cr.vehicle + '; burglary or vehicle crime within 150 m: ' + cr.near150);
       out.push('BY TYPE: ' + cr.byCategory.map(function (c) { return c.category + ' ' + c.count; }).join('; '));
+      var crl = cr.rate && Checks ? Checks.crimeRateLines(cr.rate) : null;
+      if (crl) out.push('CRIME RATE (crimes per 1,000 residents a year, not counting anti-social behaviour): ' + crl.head + ' ' + crl.rows.map(function (x) { return x[0] + ' ' + x[1] + (x[2] ? ' (' + x[2] + ')' : ''); }).join('; ') + '. ' + crl.note);
       if (cr.streets.length) out.push('STREETS WITH MOST CRIMES: ' + cr.streets.map(function (x) { return x.street + ' ' + x.count; }).join('; '));
     }
     if (data.schools) {
@@ -225,7 +230,8 @@
     if (data.broadband) {
       var bb = data.broadband;
       out.push('');
-      out.push('BROADBAND (predicted): ' + (bb.house ? 'at the house up to ' + bb.house.down + ' Mbit/s down and ' + bb.house.up + ' up (' + bb.house.tier + ')' : 'house not matched; in the postcode the best is ' + bb.postcodeBest + ' Mbit/s and the worst ' + bb.postcodeWorst));
+      if (bb.open && Checks) { var bbl = Checks.broadbandLines(bb); out.push('BROADBAND (share of homes in the postcode that can get each speed, ' + (bb.period || '') + '): ' + bbl.head + ' ' + bbl.lines.map(function (x) { return x[0] + ' ' + x[1]; }).join('; ')); }
+      else out.push('BROADBAND (predicted): ' + (bb.house ? 'at the house up to ' + bb.house.down + ' Mbit/s down and ' + bb.house.up + ' up (' + bb.house.tier + ')' : 'house not matched; in the postcode the best is ' + bb.postcodeBest + ' Mbit/s and the worst ' + bb.postcodeWorst));
     }
     if (data.mobile) {
       out.push('MOBILE COVERAGE (predicted' + (data.mobile.matched ? ', at the house' : ', for the postcode') + '): ' + Object.keys(data.mobile.operators).map(function (o) { var x = data.mobile.operators[o]; return o + ': ' + Object.keys(x).map(function (k) { return k + ' ' + x[k]; }).join(', '); }).join(' | '));
@@ -805,8 +811,15 @@
     return out;
   }
 
+  /** No web search key, and Gemini's own Google Search is not free for this key: a step to set up, not a failure. */
+  function noSearchKey(detail) {
+    var e = new Error('Not searched yet: add the free web search key in Settings (1,000 searches a month, no card), then run the check again.');
+    e.needsKey = true; e.detail = detail || '';
+    return e;
+  }
+
   /**
-   * opts: {searchKey, geminiKey, geminiModel, claudeKey, claudeModel}; ctx: {address, street, postcode, nation}.
+   * opts: {searchKey, geminiKey, geminiModel, claudeKey, claudeModel, skipGrounding}; ctx: {address, street, postcode, nation}.
    * The free web search key first; then Gemini's own Google Search (free only where Google still allows it); then Claude.
    */
   async function findAdvert(net, opts, ctx) {
@@ -814,13 +827,14 @@
     if (opts.searchKey) {
       try { out = await findAdvertTavily(net, opts, ctx); } catch (e) { first = e; }
     }
+    if (!out && !first && opts.skipGrounding && !opts.claudeKey) throw noSearchKey('Google Search refused for this Gemini key recently: not tried again');
     if (!out) {
       try {
         if (opts.geminiKey) out = await findAdvertGemini(net, opts.geminiKey, ctx, opts.geminiModel);
         else if (opts.claudeKey) out = await findAdvertClaude(net, opts.claudeKey, ctx, opts.claudeModel);
       } catch (e) {
         if (first) throw first;
-        if (opts.geminiKey && e.tried) throw new Error('Google\'s search is not free with this Gemini key. Add a free web search key in Settings (1,000 searches a month, no card) and the check will find the advert. (' + e.tried.join('; ') + ')');
+        if (opts.geminiKey && e.tried) throw noSearchKey(e.tried.join('; '));
         throw e;
       }
       if (!out && first) throw first;
@@ -845,7 +859,7 @@
     MODELS: MODELS, DEFAULT_MODEL: DEFAULT_MODEL, SECTIONS: SECTIONS, SYSTEM: SYSTEM, REPORT_TOOL: REPORT_TOOL,
     compactData: compactData, buildRequest: buildRequest, parseResponse: parseResponse, tidyReport: tidyReport, publicWords: publicWords,
     apiError: apiError, writeReport: writeReport, money: money,
-    findAdvert: findAdvert, findAdvertTavily: findAdvertTavily, searchQueries: searchQueries, guessAdverts: guessAdverts, isSearchKey: isSearchKey, tidyAdverts: tidyAdverts, searchRefusal: searchRefusal, jsonIn: jsonIn, advertPrompt: advertPrompt, siteOf: siteOf
+    findAdvert: findAdvert, noSearchKey: noSearchKey, findAdvertTavily: findAdvertTavily, searchQueries: searchQueries, guessAdverts: guessAdverts, isSearchKey: isSearchKey, tidyAdverts: tidyAdverts, searchRefusal: searchRefusal, jsonIn: jsonIn, advertPrompt: advertPrompt, siteOf: siteOf
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.AI = api;

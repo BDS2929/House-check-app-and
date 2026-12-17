@@ -797,8 +797,17 @@ test('a refused web search says why, model by model', async () => {
     [/gemini-2\.5-flash-lite:generateContent/, { status: 404, body: '{"error":{"code":404,"message":"no longer available"}}' }],
     [/gemini-3\.8-flash:generateContent/, { status: 429, body: '{"error":{"code":429,"message":"Quota exceeded for metric: generate_content_free_tier_requests, limit: 0, model: gemini-3.8-flash"}}' }]
   ]);
-  await assert.rejects(AI.findAdvert(net, { geminiKey: 'k', geminiModel: 'gemini-3.8-flash' }, { address: 'x' }),
-    /Add a free web search key in Settings[\s\S]*Gemini 2\.5 Flash: model not available to this key; .*Google Search not included in the free tier/);
+  await assert.rejects(AI.findAdvert(net, { geminiKey: 'k', geminiModel: 'gemini-3.8-flash' }, { address: 'x' }), (e) => {
+    assert.match(e.message, /^Not searched yet: add the free web search key in Settings/);
+    assert.equal(e.needsKey, true, 'a setup step, not a failure');
+    assert.match(e.detail, /Gemini 2\.5 Flash: model not available to this key; .*Google Search not included in the free tier/);
+    return true;
+  });
+  // a week after Google refused, it is not asked again
+  const calls = [];
+  const quiet = stubNet([[/./, (spec) => { calls.push(spec.url); return { status: 500, body: '' }; }]]);
+  await assert.rejects(AI.findAdvert(quiet, { geminiKey: 'k', skipGrounding: true }, { address: 'x' }), /Not searched yet/);
+  assert.equal(calls.length, 0);
 });
 
 
@@ -951,6 +960,97 @@ test('advert search: without an AI the street decides; a used-up or wrong key sa
   await assert.rejects(AI.findAdvert(stubNet([[/tavily/, { status: 432, body: '{"detail":{"error":"limit"}}' }]]), { searchKey: 'tvly-testkey0123456789' }, { address: 'x' }), /free web searches are used up/);
   await assert.rejects(AI.findAdvert(stubNet([[/tavily/, { status: 401, body: '{}' }]]), { searchKey: 'tvly-testkey0123456789' }, { address: 'x' }), /key was not accepted/);
   const refused = stubNet([[/generativelanguage/, { status: 404, body: '{"error":{"message":"models/x is not found"}}' }]]);
-  await assert.rejects(AI.findAdvert(refused, { geminiKey: 'AQ.test', geminiModel: 'gemini-3.5-flash' }, { address: 'x' }), /Add a free web search key in Settings/);
+  await assert.rejects(AI.findAdvert(refused, { geminiKey: 'AQ.test', geminiModel: 'gemini-3.5-flash' }, { address: 'x' }), /add the free web search key in Settings/);
   assert.ok(AI.isSearchKey('tvly-dev-abcdefghijk1234')); assert.ok(!AI.isSearchKey('AQ.abc'));
+});
+
+const PC_ANSWER = ok({ status: 200, result: { postcode: 'AB1 3FE', latitude: 51.8563, longitude: -1.3071, admin_district: 'Mid District', parish: 'Northfield', region: 'South East', pfa: 'Middle Valley', lsoa21: 'Mid District 001A', codes: { admin_district: 'E07000999', pfa: 'E23000099', lsoa21: 'E01099999' } } });
+
+test('the full address to confirm: matching homes first, flats told apart, every address when none matches', async () => {
+  const sale = (saon, paon, street) => ({ saon: saon ? { value: saon } : undefined, paon: { value: paon }, street: { value: street }, town: { value: 'MIDDLETON' }, postcode: { value: 'AB1 3FE' }, amount: { value: '300000' }, date: { value: '2020-01-01' }, category: { value: 'http://landregistry.data.gov.uk/def/ppi/standardPricePaidTransaction' } });
+  const net = stubNet([
+    [/api\.postcodes\.io/, PC_ANSWER],
+    [/landregistry/, ok({ results: { bindings: [sale('', 'THE WILLOWS, 4', 'ORCHARD WAY'), sale('', '4', 'ORCHARD WAY'), sale('', '6', 'ORCHARD WAY'), sale('FLAT 2', '10', 'ORCHARD WAY'), sale('FLAT 3', '10', 'ORCHARD WAY')] } })],
+    [/domestic\/search/, ok({ data: { assessments: [{ certificateNumber: '1', addressLine1: '14 Orchard Way', addressLine2: 'Middleton', postcode: 'AB1 3FE', registrationDate: '2024-01-01', currentEnergyEfficiencyBand: 'C' }] } })]
+  ]);
+  const r = await C.findAddresses(net, 'ab13fe', '4', { epcKey: 'token' });
+  assert.equal(r.postcode, 'AB1 3FE');
+  assert.ok(r.matches.length >= 1);
+  assert.ok(r.matches.every((x) => /\b4\b/.test(x.address) && !/14/.test(x.address)), r.matches.map((x) => x.address).join(' | '));
+  assert.ok(r.all.some((x) => x.address === '14 Orchard Way, Middleton' && x.from.includes('energy certificates')));
+  const flats = await C.findAddresses(net, 'AB1 3FE', '10');
+  assert.deepEqual(flats.matches.map((x) => x.address), ['Flat 2, 10 Orchard Way, Middleton', 'Flat 3, 10 Orchard Way, Middleton']);
+  assert.equal(flats.matches[0].flat, 'Flat 2');
+  assert.ok(C.matchesHouse('FLAT 2, 10 ORCHARD WAY', { number: '10', flat: 'Flat 2', street: 'Orchard Way' }));
+  assert.ok(!C.matchesHouse('FLAT 3, 10 ORCHARD WAY', { number: '10', flat: 'Flat 2', street: 'Orchard Way' }), 'the chosen flat only');
+  const none = await C.findAddresses(net, 'AB1 3FE', '99');
+  assert.equal(none.matches.length, 0); assert.equal(none.all.length, 4, 'every home to pick from, each once');
+  assert.deepEqual(r.matches.map((x) => x.address), ['The Willows, 4 Orchard Way, Middleton'], '"THE WILLOWS, 4" and "4" are one house');
+  assert.deepEqual(C.addressParts('Flat 2, 10 High Street, Town'), { flat: 'Flat 2', number: '10', name: '', street: 'High Street', town: 'Town' });
+});
+
+test('likely council tax band from the neighbourhood, shown as an estimate until the real band is known', async () => {
+  const net = stubNet([[/voa\/E07000999\.json/, ok({ year: '2026', lsoa: { E01099999: { house_semi: { C: 20, D: 70, E: 10 }, house_detached: { E: 30, F: 40 } } } })]]);
+  const loc = { districtCode: 'E07000999', lsoaCode: 'E01099999' };
+  const semi = await C.likelyBand(net, loc, 'Semi-Detached House');
+  assert.deepEqual([semi.band, semi.share, semi.type], ['D', 70, 'semi-detached houses']);
+  const any = await C.likelyBand(net, loc, '');
+  assert.equal(any.type, 'homes'); assert.equal(any.total, 170);
+  const t = { council: 'Mid District', year: '2026/27', bandD: 2250, bands: { C: 2000, D: 2250, E: 2750 } };
+  const v = C.councilTaxView({ nation: 'England', councilTax: t, councilTaxLikely: semi, location: {} }, {});
+  assert.equal(v.band, ''); assert.equal(v.likely.annual, 2250);
+  const l = C.councilTaxLines(v);
+  assert.equal(l.value, 'Likely band D: about £2,250 a year (estimate)');
+  assert.match(l.detail, /^70% of the semi-detached houses in this neighbourhood are band D \(C 20%, D 70%, E 10%\)/);
+  const seen = C.councilTaxView({ nation: 'England', councilTax: t, councilTaxLikely: semi, location: {} }, { bandSeen: { band: 'E' } });
+  assert.equal(seen.band, 'E'); assert.equal(seen.from, 'your screenshots'); assert.equal(seen.likely, null);
+});
+
+test('crime rate per 1,000 residents near the house against the district, police area and England and Wales', async () => {
+  const lat = 51.8563, lng = -1.3071;
+  const net = stubNet([
+    [/api\.postcodes\.io\/postcodes\?lon=-1\.3071&lat=51\.8563&radius=500&limit=100/, ok({ status: 200, result: [{ postcode: 'AB1 3FE', distance: 10 }, { postcode: 'AB1 3FF', distance: 200 }, { postcode: 'AB2 1AA', distance: 450 }] })],
+    [/pop\/AB1\.json/, ok({ AB13FE: 1200, AB13FF: 500 })], [/pop\/AB2\.json/, ok({ AB21AA: 300 })]
+  ]);
+  const res = await C.residentsWithin(net, lat, lng, 500);
+  assert.deepEqual(res, { people: 2000, postcodes: 3, radiusM: 500 });
+  // a dense street: 100 postcodes reached before 500 m, the distance shrinks to the 100th
+  const many = Array.from({ length: 100 }, (_, i) => ({ postcode: 'AB1 ' + (100 + i) + 'A'.slice(0, 0) + 'X', distance: i * 3 }));
+  const dense = await C.residentsWithin(stubNet([[/postcodes\?lon=/, ok({ result: many })], [/pop\//, ok({})]]), lat, lng, 500);
+  assert.equal(dense.radiusM, 297);
+  const cr = { total: 260, months: 12, radiusM: 500, byCategory: [{ slug: 'anti-social-behaviour', count: 60 }, { slug: 'burglary', count: 200 }], distances: Array.from({ length: 200 }, (_, i) => i * 2) };
+  const rates = { period: 'June 2026', englandWales: 84.6, pfa: { E23000099: { name: 'Middle Valley', rate: 70 } }, csp: { E22000001: { name: 'Mid District', rate: 60 } }, cspPeriod: 'March 2024' };
+  const r = C.crimeRateOf(cr, res, rates, { districtCode: 'E07000999', district: 'Mid District', pfaCode: 'E23000099', pfa: 'Middle Valley' });
+  assert.equal(r.local, 100, '200 crimes (anti-social behaviour left out) for 2,000 residents');
+  assert.equal(r.vsEnglandWales, 'above'); assert.equal(r.force.name, 'Middle Valley'); assert.equal(r.district.rate, 60);
+  const l = C.crimeRateLines(r);
+  assert.match(l.head, /^Crime near the house is above the England and Wales average and above the Middle Valley police area\./);
+  assert.deepEqual(l.rows.map((x) => x[1]), [100, 60, 70, 84.6]);
+  assert.match(l.rows[1][2], /year ending March 2024/);
+  const few = C.crimeRateOf(cr, { people: 120, postcodes: 1, radiusM: 500 }, rates, {});
+  const closer = C.crimeRateOf(cr, { people: 2000, postcodes: 100, radiusM: 199 }, rates, {});
+  assert.equal(closer.crimes, 100, 'only the crimes within the shrunk distance');
+  assert.equal(few.local, null); assert.match(C.crimeRateLines(few).head, /Too few people live within 500 m/);
+});
+
+test('broadband from open data: share of homes in the postcode for each speed', async () => {
+  const net = stubNet([[/broadband\/AB1\.json/, ok({ period: 'July 2026', fields: ['s', 'u100', 'u', 'g', 'no10', 'fwa'], pc: { AB13FE: [100, 96, 92, 92, 0, 0] } })]]);
+  const b = await C.broadbandOpen(net, 'AB1 3FE');
+  assert.equal(b.tier, 'Gigabit-capable (1,000 Mbit/s)'); assert.equal(b.share.superfast, 100);
+  const l = C.broadbandLines(b);
+  assert.match(l.head, /^Most homes in the postcode can get gigabit-capable/);
+  assert.deepEqual(l.lines[0], ['Gigabit-capable (1,000 Mbit/s)', '92%']);
+  assert.equal((await C.broadbandOpen(net, 'AB1 9ZZ')).found, false);
+  assert.equal(await C.broadbandOpen(stubNet([[/./, { status: 404, body: '' }]]), 'ZZ1 1ZZ'), null);
+});
+
+test('the buyer picks another certificate: it becomes the house\'s EPC, read in full', async () => {
+  const net = stubNet([[/certificate\?certificate_number=0300-2/, ok({ data: { certificate_number: '0300-2', current_energy_efficiency_band: 'b', current_energy_efficiency_rating: 82, habitable_room_count: 6, storey_count: 2, extensions_count: 1,
+    property_summary: [{ name: 'wall', description: 'Cavity wall, filled cavity', energy_efficiency_rating: 4 }, { name: 'roof', description: 'Pitched, 300 mm loft insulation', energy_efficiency_rating: 5 }, { name: 'main_heating', description: 'Air source heat pump', energy_efficiency_rating: 4 }] } })]]);
+  const epc = { latest: { address: '4 Orchard Way', certificate: '0300-1' }, house: [], ambiguous: 2, choices: [{ address: '4 Orchard Way', certificate: '0300-1', band: 'd', date: '2015-01-01' }, { address: 'The Willows, 4 Orchard Way', certificate: '0300-2', band: 'b', date: '2024-05-01' }] };
+  const e = await C.chooseEpc(net, 'token', epc, '0300-2');
+  assert.equal(e.latest.address, 'The Willows, 4 Orchard Way'); assert.equal(e.latest.band, 'B'); assert.equal(e.latest.chosen, true);
+  assert.equal(e.latest.rooms, '6'); assert.equal(e.latest.storeys, '2'); assert.equal(e.latest.extensions, '1');
+  assert.equal(e.latest.insulation[1].status, 'Insulated (300 mm in the loft)');
+  assert.equal(e.ambiguous, 0); assert.equal(e.choices.length, 2);
 });
