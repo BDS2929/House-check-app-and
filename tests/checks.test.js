@@ -339,9 +339,10 @@ test('the PDF adds what the app found, and works for a data-only check', () => {
   const pdf = (r) => Buffer.from(P.housePdf(r, { address: '4 Orchard Way', date: '14 Dec 2026' }, data), 'base64').toString('binary');
   const only = pdf(null);
   assert.ok(only.startsWith('%PDF-1.4') && only.includes('(No AI report yet)'));
-  for (const t of ['(What the app found)', '(AT A GLANCE)'.replace('AT A GLANCE', 'At a glance'), '(THIS HOUSE)', '(22/01903/F)', 'Littlebrook Bridge', 'Not checked: Historic landfill \\(error 500\\)', '(LAST SOLD)', '/URI (https://planning.example-council.gov.uk/Planning/Display/22/01903/F)']) assert.ok(only.includes(t), t);
+  for (const t of ['(Summary)', '(PRICE AND SALES)', '(See section', '/Dest [', '(THIS HOUSE)', '(22/01903/F)', 'Littlebrook Bridge', 'Not checked in this report: Historic landfill \\(error 500\\)', '/URI (https://planning.example-council.gov.uk/Planning/Display/22/01903/F)']) assert.ok(only.includes(t), t);
   const full = pdf(AI.tidyReport({ verdict: 'Looks good', headline: 'h', pros: [{ title: 'Big garden', detail: 'd' }] }));
-  assert.ok(full.includes('(Big garden)') && full.includes('(What the app found)'));
+  assert.ok(full.includes('(Big garden)') && full.includes('(1. Price and sales)') && !full.includes('What the app found'));
+  assert.equal((full.match(/\(\d+\. [A-Z][^)]*\) Tj/g) || []).length, 11, 'each topic once');
 });
 
 const JPEG_40x20 = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAoHBwgHBgoICAgLCgoLDhgQDg0NDh0VFhEYIx8lJCIfIiEmKzcvJik0KSEiMEExNDk7Pj4+JS5ESUM8SDc9Pjv/2wBDAQoLCw4NDhwQEBw7KCIoOzs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozv/wgARCAAUACgDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAL/xAAVAQEBAAAAAAAAAAAAAAAAAAAABf/aAAwDAQACEAMQAAABsSqYAAAAH//EABQQAQAAAAAAAAAAAAAAAAAAADD/2gAIAQEAAQUCf//EABQRAQAAAAAAAAAAAAAAAAAAACD/2gAIAQMBAT8BX//EABQRAQAAAAAAAAAAAAAAAAAAACD/2gAIAQIBAT8BX//EABQQAQAAAAAAAAAAAAAAAAAAADD/2gAIAQEABj8Cf//EABQQAQAAAAAAAAAAAAAAAAAAADD/2gAIAQEAAT8hf//aAAwDAQACAAMAAAAQAAAAAA//xAAUEQEAAAAAAAAAAAAAAAAAAAAg/9oACAEDAQE/EF//xAAUEQEAAAAAAAAAAAAAAAAAAAAg/9oACAECAQE/EF//xAAUEAEAAAAAAAAAAAAAAAAAAAAw/9oACAEBAAE/EH//2Q==';
@@ -472,7 +473,7 @@ test('EPC from the government register: found, matched, read, and shown', async 
   const data = { postcode: 'AB1 3ET', checkedAt: '2026-12-14T10:00:00Z', location: { lat: 51.85, lng: -1.3 }, steps: {}, epc: e };
   assert.match(AI.compactData(data, { house: { number: '4' }, postcode: 'AB1 3ET' }), /EPC FOR THIS HOUSE \(certificate 0300-0000-0000-0004, 2021-04-12\): rated C \(71\), potential B \(84\), total floor area 182 m2/);
   const pdf = Buffer.from(P.housePdf(null, { address: 'x', date: 'd' }, data), 'base64').toString('binary');
-  assert.ok(pdf.includes('(Energy performance \\(EPC\\))') && pdf.includes('(71 C)') && pdf.includes('(84 B)') && pdf.includes('(Cavity wall, as built, insulated \\(assumed\\))'));
+  assert.ok(pdf.includes('(3. Energy and construction)') && pdf.includes('(71 C)') && pdf.includes('(84 B)') && pdf.includes('(Cavity wall, as built, insulated \\(assumed\\))'));
   assert.ok(pdf.includes('/URI (https://find-energy-certificate.service.gov.uk/energy-certificate/0300-0000-0000-0004)'));
 });
 
@@ -702,9 +703,9 @@ test('the full check: street found, planning by coordinates, 5 years for the pos
   assert.match(pdf, /Restrictions on changes/);
   assert.match(pdf, /Permitted development rights removed/);
   assert.match(pdf, /What is good and what is not/i);
-  assert.match(pdf, /Crime within 500 m/);
-  assert.match(pdf, /Broadband and mobile/);
-  assert.match(pdf, /Running costs and insurance/);
+  assert.match(pdf, /\(8\. Crime\)/);
+  assert.match(pdf, /\(10\. Broadband and mobile\)/);
+  assert.match(pdf, /\(11\. Running costs\)/);
   assert.match(pdf, /Band F: \\243?3,250 a year|Band F: .3,250 a year/);
   const named = pdf.match(/.{0,60}(PlanIt|police\.uk|Ofcom Connected|planning\.data|report by Gemini).{0,60}/);
   assert.equal(named && named[0], null, 'no service names in the PDF body');
@@ -757,7 +758,7 @@ test('the four nations: each uses its own sources, and says where to check when 
   n.advert = { listings: [], pages: [], sales: [{ date: '2019-06', price: 245000, source: 'https://www.propertypal.com/x' }], by: 'x' };
   const pdf = Buffer.from(P.housePdf(null, { address: '1 X Street, Belfast', date: '17 Dec 2026', pictures: {} }, n), 'base64').toString('latin1');
   assert.match(pdf, /NOT AVAILABLE AS OPEN DATA IN NORTHERN IRELAND/i);
-  assert.match(pdf, /Past sale prices/);
+  assert.match(pdf, /PAST SALE PRICES/i);
   assert.match(pdf, /Not open data/);
 });
 
