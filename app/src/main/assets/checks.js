@@ -371,6 +371,48 @@
   var MAJOR_WORDS = /\b(\d{2,}|up to \d+|several|multiple)\s*(no\.?\s*)?(new\s+)?(dwellings|homes|houses|units|flats|apartments|plots|lodges|caravans)\b|residential development|housing development|quarry|mineral|aggregate|landfill|waste|recycling|solar (farm|park)|photovoltaic|ground[- ]mounted|battery (storage|energy)|energy storage|wind turbine|anaerobic|warehous|distribution|industrial|employment|business park|data cent|poultry|livestock|cattle|pig unit|intensive|lambing|agricultural building|rail|motorway|bypass|link road|new access road|school|hospital|care home|supermarket|retail park|hotel|caravan|traveller|gypsy|telecommunications|\bmast\b|pylon|overhead line|high voltage|substation|sewage|treatment works|airfield|runway|outline application/i;
   var MINOR_WORDS = /extension|loft|porch|dormer|conservatory|garage|outbuilding|garden room|annex|fell|prune|tree|hedge|works to|advertisement|signage|discharge of condition|non-material|listed building consent|internal alterations|replacement windows|fence|gates/i;
 
+  /**
+   * Signs that permitted development rights may be removed or limited at the house: a planning
+   * condition (in the house's own permissions, the estate's permission, or neighbours asking to vary
+   * it), an Article 4 direction. Each: { restriction, detail, source, certainty, url }.
+   */
+  var PD_WORDS = /permitted development|\bp\.?d\.? rights|remov\w* (of )?(the )?(pd|permitted)|article 4|class(es)? [a-h]\b(?![a-z])|part 1\b|schedule 2/i;
+  var CONDITION_WORDS = /(variation|vary|removal|remove|discharge|non[- ]?material amendment|section 73|s\.?73)\b[^.]{0,40}condition|condition\s*(no\.?\s*)?\d+/i;
+  function pdSignals(data) {
+    var pl = (data && data.planning) || {}, out = [], seen = {};
+    function add(x) { var k = x.restriction + '|' + (x.ref || ''); if (seen[k]) return; seen[k] = 1; out.push(x); }
+    function approved(a) { return /approv|grant|permit|allowed|lawful/i.test((a.decision || '') + ' ' + (a.state || '')) && !/refus|reject|withdraw/i.test(a.decision || ''); }
+    (pl.house || []).forEach(function (a) {
+      var d = a.description || '';
+      if (PD_WORDS.test(d)) add({ restriction: 'Permitted development may be limited at this house', detail: a.ref + ': ' + d, source: 'Planning record for the house', certainty: 'Likely', url: a.url, ref: a.ref });
+      else if (CONDITION_WORDS.test(d)) add({ restriction: 'A planning condition on this house was changed or discharged', detail: a.ref + ': ' + d + '. Read the condition: it may limit extensions, outbuildings or fences.', source: 'Planning record for the house', certainty: 'To check', url: a.url, ref: a.ref });
+    });
+    (pl.postcode || []).forEach(function (a) {
+      var d = a.description || '';
+      // neighbours asking to remove or vary a condition about permitted development: the estate likely has one
+      if (PD_WORDS.test(d) && CONDITION_WORDS.test(d)) add({ restriction: 'Neighbours applied to lift a condition on permitted development', detail: a.ref + ' (' + a.address + '): ' + d + '. Houses on the same estate usually carry the same condition.', source: 'Planning record in the postcode', certainty: 'Likely', url: a.url, ref: a.ref });
+      else if (PD_WORDS.test(d)) add({ restriction: 'A planning record in the postcode mentions permitted development', detail: a.ref + ' (' + a.address + '): ' + d, source: 'Planning record in the postcode', certainty: 'To check', url: a.url, ref: a.ref });
+    });
+    // a householder application for works that are normally permitted development: the right may have been removed
+    var normallyPd = /single[- ]storey rear|rear extension|outbuilding|garden (room|building)|summer ?house|loft conversion|dormer|porch|garage conversion|convert\w* (the )?garage|fence|wall|gate/i;
+    var asks = (pl.house || []).concat(pl.postcode || []).filter(function (a) { return /householder|full/i.test((a.sourceType || '') + ' ' + (a.type || '')) && normallyPd.test(a.description || '') && !PD_WORDS.test(a.description || ''); });
+    if (asks.length >= 2) add({ restriction: 'Neighbours needed planning permission for small works', detail: asks.slice(0, 4).map(function (a) { return a.ref + ': ' + a.description; }).join('; ') + '. Works like these are often permitted development; full applications for them can mean a condition or Article 4 direction removes that right.', source: 'Planning records', certainty: 'To check' });
+    // the estate's own permission
+    var house = (data && data.sales && data.sales.house) || [], newBuild = house.filter(function (s) { return s.newBuild; })[0];
+    (pl.estate || []).slice(0, 2).forEach(function (a) {
+      if (approved(a) || !a.decision) add({ restriction: 'The estate\'s permission may remove permitted development rights', detail: a.ref + ': ' + a.description + (newBuild ? '. The house was first sold new in ' + String(newBuild.date).slice(0, 4) + '.' : '') + ' Permissions for new estates often include a condition removing extensions, outbuildings or fences from permitted development: read its decision notice.', source: 'Planning record close by', certainty: newBuild ? 'Likely' : 'To check', url: a.url, ref: a.ref });
+    });
+    if (newBuild && !(pl.estate || []).length) add({ restriction: 'Built as a new home: check its permission for conditions', detail: 'First sold new in ' + String(newBuild.date).slice(0, 4) + '. The planning permission for the house or its estate may remove permitted development rights; the council\'s planning register has its decision notice.', source: 'Sale records', certainty: 'To check' });
+    // approved permissions for the house: their conditions are worth reading
+    var used = out.map(function (x) { return x.ref; });
+    var ok = (pl.house || []).filter(approved).filter(function (a) { return used.indexOf(a.ref) < 0; });
+    if (ok.length && !out.some(function (x) { return /this house/.test(x.source); })) add({ restriction: 'Conditions on the house\'s own permissions', detail: ok.slice(0, 5).map(function (a) { return a.ref + (a.decided ? ' (' + a.decided.slice(0, 4) + ')' : ''); }).join(', ') + ': a condition can remove permitted development rights. Read each decision notice.', source: 'Planning records for the house', certainty: 'To check', url: ok[0].url });
+    ((data && data.designations && data.designations.here) || []).forEach(function (x) {
+      if (/article 4/i.test(x.label)) add({ restriction: 'Article 4 direction: some permitted development removed', detail: (x.name || '') + ' Check which classes of works it covers with the council.', source: 'Public planning data', certainty: 'Confirmed' });
+    });
+    return out;
+  }
+
   function isMajor(a) {
     if (/^(large|medium)$/i.test(a.size || '')) return true;
     if (/householder|tree|advert/i.test(a.sourceType || '')) return false;
@@ -1004,29 +1046,40 @@
   async function crime(net, lat, lng, pause) {
     var dates = parseJson(await net({ url: 'https://data.police.uk/api/crimes-street-dates', timeout: 30 }), 'Police data');
     var months = dates.map(function (d) { return d.date; }).sort().reverse().slice(0, 12);
-    var poly = polygonAround(lat, lng, 500, 12), cats = {}, perMonth = [], streets = {}, total = 0, failed = 0, closest = [];
+    var poly = polygonAround(lat, lng, 500, 12), cats = {}, perMonth = [], streets = {}, total = 0, failed = 0, closest = [], list = [];
     for (var i = 0; i < months.length; i++) {
       try {
-        var arr = parseJson(await net({ url: 'https://data.police.uk/api/crimes-street/all-crime?poly=' + poly + '&date=' + months[i], timeout: 40 }), 'Police data');
+        // the police data allows a few requests a second: a refusal (429) waits and tries again
+        var res = null;
+        for (var t = 0; t < 4; t++) {
+          res = await net({ url: 'https://data.police.uk/api/crimes-street/all-crime?poly=' + poly + '&date=' + months[i], timeout: 40 });
+          if (res.status !== 429) break;
+          if (pause) await pause(1500 * (t + 1));
+        }
+        var arr = parseJson(res, 'Police data');
         perMonth.push({ month: months[i], count: arr.length });
         arr.forEach(function (c) {
           total++;
           cats[c.category] = (cats[c.category] || 0) + 1;
           var st = c.location && c.location.street && c.location.street.name;
           if (st) streets[st] = (streets[st] || 0) + 1;
-          if (c.location && (c.category === 'burglary' || c.category === 'vehicle-crime')) {
-            var d = distanceM(lat, lng, parseFloat(c.location.latitude), parseFloat(c.location.longitude));
-            if (d <= 150) closest.push(c.category);
-          }
+          var d = c.location ? distanceM(lat, lng, parseFloat(c.location.latitude), parseFloat(c.location.longitude)) : null;
+          if (d != null && d <= 150 && (c.category === 'burglary' || c.category === 'vehicle-crime')) closest.push(c.category);
+          // every crime: when, what, where (the nearest public point to it) and what happened next
+          var oc = c.outcome_status;
+          list.push({ month: c.month || months[i], type: CRIME[c.category] || c.category, slug: c.category, street: String(st || '').replace(/^on or near\s+/i, ''),
+            distanceM: d == null ? null : Math.round(d), outcome: oc && oc.category ? oc.category : (c.category === 'anti-social-behaviour' ? '' : 'No outcome recorded yet'), outcomeMonth: oc && oc.date ? oc.date : '' });
         });
       } catch (e) { failed++; }
-      if (pause) await pause(120);
+      if (pause) await pause(250);
     }
     if (failed === months.length) throw new Error('the crime records did not answer');
+    list.sort(function (a, b) { return (a.distanceM == null ? 1e9 : a.distanceM) - (b.distanceM == null ? 1e9 : b.distanceM) || b.month.localeCompare(a.month); });
     var byCategory = Object.keys(cats).map(function (k) { return { category: CRIME[k] || k, slug: k, count: cats[k] }; }).sort(function (a, b) { return b.count - a.count; });
     return {
       radiusM: 500, from: perMonth[perMonth.length - 1].month, to: perMonth[0].month, months: perMonth.length, total: total, perMonth: perMonth.slice().reverse(),
       byCategory: byCategory, burglary: cats['burglary'] || 0, vehicle: cats['vehicle-crime'] || 0, near150: closest.length,
+      list: list, monthsMissing: failed,
       streets: Object.keys(streets).sort(function (a, b) { return streets[b] - streets[a]; }).slice(0, 5).map(function (k) { return { street: k, count: streets[k] }; }),
       url: 'https://www.police.uk/pu/your-area/'
     };
@@ -1391,18 +1444,24 @@
       g.postcodeAll = g.postcode.length;
       g.postcode = g.postcode.filter(function (a) { return (a.received || '') >= since; });
       g.postcodeSince = since;
-      var nearMajor = g.nearby.filter(isMajor);
+      // larger developments: the last 7 years only
+      var majorSince = iso(yearsAgo(7, now));
+      // homes built as an estate: the estate's own permission (any age, close by) is where conditions on the houses are set
+      g.estate = g.nearby.filter(function (a) { return isMajor(a) && /dwelling|homes|houses|residential|units/i.test(a.description) && (a.distanceM == null || a.distanceM <= 350); })
+        .sort(function (a, b) { return (a.distanceM || 0) - (b.distanceM || 0); }).slice(0, 5);
+      var nearMajor = g.nearby.filter(isMajor).filter(function (a) { return (a.received || a.decided || '') >= majorSince; });
       delete g.nearby;
       await pause(800);
       var seenRefs = {};
       g.house.concat(g.postcode).forEach(function (a) { seenRefs[a.ref] = 1; });
       try {
-        var big = await planitSearch(net, Object.assign({ krad: '2', start_date: iso(yearsAgo(8, now)), pg_sz: '100', compress: '1' }, where), 5, pause);
-        // larger schemes: within 2 km in the last 8 years, and any age close by (a new estate's own permission)
-        g.major = nearMajor.concat(big.apps.filter(isMajor)).filter(function (a) { if (seenRefs[a.ref]) return false; seenRefs[a.ref] = 1; return true; })
+        var big = await planitSearch(net, Object.assign({ krad: '2', start_date: majorSince, pg_sz: '100', compress: '1' }, where), 5, pause);
+        // larger schemes: within 2 km in the last 7 years
+        g.major = nearMajor.concat(big.apps.filter(isMajor).filter(function (a) { return (a.received || a.decided || '') >= majorSince; })).filter(function (a) { if (seenRefs[a.ref]) return false; seenRefs[a.ref] = 1; return true; })
           .sort(function (a, b) { return (a.distanceM || 0) - (b.distanceM || 0); }).slice(0, 30);
         g.majorChecked = big.apps.length;
       } catch (e) { g.major = nearMajor.slice(0, 30); g.majorError = String(e.message || e); }
+      g.majorSince = majorSince;
       g.council = (near.apps[0] && near.apps[0].council) || '';
       g.register = registerOf(near.apps);
       note('planning', 'ok', g.house.length + ' for this house, ' + g.postcode.length + ' elsewhere in the postcode since ' + since.slice(0, 4) + ', ' + (g.major || []).length + ' larger developments');
@@ -1475,7 +1534,7 @@
     links: links, runAll: runAll, lookupPostcode: lookupPostcode, UA_NOTE: UA_NOTE, titleCase: titleCase, isMajor: isMajor,
     epcRecords: epcRecords, cleanEpc: cleanEpc, epcLookup: epcLookup, bandOf: bandOf, epcBreakdown: epcBreakdown, ratingWord: ratingWord,
     googleSearch: googleSearch, registerOf: registerOf,
-    parseHouse: parseHouse, streetFrom: streetFrom, pickStreet: pickStreet, broadbandSummary: broadbandSummary, mobileSummary: mobileSummary,
+    parseHouse: parseHouse, pdSignals: pdSignals, streetFrom: streetFrom, pickStreet: pickStreet, broadbandSummary: broadbandSummary, mobileSummary: mobileSummary,
     polygonAround: polygonAround, crime: crime, schools: schools, schoolCells: schoolCells, insuranceFactors: insuranceFactors, INSURANCE_AVERAGE: INSURANCE_AVERAGE,
     NATIONS: NATIONS, ELSEWHERE: ELSEWHERE, nationOf: nationOf, floodSources: floodSources, NRW: NRW, SEPA: SEPA, mapUrl: mapUrl, landfillWales: landfillWales, floodSource: floodSource,
     merc: merc, tileBox: tileBox, staticBox: staticBox, unmerc: unmerc, wmsBox: wmsBox, legendUrl: legendUrl

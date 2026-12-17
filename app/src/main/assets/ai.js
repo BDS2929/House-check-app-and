@@ -18,7 +18,7 @@
   var DEFAULT_MODEL = MODELS[0].id;
 
   var GEMINI_MODELS = [
-    { id: 'gemini-3.8-flash', name: 'Gemini 3.8 Flash', note: 'Recommended: free tier, reads screenshots well' },
+    { id: 'gemini-3.5-flash', name: 'Gemini 3.5 Flash', note: 'Recommended: free tier, the extended analysis' },
     { id: 'gemini-3.5-flash-lite', name: 'Gemini 3.5 Flash-Lite', note: 'Free tier, quicker, less detail' }
   ];
   var DEFAULT_GEMINI = GEMINI_MODELS[0].id;
@@ -63,7 +63,7 @@
     '7. Flood risk. Use the public flood maps in the data, not commercial postcode ratings. Report rivers and sea and surface water separately: the band at the house, and how close the nearest mapped flood area is. Flood Zone 1 homes can still suffer surface water or sewer flooding and flooded access roads; say whether the surroundings suggest that. Mention flood warning areas nearby. Note that homes built from 2009 are not covered by Flood Re, so insurance can cost more.',
     '8. Ground and environment. Historic landfill within 1 km (distance and what it means; under about 250 m is worth asking the environmental search about). Past land use clues (quarries, gravel pits, industry, farms). Radon and ground stability are not checked by the app: say which checks the solicitor\'s searches and the surveyor should cover. Main roads, railways, airfields, pylons, sewage works or farms if the data or screenshots show them.',
     '9. Designations. Conservation area, listed building, Article 4 direction, tree preservation orders, green belt, National Landscape, and what each means for alterations, solar panels, windows and trees. If none apply, say so in one line. An empty result does not prove there are none; coverage varies by council.',
-    '10. Crime. From the public crime data: the total within 500 m over the months given, the main types, burglary and vehicle crime, and whether crimes cluster on particular streets. Facts only; do not call an area safe or unsafe.',
+    '10. Crime. From the public crime data: the total within 500 m over the months given, the main types, burglary and vehicle crime, the nearest crimes and their outcomes, and whether crimes cluster on particular streets. Facts only; do not call an area safe or unsafe.',
     '11. Schools. The nearest primary and secondary schools with distance, type, ages and Ofsted grade and date. Catchment areas are set by the council and change each year: say that the council\'s admissions team or the school\'s last allocation distance must be checked.',
     '12. Broadband and mobile. The predicted best broadband (download and upload) at the house or in the postcode, and indoor 4G and outdoor 5G by network.',
     '13. Running costs and insurance. Council tax band and the yearly charge (the data gives the council\'s charge for each band; say where the band came from and that it should be confirmed on the official band search), EPC running costs, heating fuel. Insurance: no quote is possible; give the national average from the data and the factors for this house that push the price up or down.',
@@ -167,7 +167,7 @@
       out.push('OTHER APPLICATIONS IN THE SAME POSTCODE SINCE ' + (p.postcodeSince || '') + ':');
       if (!p.postcode.length) out.push('none');
       p.postcode.forEach(function (a) { out.push(row(a) + ' | address: ' + cut(a.address, 120)); });
-      out.push('LARGER DEVELOPMENTS: any age within about 350 m, and within 2 km in the last 8 years (new homes, farms, quarries, industry, roads, masts; distance | size | ref | address | received | outcome | description):');
+      out.push('LARGER DEVELOPMENTS within 2 km in the last 7 years (new homes, farms, quarries, industry, roads, masts; distance | size | ref | address | received | outcome | description):');
       if (!(p.major || []).length) out.push(p.majorError ? 'not available: ' + p.majorError : 'none found');
       (p.major || []).slice(0, 50).forEach(function (a) { out.push(line([a.distanceM != null ? a.distanceM + ' m' : '', a.size, a.ref, cut(a.address, 90), a.received, [a.state, a.decision].filter(Boolean).join(' / '), cut(a.description, 220)])); });
       if (p.council) out.push('Council: ' + p.council);
@@ -206,12 +206,17 @@
       d.near.forEach(function (e) { out.push(dl(e)); });
     } else out.push('DESIGNATIONS: not available (check failed)');
 
+    if (Checks && Checks.pdSignals) {
+      var pds = Checks.pdSignals(data);
+      if (pds.length) out.push('PERMITTED DEVELOPMENT SIGNALS (found by the app in the planning records; put each relevant one in the restrictions list and say what to read): ' + pds.map(function (x) { return x.certainty + ': ' + x.restriction + ' - ' + x.detail; }).join(' | '));
+    }
     if (data.crime) {
       var cr = data.crime;
       out.push('');
       out.push('CRIME (public street-level data, within ' + cr.radiusM + ' m, ' + cr.from + ' to ' + cr.to + ', ' + cr.months + ' months): ' + cr.total + ' in total; burglary ' + cr.burglary + '; vehicle crime ' + cr.vehicle + '; burglary or vehicle crime within 150 m: ' + cr.near150);
       out.push('BY TYPE: ' + cr.byCategory.map(function (c) { return c.category + ' ' + c.count; }).join('; '));
       if (cr.streets.length) out.push('STREETS WITH MOST CRIMES: ' + cr.streets.map(function (x) { return x.street + ' ' + x.count; }).join('; '));
+      if ((cr.list || []).length) out.push('NEAREST CRIMES (month, type, nearest public point, distance, outcome): ' + cr.list.slice(0, 25).map(function (x) { return [x.month, x.type, x.street, x.distanceM != null ? x.distanceM + ' m' : '', x.outcome].filter(Boolean).join(', '); }).join('; '));
     }
     if (data.schools) {
       var sc = data.schools, sl = function (o) { return line([o.name, o.distanceM + ' m', o.phase, o.type, o.ages, o.gender !== 'Mixed' ? o.gender : '', o.religion, o.admissions === 'Selective' ? 'selective' : '', o.pupils && o.capacity ? o.pupils + ' pupils / ' + o.capacity + ' places' : '', (o.inspector || 'Ofsted') + ': ' + (o.ofsted || 'no grade in the data') + (o.ofstedDate ? ' (' + o.ofstedDate + ')' : '')]); };
@@ -451,21 +456,34 @@
       else if (c.type === 'image') parts.push({ inlineData: { mimeType: c.source.media_type, data: c.source.data } });
     });
     var last = parts[parts.length - 1];
-    last.text = 'Now write the assessment as JSON that follows the report form exactly. Pros and cons first, most important first.';
+    last.text = 'Now write the assessment as JSON that follows the report form exactly. Pros and cons first, most important first.\n\n' + EXTENDED;
     var schema = REPORT_TOOL.input_schema;
     if (variant === 'plain') last.text += '\n\nThe report form (JSON Schema):\n' + JSON.stringify(schema);
-    var gen = { maxOutputTokens: 32768, temperature: 0.4 };
+    var gen = { maxOutputTokens: 65536, temperature: 0.4 };
     if (variant === 'format') gen.responseFormat = { text: { mimeType: 'application/json', schema: schema } };
     else if (variant === 'json') { gen.responseMimeType = 'application/json'; gen.responseJsonSchema = schema; }
     else gen.responseMimeType = 'application/json';
     // Summaries of Gemini's thinking are streamed too, so the app can show progress while it thinks
-    if (thoughts) gen.thinkingConfig = { includeThoughts: true };
+    if (thoughts) gen.thinkingConfig = { includeThoughts: true, thinkingLevel: 'high' };
     return {
       systemInstruction: { parts: [{ text: SYSTEM.replace('- Fill in the report form completely by calling submit_report once.', '- Answer only with the completed report form as JSON.') }] },
       contents: [{ role: 'user', parts: parts }],
       generationConfig: gen
     };
   }
+
+  /** The extended analysis asked of Gemini: deeper, every point backed by a figure from the data. */
+  var EXTENDED = [
+    'EXTENDED ANALYSIS: go further than a summary.',
+    '- Work through every item of data and every screenshot; do not skip a section because it looks routine.',
+    '- Give at least 8 pros and 8 cons where the evidence supports them, each with the figure, date, distance or reference it rests on.',
+    '- Compare the house with the sales nearby: price per square metre where the floor area is known, how its price moved against the postcode, and what that says about the asking price.',
+    '- Planning: for each application at the house and in the postcode, say what it shows about what the council allows; read every permitted development signal and say exactly which works may need permission.',
+    '- Crime: describe the pattern (types, months, the nearest streets, outcomes), not only the totals.',
+    '- Flood, ground, designations, schools, broadband, running costs: say what each means day to day and in money where possible.',
+    '- In each section, add findings that a careful buyer would only notice by joining two pieces of data together.',
+    '- Give at least 8 questions each for the agent, the solicitor and the surveyor, specific to this house.'
+  ].join('\n');
 
   /** Gemini's answer → {report, usage, model}; throws with a plain message if unusable. */
   function parseGeminiResponse(j) {
@@ -499,14 +517,15 @@
 
   /** True when a 400 is about the request's shape (an unknown field), so another shape may work. */
   function shapeProblem(status, body) {
-    return status === 400 && /Unknown name|Invalid JSON payload|Cannot find field|responseFormat|responseJsonSchema|schema|thinking|thought/i.test(String(body || ''));
+    return status === 400 && /Unknown name|Invalid JSON payload|Invalid value at|Cannot find field|response_?format|responseJsonSchema|schema|thinking|thought/i.test(String(body || ''));
   }
 
   async function writeReportGemini(net, apiKey, data, input, model, wait, onProgress) {
     if (!apiKey) throw new Error('Add your Gemini API key in Settings first.');
     wait = wait || function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
     // Request shapes, newest first; if Gemini does not know a field, the next shape leaves it out
-    var variants = [{ f: 'format', t: true }, { f: 'json', t: true }, { f: 'json', t: false }, { f: 'plain', t: false }], busyRetried = false;
+    // the form Gemini accepts today first (responseFormat is refused: "Invalid value at generation_config.response_format")
+    var variants = [{ f: 'json', t: true }, { f: 'format', t: true }, { f: 'json', t: false }, { f: 'plain', t: false }], busyRetried = false;
     for (var i = 0; i < variants.length; i++) {
       var res = await net({
         url: 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model || DEFAULT_GEMINI) + ':streamGenerateContent?alt=sse',
@@ -533,7 +552,7 @@
   }
 
   /** Roughly how many bytes a finished streamed report takes, to turn bytes received into a share. */
-  var EXPECTED_BYTES = { gemini: 26000, claude: 52000 };
+  var EXPECTED_BYTES = { gemini: 45000, claude: 52000 };
 
   /**
    * Share (0 to 0.99) of the AI step done. Before the report starts: a slow creep with time that

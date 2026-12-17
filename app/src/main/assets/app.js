@@ -131,12 +131,14 @@
 
   function provider() { return getPref('provider') === 'claude' ? 'claude' : 'gemini'; }
   function aiKey() { return provider() === 'claude' ? getPref('apiKey') : getPref('geminiKey'); }
-  function aiModel() { return provider() === 'claude' ? (getPref('model') || AI.DEFAULT_MODEL) : (getPref('geminiModel') || AI.DEFAULT_GEMINI); }
+  /** The Gemini model: one no longer offered (3.8) falls back to the default (3.5 Flash). */
+  function geminiModel() { var m = getPref('geminiModel'); return AI.GEMINI_MODELS.some(function (x) { return x.id === m; }) ? m : AI.DEFAULT_GEMINI; }
+  function aiModel() { return provider() === 'claude' ? (getPref('model') || AI.DEFAULT_MODEL) : geminiModel(); }
   function aiName() { return provider() === 'claude' ? 'Claude' : 'Gemini'; }
   /** The free web search key, plus the AI that reads its results (or searches itself when there is no search key). */
   function advertSearchOpts() {
     var t = getPref('searchKey'), g = getPref('geminiKey'), c = getPref('apiKey'), o = t ? { searchKey: t } : {};
-    if (g) Object.assign(o, { geminiKey: g, geminiModel: getPref('geminiModel') || AI.DEFAULT_GEMINI });
+    if (g) Object.assign(o, { geminiKey: g, geminiModel: geminiModel() });
     else if (c && provider() === 'claude') Object.assign(o, { claudeKey: c, claudeModel: 'claude-haiku-5-5' });
     return o.searchKey || o.geminiKey || o.claudeKey ? o : null;
   }
@@ -601,7 +603,8 @@
         }) + '</table>' : '';
         return '<details class="sec"><summary><span class="ttl">' + esc(s.title) + '</span><span class="chip ' + chipClass(s.rating) + '">' + esc(s.rating) + '</span></summary><div class="body"><p>' + esc(s.summary) + '</p>' +
           (s.findings.length ? '<ul class="find">' + list(s.findings, function (f) { return '<li>' + esc(f.text) + (f.source ? ' <span class="src">(' + esc(f.source) + ')</span>' : '') + '</li>'; }) + '</ul>' : '') + rooms +
-          (s.title === 'Layout and floor plan' ? shotsHtml(pics.floorplan, 'Floor plan') : s.title === 'Energy and construction' ? shotsHtml(pics.epc, 'EPC') : '') + '</div></details>';
+          (s.title === 'Layout and floor plan' ? shotsHtml(pics.floorplan, 'Floor plan') : s.title === 'Energy and construction' ? shotsHtml(pics.epc, 'EPC') : '') +
+          (s.title === 'Crime' && d && d.crime ? '<h3>The figures</h3>' + crimeHtml(d.crime) : '') + '</div></details>';
       });
       var q = r.questions;
       [['Questions for the agent or seller', q.agent], ['Questions for your solicitor', q.solicitor], ['Questions for your surveyor', q.surveyor]].forEach(function (g) {
@@ -966,7 +969,7 @@
       h += '<h3>Planning: this house (all years)</h3>' + (pl.house.length ? list(pl.house, app) : '<p class="small muted">None matched in the public planning records. Older records may be missing: check the council\'s register.</p>');
       h += '<h3>Planning: rest of the postcode' + (pl.postcodeSince ? ' since ' + esc(niceDate(pl.postcodeSince)) : '') + '</h3>' + (pl.postcode.length ? list(pl.postcode, app) : '<p class="small muted">None.</p>');
       if (pl.nearby && pl.nearby.length) h += '<h3>Planning: neighbours within 250 m</h3>' + list(pl.nearby.slice(0, 25), app);
-      h += '<h3>Larger developments (any age close by; 2 km, 8 years)</h3>' + ((pl.major || []).length ? list(pl.major.slice(0, 25), app) : '<p class="small muted">' + (pl.majorError ? 'Not available.' : 'None found.') + '</p>');
+      h += '<h3>Larger developments (within 2 km, last 7 years)</h3>' + ((pl.major || []).length ? list(pl.major.slice(0, 25), app) : '<p class="small muted">' + (pl.majorError ? 'Not available.' : 'None found.') + '</p>');
     }
 
     if (d.epc) h += epcHtml(d.epc);
@@ -1056,7 +1059,9 @@
     ((d.designations && d.designations.here) || []).forEach(function (x) {
       if (/article 4|conservation|listed|tree|green belt|national landscape|aonb|national park/i.test(x.label)) out.push({ restriction: x.label + (x.name ? ': ' + x.name : ''), detail: '', source: 'Public planning data', certainty: 'Confirmed' });
     });
-    var re = /permitted development|remov\w* (of )?(pd|permitted)|class [a-e]\b|article 4|open[- ]plan|restrict\w*|no (fence|wall|extension)|condition \d+.*(fence|wall|extension|garage|enclos)/i;
+    // permitted development: conditions in the house's, the estate's and neighbours' permissions; Article 4
+    Checks.pdSignals(d).forEach(function (x) { out.push(x); });
+    var re = /open[- ]plan|no (fence|wall|extension)/i;
     ((d.planning && d.planning.house) || []).concat((d.planning && d.planning.postcode) || []).forEach(function (a) {
       if (re.test(a.description)) out.push({ restriction: 'Planning record mentions a restriction', detail: a.ref + ': ' + a.description, source: 'Planning record', certainty: 'To check', url: a.url });
     });
@@ -1081,6 +1086,24 @@
     'Northern Ireland': 'Public schools data (the open list dates from 2016: check Schools Plus for changes)'
   };
 
+  /** The crime figures and every crime recorded near the house. */
+  function crimeHtml(cr) {
+    var h = '<p class="small">' + cr.total + ' crimes recorded within ' + cr.radiusM + ' m from ' + esc(niceMonth(cr.from)) + ' to ' + esc(niceMonth(cr.to)) + ' (' + cr.months + ' months). Burglary or vehicle crime within 150 m: ' + cr.near150 + '.</p>' +
+      '<table class="t"><tr><th>Type</th><th class="n">Count</th></tr>' + cr.byCategory.map(function (c) { return '<tr><td>' + esc(c.category) + '</td><td class="n">' + c.count + '</td></tr>'; }).join('') + '</table>' +
+      (cr.streets.length ? '<p class="small">Most often recorded on: ' + esc(cr.streets.map(function (x) { return x.street + ' (' + x.count + ')'; }).join(', ')) + '.</p>' : '');
+    if ((cr.list || []).length) {
+      h += '<details style="margin-top:8px"><summary class="small"><b>Every crime (' + cr.list.length + '), nearest first</b></summary><table class="t" style="margin-top:6px"><tr><th>Month</th><th>Type</th><th>Where</th><th>Outcome</th></tr>' +
+        cr.list.map(function (x) {
+          return '<tr><td>' + esc(niceMonth(x.month)) + '</td><td>' + esc(x.type) + '</td><td>' + esc(x.street || 'Not given') + (x.distanceM != null ? '<div class="src">' + x.distanceM + ' m away</div>' : '') + '</td><td>' + esc(x.outcome || '') + (x.outcomeMonth ? '<div class="src">' + esc(niceMonth(x.outcomeMonth)) + '</div>' : '') + '</td></tr>';
+        }).join('') + '</table></details>';
+    }
+    return h + '<p class="src">Public police data. Each crime is placed at the nearest public point (a street or landmark) to protect privacy, so the street and distance are approximate. <a href="' + esc(cr.url) + '">Crime map</a></p>';
+  }
+  function niceMonth(m) {
+    var x = /^(\d{4})-(\d{2})/.exec(m || '');
+    return x ? ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][+x[2] - 1] + ' ' + x[1] : (m || '');
+  }
+
   /** Schools, crime, broadband and mobile, running costs and insurance. */
   function localCards(saved) {
     var d = saved.data || {}, h = '';
@@ -1097,13 +1120,9 @@
       body += '<p class="small">Catchment areas are set by the council and change every year: check the council\'s admissions pages for each school\'s last allocation distance. <a href="' + esc(sc.admissionsUrl) + '">How school places are given</a>.</p><p class="src">' + esc(SCHOOL_SOURCE[d.nation] || SCHOOL_SOURCE.England) + (sc.built ? ' (' + esc(sc.built) + ')' : '') + '. Distances are in a straight line.</p>';
       h += sec('Schools', (sc.primary.length + sc.secondary.length) + ' nearby', body);
     } else if (d.steps && d.steps.schools && d.steps.schools.state === 'fail') h += sec('Schools', 'not checked', '<p class="small muted">' + esc(d.steps.schools.text) + '</p>');
-    if (d.crime) {
-      var cr = d.crime;
-      h += sec('Crime', cr.total + ' in a year', '<p class="small">' + cr.total + ' crimes recorded within ' + cr.radiusM + ' m from ' + esc(cr.from) + ' to ' + esc(cr.to) + ' (' + cr.months + ' months). Burglary or vehicle crime within 150 m: ' + cr.near150 + '.</p>' +
-        '<table class="t">' + cr.byCategory.map(function (c) { return '<tr><td>' + esc(c.category) + '</td><td class="n">' + c.count + '</td></tr>'; }).join('') + '</table>' +
-        (cr.streets.length ? '<p class="small">Most often recorded on: ' + esc(cr.streets.map(function (x) { return x.street + ' (' + x.count + ')'; }).join(', ')) + '.</p>' : '') +
-        '<p class="src">Public crime data. Locations are approximate (snapped to nearby points). <a href="' + esc(cr.url) + '">Crime map</a></p>');
-    }
+    // crime: inside the report's own Crime section when there is one, so it appears once
+    var crimeInReport = saved.report && (saved.report.sections || []).some(function (s) { return s.title === 'Crime'; });
+    if (d.crime && !crimeInReport) h += sec('Crime', d.crime.total + ' in a year', crimeHtml(d.crime));
     if (d.broadband || d.mobile) {
       var body2 = '';
       if (d.broadband) {

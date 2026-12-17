@@ -296,7 +296,7 @@ test('Gemini gets the same method, data and screenshots', () => {
 });
 
 test('Gemini answers are read, including fenced JSON, and limits explained', () => {
-  const r = AI.parseGeminiResponse({ modelVersion: 'gemini-3.8-flash', usageMetadata: { promptTokenCount: 9000, candidatesTokenCount: 3000, thoughtsTokenCount: 500 },
+  const r = AI.parseGeminiResponse({ modelVersion: 'gemini-3.5-flash', usageMetadata: { promptTokenCount: 9000, candidatesTokenCount: 3000, thoughtsTokenCount: 500 },
     candidates: [{ finishReason: 'STOP', content: { parts: [{ text: 'thinking…', thought: true }, { text: '```json\n{"verdict":"Proceed with caution","headline":"h","pros":[{"title":"a","detail":"b"}]}\n```' }] } }] });
   assert.equal(r.report.verdict, 'Proceed with caution');
   assert.equal(r.report.pros.length, 1);
@@ -306,7 +306,7 @@ test('Gemini answers are read, including fenced JSON, and limits explained', () 
   assert.match(AI.geminiError(429, '{"error":{"code":429,"status":"RESOURCE_EXHAUSTED","message":"Quota exceeded"}}'), /free Gemini limit is used up/);
   assert.match(AI.geminiError(400, '{"error":{"code":400,"status":"INVALID_ARGUMENT","message":"API key not valid. Please pass a valid API key."}}'), /Gemini API key was not accepted/);
   assert.match(AI.geminiError(401, '{"error":{"code":401,"status":"UNAUTHENTICATED","message":"Request had invalid authentication credentials."}}'), /did not accept this Gemini key/);
-  assert.equal(AI.modelName('gemini-3.8-flash'), 'Gemini 3.8 Flash');
+  assert.equal(AI.modelName('gemini-3.5-flash'), 'Gemini 3.5 Flash');
   assert.equal(AI.modelName('claude-sonnet-5-5'), 'Claude Sonnet 5.5');
 });
 
@@ -316,15 +316,15 @@ test('Gemini: tries another request shape if the first is not recognised', async
     const body = JSON.parse(spec.body);
     seen.push(Object.keys(body.generationConfig).join(','));
     assert.equal(spec.headers['x-goog-api-key'], 'AIzaTEST');
-    assert.match(spec.url, /\/v1beta\/models\/gemini-3\.8-flash:streamGenerateContent\?alt=sse$/);
+    assert.match(spec.url, /\/v1beta\/models\/gemini-3\.5-flash:streamGenerateContent\?alt=sse$/);
     assert.equal(spec.stream, true);
     if (body.generationConfig.responseFormat) return { status: 400, body: '{"error":{"code":400,"message":"Invalid JSON payload received. Unknown name \\"responseFormat\\" at \'generation_config\': Cannot find field.","status":"INVALID_ARGUMENT"}}' };
     return ok({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: '{"verdict":"Looks good"}' }] } }] });
   };
   const r = await AI.writeReportWith(net, { provider: 'gemini', key: 'AIzaTEST' }, GEM_DATA, GEM_INPUT, async () => {});
   assert.equal(r.report.verdict, 'Looks good');
-  assert.equal(r.model, 'gemini-3.8-flash');
-  assert.deepEqual(seen, ['maxOutputTokens,temperature,responseFormat,thinkingConfig', 'maxOutputTokens,temperature,responseMimeType,responseJsonSchema,thinkingConfig']);
+  assert.equal(r.model, 'gemini-3.5-flash');
+  assert.deepEqual(seen, ['maxOutputTokens,temperature,responseMimeType,responseJsonSchema,thinkingConfig'], 'the accepted form first');
   await assert.rejects(AI.writeReportWith(net, { provider: 'gemini', key: '' }, GEM_DATA, GEM_INPUT), /Gemini API key/);
   const limited = async () => ({ status: 429, body: '{"error":{"status":"RESOURCE_EXHAUSTED","message":"quota"}}' });
   await assert.rejects(AI.writeReportWith(limited, { provider: 'gemini', key: 'AIzaX' }, GEM_DATA, GEM_INPUT), /limit is used up/);
@@ -390,7 +390,7 @@ test('streamed answers are put back together, with progress along the way', asyn
   const json = JSON.stringify(report);
   // Gemini: several events, a thought part to skip, usage at the end
   const gem = [json.slice(0, 20), json.slice(20, 50), json.slice(50)].map((t, i) =>
-    'data: ' + JSON.stringify({ candidates: [{ content: { parts: i === 0 ? [{ text: 'hmm', thought: true }, { text: t }] : [{ text: t }] }, finishReason: i === 2 ? 'STOP' : undefined }], usageMetadata: i === 2 ? { promptTokenCount: 100, candidatesTokenCount: 50 } : undefined, modelVersion: 'gemini-3.8-flash' })).join('\r\n\r\n');
+    'data: ' + JSON.stringify({ candidates: [{ content: { parts: i === 0 ? [{ text: 'hmm', thought: true }, { text: t }] : [{ text: t }] }, finishReason: i === 2 ? 'STOP' : undefined }], usageMetadata: i === 2 ? { promptTokenCount: 100, candidatesTokenCount: 50 } : undefined, modelVersion: 'gemini-3.5-flash' })).join('\r\n\r\n');
   const g = AI.parseGeminiResponse(AI.geminiFromStream(gem));
   assert.equal(g.report.verdict, 'Proceed with caution');
   assert.deepEqual(g.usage, { input_tokens: 100, output_tokens: 50 });
@@ -420,7 +420,7 @@ test('streamed answers are put back together, with progress along the way', asyn
     assert.ok(v >= last && v < 1, t + ' ' + b + ' ' + v);
     last = v;
   }
-  assert.ok(AI.writingShare('gemini', 60, 26000) > 0.85);
+  assert.ok(AI.writingShare('gemini', 60, 45000) > 0.85);
 });
 
 test('Gemini thinking: streamed when possible, left out if not known, and the bar keeps moving', async () => {
@@ -434,8 +434,8 @@ test('Gemini thinking: streamed when possible, left out if not known, and the ba
   };
   const r = await AI.writeReportWith(net, { provider: 'gemini', key: 'AQ.x' }, GEM_DATA, GEM_INPUT, async () => {});
   assert.equal(r.report.verdict, 'Looks good');
-  assert.deepEqual(shapes, ['responseFormat+thinkingConfig', 'responseMimeType+responseJsonSchema+thinkingConfig', 'responseMimeType+responseJsonSchema']);
-  assert.deepEqual(AI.buildGeminiRequest(GEM_DATA, GEM_INPUT, 'json', true).generationConfig.thinkingConfig, { includeThoughts: true });
+  assert.deepEqual(shapes, ['responseMimeType+responseJsonSchema+thinkingConfig', 'responseFormat+thinkingConfig', 'responseMimeType+responseJsonSchema']);
+  assert.deepEqual(AI.buildGeminiRequest(GEM_DATA, GEM_INPUT, 'json', true).generationConfig.thinkingConfig, { includeThoughts: true, thinkingLevel: 'high' });
   // waiting alone keeps creeping (it never sits still), thinking adds to it, and it stays below the writing
   const w = (t, wb, tb) => AI.writingShare('gemini', t, wb, tb);
   assert.ok(w(40, 0, 0) < w(90, 0, 0) && w(90, 0, 0) < w(240, 0, 0) && w(600, 0, 0) <= 0.3);
@@ -676,7 +676,8 @@ test('the full check: street found, planning by coordinates, 5 years for the pos
   assert.equal(data.house.street, 'Orchard Way');
   assert.deepEqual(data.planning.house.map((a) => a.ref), ['22/01903/F', '03/00001/F'], 'the whole history of the house');
   assert.deepEqual(data.planning.postcode.map((a) => a.ref), ['24/00002/F'], 'the rest of the postcode: 5 years only');
-  assert.deepEqual(data.planning.major.map((a) => a.ref), ['05/00005/OUT'], 'a larger scheme close by, of any age');
+  assert.deepEqual(data.planning.major.map((a) => a.ref), [], 'larger developments: the last 7 years only');
+  assert.deepEqual(data.planning.estate.map((a) => a.ref), ['05/00005/OUT'], 'an older scheme close by is kept as the estate\'s permission');
   assert.equal(data.planning.nearby, undefined);
   assert.equal(data.planning.register, 'https://planning.example-council.gov.uk/');
   assert.equal(data.broadband.tier, 'Gigabit');
@@ -795,9 +796,9 @@ test('a refused web search says why, model by model', async () => {
   const net = stubNet([
     [/gemini-2\.5-flash:generateContent/, { status: 404, body: '{"error":{"code":404,"message":"This model models/gemini-2.5-flash is no longer available to new users."}}' }],
     [/gemini-2\.5-flash-lite:generateContent/, { status: 404, body: '{"error":{"code":404,"message":"no longer available"}}' }],
-    [/gemini-3\.8-flash:generateContent/, { status: 429, body: '{"error":{"code":429,"message":"Quota exceeded for metric: generate_content_free_tier_requests, limit: 0, model: gemini-3.8-flash"}}' }]
+    [/gemini-3\.5-flash:generateContent/, { status: 429, body: '{"error":{"code":429,"message":"Quota exceeded for metric: generate_content_free_tier_requests, limit: 0, model: gemini-3.8-flash"}}' }]
   ]);
-  await assert.rejects(AI.findAdvert(net, { geminiKey: 'k', geminiModel: 'gemini-3.8-flash' }, { address: 'x' }),
+  await assert.rejects(AI.findAdvert(net, { geminiKey: 'k', geminiModel: 'gemini-3.5-flash' }, { address: 'x' }),
     /Add a free web search key in Settings[\s\S]*Gemini 2\.5 Flash: model not available to this key; .*Google Search not included in the free tier/);
 });
 
@@ -953,4 +954,28 @@ test('advert search: without an AI the street decides; a used-up or wrong key sa
   const refused = stubNet([[/generativelanguage/, { status: 404, body: '{"error":{"message":"models/x is not found"}}' }]]);
   await assert.rejects(AI.findAdvert(refused, { geminiKey: 'AQ.test', geminiModel: 'gemini-3.5-flash' }, { address: 'x' }), /Add a free web search key in Settings/);
   assert.ok(AI.isSearchKey('tvly-dev-abcdefghijk1234')); assert.ok(!AI.isSearchKey('AQ.abc'));
+});
+
+test('permitted development: conditions in the house\'s, the estate\'s and neighbours\' records', () => {
+  const data = {
+    planning: {
+      house: [{ ref: '19/0100/HH', description: 'Single storey rear extension', decision: 'Approved', decided: '2019-05-01', type: 'Full', sourceType: 'Householder', url: 'u1' }],
+      postcode: [
+        { ref: '22/0300/F', address: '6 Orchard Way', description: 'Variation of condition 12 (removal of permitted development rights) of 15/0001/F to allow a garden room', decision: 'Refused', url: 'u2' },
+        { ref: '21/0200/HH', address: '8 Orchard Way', description: 'Erection of a garden outbuilding', type: 'Full', sourceType: 'Householder', url: 'u3' },
+        { ref: '20/0201/HH', address: '9 Orchard Way', description: 'Single storey rear extension', type: 'Full', sourceType: 'Householder', url: 'u4' }],
+      estate: [{ ref: '15/0001/F', description: 'Erection of 42 dwellings with access and open space', decision: 'Approved', distanceM: 120, url: 'u5' }]
+    },
+    sales: { house: [{ date: '2017-06-30', newBuild: true }] },
+    designations: { here: [{ label: 'Article 4 direction (permitted development removed)', name: 'Northfield' }] }
+  };
+  const s = C.pdSignals(data);
+  const by = (t) => s.find((x) => x.restriction.startsWith(t));
+  assert.equal(by('Neighbours applied to lift').certainty, 'Likely');
+  assert.equal(by('Neighbours needed planning permission').certainty, 'To check');
+  assert.match(by('The estate').detail, /first sold new in 2017/);
+  assert.equal(by('The estate').certainty, 'Likely');
+  assert.match(by('Conditions on the house').detail, /19\/0100\/HH/);
+  assert.equal(by('Article 4').certainty, 'Confirmed');
+  assert.deepEqual(C.pdSignals({}), []);
 });

@@ -535,7 +535,8 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
     ((data && data.designations && data.designations.here) || []).forEach(function (x) {
       if (/article 4|conservation|listed|tree|green belt|national landscape|aonb|national park/i.test(x.label)) list.push({ restriction: x.label + (x.name ? ': ' + x.name : ''), detail: '', source: 'Public planning data', certainty: 'Confirmed' });
     });
-    var re = /permitted development|remov\w* (of )?(pd|permitted)|class [a-e]\b|article 4|open[- ]plan|restrict\w*|no (fence|wall|extension)|condition \d+.*(fence|wall|extension|garage|enclos)/i;
+    if (data) Checks.pdSignals(data).forEach(function (x) { list.push(x); });
+    var re = /open[- ]plan|no (fence|wall|extension)/i;
     ((data && data.planning && data.planning.house) || []).concat((data && data.planning && data.planning.postcode) || []).forEach(function (a) {
       if (re.test(a.description)) list.push({ restriction: 'Planning record mentions a restriction', detail: a.ref + ': ' + a.description, source: 'Planning record', certainty: 'To check' });
     });
@@ -555,7 +556,20 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
       [{ text: '', color: GREY }, { text: t.detail + '.' + (t.all ? ' ' + t.all + '.' : ''), color: GREY }]];
   }
 
-  function areaPdf(d, data, inp) {
+  /** The crime figures and every crime recorded near the house. */
+  function crimePdf(d, cr) {
+    d.para(cr.total + ' crimes recorded within ' + cr.radiusM + ' m from ' + cr.from + ' to ' + cr.to + ' (' + cr.months + ' months). Burglary ' + cr.burglary + ', vehicle crime ' + cr.vehicle + '; burglary or vehicle crime within 150 m: ' + cr.near150 + '.', { size: 9.5 });
+    d.table([{ title: 'Type', w: 0.75 }, { title: 'Count', w: 0.25, align: 'right' }], cr.byCategory.slice(0, 14).map(function (c) { return [c.category, { text: String(c.count), bold: true }]; }));
+    if (cr.streets.length) d.para('Most often recorded on: ' + cr.streets.map(function (x) { return x.street + ' (' + x.count + ')'; }).join(', ') + '.', { size: 8, color: GREY });
+    if ((cr.list || []).length) {
+      d.sub('Every crime, nearest first');
+      d.table([{ title: 'Month', w: 0.13 }, { title: 'Type', w: 0.27 }, { title: 'Where', w: 0.3 }, { title: 'Outcome', w: 0.3 }],
+        cr.list.map(function (x) { return [x.month, x.type, (x.street || 'Not given') + (x.distanceM != null ? ' (' + x.distanceM + ' m)' : ''), { text: x.outcome || '', color: GREY }]; }));
+    }
+    d.para('Public police data. Each crime is placed at the nearest public point to protect privacy, so the street and distance are approximate.', { size: 8, color: GREY });
+  }
+
+  function areaPdf(d, data, inp, crimeShown) {
     var sc = data.schools;
     if (sc && (sc.primary.length || sc.secondary.length)) {
       d.heading('Schools nearby', BLUE);
@@ -569,12 +583,7 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
       d.para('Straight-line distances. Catchment areas are set by the council and change every year: check each school\'s last allocation distance with the council. Names link to the ' + (sc.inspector || 'Ofsted') + ' reports.', { size: 8, color: GREY });
     }
     var cr = data.crime;
-    if (cr) {
-      d.heading('Crime within ' + cr.radiusM + ' m', BLUE);
-      d.para(cr.total + ' crimes recorded from ' + cr.from + ' to ' + cr.to + ' (' + cr.months + ' months). Burglary ' + cr.burglary + ', vehicle crime ' + cr.vehicle + '; burglary or vehicle crime within 150 m: ' + cr.near150 + '.', { size: 9.5 });
-      d.table([{ title: 'Type', w: 0.75 }, { title: 'Count', w: 0.25, align: 'right' }], cr.byCategory.slice(0, 10).map(function (c) { return [c.category, { text: String(c.count), bold: true }]; }));
-      if (cr.streets.length) d.para('Most often recorded on: ' + cr.streets.map(function (x) { return x.street + ' (' + x.count + ')'; }).join(', ') + '. Public crime data (locations are approximate).', { size: 8, color: GREY });
-    }
+    if (cr && !crimeShown) { d.heading('Crime within ' + cr.radiusM + ' m', BLUE); crimePdf(d, cr); }
     if (data.broadband || data.mobile) {
       d.heading('Broadband and mobile', BLUE);
       var bb = data.broadband;
@@ -668,7 +677,7 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
       d.sub('Rest of the postcode' + (pl.postcodeSince ? ', since ' + day(pl.postcodeSince) : ''));
       if (pl.postcode.length) pl.postcode.forEach(function (a) { d.application(a); }); else d.para('None.', { color: GREY, size: 9 });
       if (pl.nearby && pl.nearby.length) { d.sub('Neighbours within 250 m'); pl.nearby.slice(0, 20).forEach(function (a) { d.application(a); }); }
-      d.sub('Larger developments', 'any age close by; within 2 km in the last 8 years');
+      d.sub('Larger developments', 'within 2 km in the last 7 years');
       if ((pl.major || []).length) pl.major.slice(0, 20).forEach(function (a) { d.application(a); }); else d.para(pl.majorError ? 'Not available.' : 'None found.', { color: GREY, size: 9 });
     }
 
@@ -790,10 +799,11 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
         }
         if (s.title === 'Layout and floor plan') (pics.floorplan || []).forEach(function (u, i, a) { d.picture(u, W - 2 * M, 560, 'Floor plan, from your screenshot' + (a.length > 1 ? ' (' + (i + 1) + ' of ' + a.length + ')' : '')); });
         if (s.title === 'Energy and construction' && data && data.epc && data.epc.latest) { d.y += 4; d.epcChart(data.epc.latest); d.epcDetails(data.epc.latest); }
+        if (s.title === 'Crime' && data && data.crime) { d.y += 4; crimePdf(d, data.crime); }
         if (s.title === 'Energy and construction') (pics.epc || []).forEach(function (u, i, a) { d.picture(u, W - 2 * M, 560, 'EPC, from your screenshot' + (a.length > 1 ? ' (' + (i + 1) + ' of ' + a.length + ')' : '')); });
       });
 
-      if (data) areaPdf(d, data, meta.input);
+      if (data) areaPdf(d, data, meta.input, r.sections.some(function (s) { return s.title === 'Crime'; }));
 
       var q = r.questions;
       if (q.agent.length || q.solicitor.length || q.surveyor.length) {
