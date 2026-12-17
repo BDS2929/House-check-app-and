@@ -186,8 +186,22 @@ ARCGIS = 'https://services1.arcgis.com/ESMARspQHYMw9BZ9/arcgis/rest/services/{}/
 OA_SERVICES = ['OA_December_2021_EW_PWC_V4', 'Output_Areas_2021_PWC_V3', 'Output_Areas_2021_PWC']
 
 
-def oa_centres():
-    for svc in OA_SERVICES:
+def services(pattern):
+    """The ONS map services whose names match: the names change with each version."""
+    try:
+        j = json.loads(get('https://services1.arcgis.com/ESMARspQHYMw9BZ9/arcgis/rest/services?f=json', timeout=120))
+        names = [x['name'] for x in j.get('services', []) if x.get('type') == 'FeatureServer' and re.search(pattern, x['name'], re.I)]
+        print('  map services matching', pattern, names[:20])
+        return names
+    except Exception as e:  # noqa: BLE001
+        print('  services list failed', e)
+        return []
+
+
+def oa_centres(level='OA'):
+    found = services(r'(^OA|Output_Area).*2021.*(PWC|Centroid)' if level == 'OA' else r'(LSOA|Lower_Layer|LLSOA).*2021.*(PWC|Centroid)')
+    names = list(dict.fromkeys(sorted(found, key=lambda n: re.findall(r'V(\d+)', n)[-1:] or ['0'], reverse=True) + (OA_SERVICES if level == 'OA' else ['LSOA_PopCentroids_EW_2021_V4'])))
+    for svc in names:
         pts, offset = {}, 0
         try:
             while True:
@@ -199,7 +213,7 @@ def oa_centres():
                 feats = j.get('features') or []
                 for f in feats:
                     a = f.get('attributes') or {}
-                    code = next((v for k, v in a.items() if re.match(r'^OA\d\dCD$', k, re.I)), None)
+                    code = next((v for k, v in a.items() if re.match(r'^(OA|LSOA)\d\dCD$', k, re.I)), None)
                     g = f.get('geometry') or {}
                     if code and 'x' in g:
                         pts[code] = (g['y'], g['x'])
@@ -208,18 +222,18 @@ def oa_centres():
                 offset += len(feats)
                 if not feats or not j.get('exceededTransferLimit') and len(feats) < 2000:
                     break
-            print('  output area centres from', svc, len(pts))
-            if len(pts) > 150000:
+            print('  centres from', svc, len(pts))
+            if len(pts) > (150000 if level == 'OA' else 30000):
                 return pts
         except Exception as e:  # noqa: BLE001
             print('  ', svc, 'failed:', e)
-    raise SystemExit('no output area centres')
+    raise RuntimeError('no %s centres' % level)
 
 
-def oa_people():
+def oa_people(level='OA'):
     path = get_to_file('https://www.nomisweb.co.uk/output/census/2021/census2021-ts001.zip')
     for name, opener in csv_members(path):
-        if not re.search(r'-oa\.csv$', name, re.I):
+        if not re.search(r'-%s\.csv$' % level.lower(), name, re.I):
             continue
         with opener() as raw:
             rows = csv.reader(io.TextIOWrapper(raw, encoding='utf-8-sig'))
@@ -238,8 +252,11 @@ def oa_people():
 
 
 def oa(out_dir):
-    people = oa_people()
-    pts = oa_centres()
+    try:
+        people, pts = oa_people('OA'), oa_centres('OA')
+    except Exception as e:  # noqa: BLE001 - neighbourhoods (LSOA, about 1,500 people) instead of output areas
+        print('  output areas failed (%s): using neighbourhoods' % e)
+        people, pts = oa_people('LSOA'), oa_centres('LSOA')
     cells = {}
     for code, (lat, lng) in pts.items():
         p = people.get(code)
@@ -257,7 +274,14 @@ def oa(out_dir):
 
 def ons_xlsx(dataset_url):
     files = links_in(dataset_url, r'\.xlsx')
-    print('  ', dataset_url, '->', [u for _, u in files][:4])
+    def when(u):
+        m = re.search(r'yearending([a-z]+)(\d{4})', u, re.I)
+        if not m:
+            return (0, 0)
+        mon = next((i for i, x in enumerate(MONTHS) if x.lower().startswith(m.group(1).lower()[:3])), 0)
+        return (int(m.group(2)), mon)
+    files.sort(key=lambda f: when(f[1]), reverse=True)
+    print('  ', dataset_url, '->', [u for _, u in files][:3])
     if not files:
         raise RuntimeError('no spreadsheet on ' + dataset_url)
     return files[0][1]
@@ -301,7 +325,8 @@ def rate_table(book, code_re, prefer):
         for i in rows:
             r = cells[i]
             code = next(c.strip() for c in r if code_re.match(c.strip()))
-            name = next((c.strip() for c in r if c.strip() and not code_re.match(c.strip()) and num(c) is None), '')
+            name = next((c.strip() for c in r if c.strip() and not re.match(r'^[EWKSN]\d{8}$', c.strip()) and num(c) is None), '')
+            name = re.sub(r'\s*\[note \d+\]', '', name)
             v = num(r[j]) if j < len(r) else None
             if v is not None:
                 found[code] = {'name': name, 'rate': round(v, 1)}
