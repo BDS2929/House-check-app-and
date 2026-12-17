@@ -106,7 +106,7 @@
         if (w === 'surface' || w === 'both') map.overlayMapTypes.push(layers.surface);
       }
       set(which || 'both');
-      return { show: set, map: map };
+      return { show: set, map: map, layers: layers };
     });
   }
 

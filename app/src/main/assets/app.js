@@ -853,7 +853,10 @@
       $$('.seg [data-fm]').forEach(function (x) { x.classList.toggle('on', x.getAttribute('data-fm') === srcs[i][0]); });
       el.scrollIntoView({ block: 'center' });
       await new Promise(function (r) { google.maps.event.addListenerOnce(map, 'idle', r); setTimeout(r, 4000); });
-      await wait(2500);   // the flood layer's own tiles come after the map's
+      // the flood layer's own tiles come after the map's: wait until they have all arrived
+      var lay = liveMap.layers && liveMap.layers[srcs[i][0]];
+      if (lay) await new Promise(function (r) { google.maps.event.addListenerOnce(lay, 'tilesloaded', r); setTimeout(r, 15000); });
+      await wait(800);
       var rc = el.getBoundingClientRect();
       var pic = await call('snap', { x: rc.left, y: rc.top, w: rc.width, h: rc.height });
       out.push({ wide: true, label: f.source + ': ' + f.band + ' at the house (red dot); nearest mapped flood area ' + (f.map && f.map.nearestM != null ? f.map.nearestM + ' m' : 'not within 150 m') + '. White ring 50 m, yellow ring 150 m. The darker the blue, the higher the chance of flooding.', data: pic });
@@ -884,15 +887,32 @@
       var c = document.createElement('canvas'), g = c.getContext('2d');
       c.width = w * 2; c.height = h * 2;
       g.drawImage(baseImg, 0, 0, c.width, c.height);
-      try {
-        var ov = await net({ url: Checks.wmsBox(src, box, w * 2, h * 2), binary: true });
-        if (ov.status === 200 && ov.base64) { g.globalAlpha = 0.72; g.drawImage(await loadImage('data:image/png;base64,' + ov.base64), 0, 0, c.width, c.height); g.globalAlpha = 1; }
-      } catch (e) { /* the base map with the house is still useful */ }
+      // the flood layer for exactly this map (asked twice if the first answer is not a picture)
+      var ovImg = null;
+      for (var t = 0; t < 2 && !ovImg; t++) {
+        try {
+          var ov = await net({ url: Checks.wmsBox(src, box, w * 2, h * 2), binary: true, timeout: 60 });
+          if (ov.status === 200 && ov.base64) ovImg = await loadImage('data:' + (ov.type || 'image/png').split(';')[0] + ';base64,' + ov.base64);
+        } catch (e) { ovImg = null; }
+      }
+      if (!ovImg) throw new Error('the ' + f.source.toLowerCase() + ' flood layer did not load');
+      var oc = document.createElement('canvas'), og = oc.getContext('2d');
+      oc.width = c.width; oc.height = c.height;
+      og.drawImage(ovImg, 0, 0, oc.width, oc.height);
+      var px = og.getImageData(0, 0, oc.width, oc.height).data, shaded = 0;
+      for (var k = 3; k < px.length; k += 16) if (px[k] > 40) shaded++;
+      g.globalAlpha = 0.72; g.drawImage(oc, 0, 0); g.globalAlpha = 1;
       var cx = c.width / 2, cy = c.height / 2;
       g.lineWidth = 3; g.strokeStyle = '#FFFFFF'; g.beginPath(); g.arc(cx, cy, 50 / mPerPx, 0, 2 * Math.PI); g.stroke();
       g.strokeStyle = '#FACC15'; g.lineWidth = 2.5; g.beginPath(); g.arc(cx, cy, 150 / mPerPx, 0, 2 * Math.PI); g.stroke();
       g.fillStyle = '#E0313B'; g.strokeStyle = '#FFFFFF'; g.lineWidth = 4; g.beginPath(); g.arc(cx, cy, 11, 0, 2 * Math.PI); g.fill(); g.stroke();
-      out.push({ wide: true, label: f.source + ': ' + f.band + ' at the house; nearest mapped flood area ' + (f.map && f.map.nearestM != null ? f.map.nearestM + ' m' : 'not within 150 m') + '. White ring 50 m, yellow ring 150 m.', data: c.toDataURL('image/jpeg', 0.88) });
+      // a label on the picture, so it is clear the flood layer is on it even where nothing is shaded
+      var note = f.source + ' flood map' + (shaded ? ': shaded areas can flood' : ': no mapped flood area in this view');
+      g.font = 'bold 26px sans-serif';
+      var tw = g.measureText(note).width;
+      g.fillStyle = 'rgba(13,19,33,0.82)'; g.fillRect(16, c.height - 62, tw + 32, 46);
+      g.fillStyle = '#FFFFFF'; g.fillText(note, 32, c.height - 30);
+      out.push({ wide: true, label: f.source + ': ' + f.band + ' at the house; nearest mapped flood area ' + (f.map && f.map.nearestM != null ? f.map.nearestM + ' m' : 'not within 150 m') + '. White ring 50 m, yellow ring 150 m. The darker the blue, the higher the chance of flooding.', data: c.toDataURL('image/jpeg', 0.88) });
     }
     return out;
   }
@@ -1165,11 +1185,17 @@
   async function buildPdf(saved) {
     var pics = picturesOf(saved), fl = saved.data && saved.data.flood;
     pics.flood = [];
-    try { pics.flood = await liveFloodPics(saved); } catch (e) { pics.flood = []; }
-    try { await call('freeze', { text: 'Export in progress\nWriting the PDF…' }); } catch (e) { /* not in the app */ }
-    if (!pics.flood.length) {
-      try { pics.flood = await googleFloodPics(saved); } catch (e) { toast('The Google map could not be added to the PDF (' + (e.message || e) + '). Using the plain flood maps.', 5000); }
+    // the flood map: Google's map with the flood layer drawn on it by the app; a copy of the map on
+    // screen only if Google's map picture is refused (Maps Static API not turned on for the key)
+    var why = '';
+    if (fl && !getPref('googleKey')) why = 'no Google Maps key in Settings';
+    else if (fl) {
+      try { await call('freeze', { text: 'Export in progress\nFlood map…' }); } catch (e) { /* not in the app */ }
+      try { pics.flood = await googleFloodPics(saved); } catch (e) { why = e.message || String(e); pics.flood = []; }
+      if (!pics.flood.length) { try { pics.flood = await liveFloodPics(saved); } catch (e) { pics.flood = []; } }
     }
+    try { await call('freeze', { text: 'Export in progress\nWriting the PDF…' }); } catch (e) { /* not in the app */ }
+    if (fl && !pics.flood.length) toast('The flood map could not be put on the Google map in the PDF (' + why + '). The PDF has the flood maps on their own.', 7000);
     if (!pics.flood.length && fl) pics.flood = (await Promise.all([fl.rivers, fl.surface].filter(function (f) { return f && f.image; }).map(floodJpeg))).filter(Boolean);
     var meta = {
       address: saved.address, date: niceDate(saved.created), model: saved.model ? 'AI' : '', pictures: pics,
