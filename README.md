@@ -24,7 +24,9 @@ The report follows a structured pre-offer assessment: sale and listing history, 
 
 The test version is called **My House Check** on the phone (package uk.myhousecheck.beta). Each time it opens it checks GitHub for a newer build and offers it.
 
-Builds up to 42 were called **My House dev** (uk.myhousecheck.dev). Play Protect blocked every build of that one from build 37, so from build 43 the test version has a new package name and signing key. It installs next to the old one: enter the keys again in Settings, then uninstall My House dev when you no longer need its saved checks.
+Builds up to 42 were called **My House dev** (uk.myhousecheck.dev). From build 43 the test version has a new package name and signing key. It installs next to the old one: enter the keys again in Settings, then uninstall My House dev when you no longer need its saved checks.
+
+Play Protect blocked builds 37 to 43 as harmful. Build 44 is the app as it was in builds 31 to 36, the last that installed without a warning. The features added in builds 37 to 43 are kept on the `later-features` branch, to be added back a few at a time.
 
 ## Set up
 

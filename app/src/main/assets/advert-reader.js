@@ -1,8 +1,9 @@
 /*
  * Reads one advert page: the photos, the floor plans, the price and the agent's description.
- * The app reads a parsed copy of the page (nothing runs inside the website):
- *  - the advert the buyer opened in the app's browser, when they tap "Take photos, floor plan and price";
- *  - an estate agent's own page found by the web search.
+ * Used two ways:
+ *  - inside the page the buyer opened in the app's browser, when they tap "Take photos, floor plan
+ *    and price" (the last line returns a JSON string);
+ *  - by the app on an estate agent's own page found by the web search (readAdvertPage on a parsed copy).
  */
 function readAdvertPage(document, pageUrl, window) {
   var location = new URL(pageUrl);
@@ -100,3 +101,5 @@ function readAdvertPage(document, pageUrl, window) {
   return out;
 }
 if (typeof window !== 'undefined') window.readAdvertPage = readAdvertPage;
+// In the advert page itself (the app's browser): read it and give the answer back
+(typeof window !== 'undefined' && !window.__houseCheckApp) ? JSON.stringify(readAdvertPage(document, location.href, window)) : null;

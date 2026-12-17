@@ -120,15 +120,6 @@
     if (A && A.open) { e.preventDefault(); openLink(a.href); }
   });
 
-  /* "Add the key" links in a report: Settings, at that key */
-  document.addEventListener('click', function (e) {
-    var a = e.target.closest && e.target.closest('.toSettings2');
-    if (!a) return;
-    e.preventDefault();
-    openSettings();
-    setTimeout(function () { var k = $('#sBbKey'); if (k) k.scrollIntoView({ block: 'center' }); }, 150);
-  });
-
   window.__insets = function (t, b, l, r) {
     var s = document.documentElement.style;
     s.setProperty('--safe-top', t + 'px'); s.setProperty('--safe-bottom', b + 'px');
@@ -142,9 +133,6 @@
   function aiKey() { return provider() === 'claude' ? getPref('apiKey') : getPref('geminiKey'); }
   function aiModel() { return provider() === 'claude' ? (getPref('model') || AI.DEFAULT_MODEL) : (getPref('geminiModel') || AI.DEFAULT_GEMINI); }
   function aiName() { return provider() === 'claude' ? 'Claude' : 'Gemini'; }
-  /** A short tag for a key (to remember something about it without keeping the key twice). */
-  function keyTag(k) { k = String(k || ''); var h = 0; for (var i = 0; i < k.length; i++) h = (h * 31 + k.charCodeAt(i)) | 0; return k ? k.length + ':' + h : ''; }
-
   /** The free web search key, plus the AI that reads its results (or searches itself when there is no search key). */
   function advertSearchOpts() {
     var t = getPref('searchKey'), g = getPref('geminiKey'), c = getPref('apiKey'), o = t ? { searchKey: t } : {};
@@ -214,7 +202,6 @@
     $('#fNumber').value = input.house.number || input.house.name || '';
     $('#fPostcode').value = input.postcode || '';
     $('#fBand').value = input.councilBand || '';
-    setTimeout(showConfirmed, 0);
     $('#formMsg').innerHTML = '';
     $('#runNote').textContent = !aiKey() ? 'No ' + aiName() + ' key yet: the app will collect the data only. Add a key in Settings for the pros and cons.'
       : provider() === 'claude' ? 'Takes two to four minutes. Each report uses your Claude credit.' : 'Takes two to four minutes. Free with Google Gemini (a limited number of reports a day).';
@@ -229,9 +216,7 @@
     // only the number (or name) and the postcode: the street is found from the records
     input.house = { number: h.number, name: h.name, street: '' };
     input.postcode = $('#fPostcode').value.trim();
-    var nb = $('#fBand').value;
-    if (nb !== (input.councilBand || '')) { input.councilBandFrom = ''; input.councilBandAddress = ''; }   // chosen by hand
-    input.councilBand = nb;
+    input.councilBand = $('#fBand').value;
   }
 
   function renderFormLinks() {
@@ -254,17 +239,16 @@
     renderThumbs();
   };
   window.__browserClosed = function () {
-    var id = pendingRewrite, again = pendingRender; pendingRewrite = null; pendingRender = null; browseFor = null;
-    if (!id && again) { var s0 = store.load(again); if (s0) renderReport(s0); return; }
+    var id = pendingRewrite; pendingRewrite = null; browseFor = null;
     if (!id) { if (input) renderThumbs(); return; }
     var saved = store.load(id);
     if (!saved) return;
     renderReport(saved);
     sheet('<h2 style="margin:0 0 6px">Rewrite the report with the advert?</h2><p class="muted small" style="margin:0">The photos, floor plan, price and description are now in this check. ' + esc(aiName()) + ' rewrites the report with them, in the background.</p><div class="grid"><button class="btn" id="rwLater">Later</button><button class="btn primary" id="rwNow">Rewrite now</button></div>');
     $('#rwLater').addEventListener('click', closeSheet);
-    $('#rwNow').addEventListener('click', function () { closeSheet(); retryReport(saved); });
+    $('#rwNow').addEventListener('click', function () { closeSheet(); rewrite(saved); });
   };
-  ['#fNumber', '#fPostcode'].forEach(function (sel) { $(sel).addEventListener('input', function () { $('#formMsg').innerHTML = ''; showConfirmed(); }); });
+  ['#fNumber', '#fPostcode'].forEach(function (sel) { $(sel).addEventListener('input', function () { $('#formMsg').innerHTML = ''; }); });
 
   function renderThumbs() {
     KINDS.forEach(function (k) {
@@ -321,35 +305,33 @@
     });
   }
   /** Keeps screenshots sharp enough to read but small: at most 1800 px on the long side, JPEG. */
-  function shrink(dataUrl, maxSide) {
+  function shrink(dataUrl) {
     return loadImage(dataUrl).then(function (im) {
-      var k = Math.min(1, (maxSide || 1800) / Math.max(im.naturalWidth, im.naturalHeight));
+      var k = Math.min(1, 1800 / Math.max(im.naturalWidth, im.naturalHeight));
       var c = document.createElement('canvas');
       c.width = Math.round(im.naturalWidth * k); c.height = Math.round(im.naturalHeight * k);
       var g = c.getContext('2d');
       g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
       g.drawImage(im, 0, 0, c.width, c.height);
-      return c.toDataURL('image/jpeg', maxSide > 1800 ? 0.92 : 0.86);
+      return c.toDataURL('image/jpeg', 0.86);
     });
   }
   /**
    * For Claude: tall phone screenshots are cut into overlapping pieces so the text stays readable
    * (the API scales big pictures down). Each piece at most 1200 px wide.
    */
-  function piecesForAI(dataUrl, kind) {
-    // floor plans and EPCs carry small print (room sizes, ratings): they go at full size, cut only when very tall
-    var sharp = kind === 'floorplan' || kind === 'epc';
+  function piecesForAI(dataUrl) {
     return loadImage(dataUrl).then(function (im) {
       var w = im.naturalWidth, h = im.naturalHeight, out = [];
-      var pieceH = Math.round(w * (sharp ? 1.6 : 1.25)), overlap = Math.round(w * 0.08);
+      var pieceH = Math.round(w * 1.25), overlap = Math.round(w * 0.08);
       var starts = [0];
-      if (h > w * (sharp ? 2.2 : 1.6)) { while (starts[starts.length - 1] + pieceH < h) starts.push(Math.min(h - pieceH, starts[starts.length - 1] + pieceH - overlap)); }
+      if (h > w * 1.6) { while (starts[starts.length - 1] + pieceH < h) starts.push(Math.min(h - pieceH, starts[starts.length - 1] + pieceH - overlap)); }
       else pieceH = h;
       starts.forEach(function (y0) {
-        var k = Math.min(1, (sharp ? 2000 : 1200) / w), c = document.createElement('canvas');
+        var k = Math.min(1, 1200 / w), c = document.createElement('canvas');
         c.width = Math.round(w * k); c.height = Math.round(pieceH * k);
         c.getContext('2d').drawImage(im, 0, y0, w, pieceH, 0, 0, c.width, c.height);
-        out.push(c.toDataURL('image/jpeg', sharp ? 0.92 : 0.86));
+        out.push(c.toDataURL('image/jpeg', 0.86));
       });
       return out;
     });
@@ -410,8 +392,6 @@
   }
 
   function addressOf(inp, data) {
-    // the address the buyer confirmed before the check
-    if (inp.confirmed && inp.confirmed.address) return inp.confirmed.address;
     // the address as HM Land Registry records it, when the house has sold since 1995
     if (data && data.address && data.address.line1) return [data.address.line1, data.address.town, Checks.normPostcode(inp.postcode)].filter(Boolean).join(', ');
     var h = inp.house;
@@ -420,70 +400,17 @@
     return [first || 'House', place, Checks.normPostcode(inp.postcode)].filter(Boolean).join(', ');
   }
 
-  /* ------------------------------------------------------------------ the full address, confirmed before the checks */
-
-  function confirmKey() { return String($('#fNumber').value || '').trim().toUpperCase().replace(/\s+/g, ' ') + '|' + Checks.normPostcode(input.postcode); }
-
-  async function confirmAddress(ck) {
-    var typed = String($('#fNumber').value || '').trim();
-    sheet('<h2 style="margin:0 0 6px">Finding the address…</h2><p class="muted small" style="margin:0">Looking up ' + esc(typed) + ', ' + esc(Checks.normPostcode(input.postcode)) + ' on public records.</p>');
-    var r;
-    try { r = await Checks.findAddresses(net, input.postcode, typed, { epcKey: getPref('epcKey') }); }
-    catch (e) { closeSheet(); $('#formMsg').innerHTML = '<div class="err">' + esc(e.message || e) + '</div>'; return; }
-    var list = r.matches.length ? r.matches : r.all, pc = r.postcode;
-    var intro = r.matches.length === 1 ? 'Found on public records:' : r.matches.length ? r.matches.length + ' homes match "' + typed + '". Pick the right one:' :
-      r.all.length ? 'No address on public records matches "' + typed + '" in ' + pc + '. If the house is below, pick it:' :
-      'No addresses on public records for ' + pc + ' (new homes are often missing). The check can still run with what you typed.';
-    var html = '<h2 style="margin:0 0 6px">Is this the house?</h2><p class="muted small" style="margin:0 0 8px">' + esc(intro) + '</p>' +
-      (list.length ? '<div class="addr-list">' + list.map(function (x, i) {
-        return '<label class="addr"><input type="radio" name="addrPick" value="' + i + '"' + (list.length === 1 ? ' checked' : '') + '><span><b>' + esc(x.address) + '</b>, ' + esc(pc) + '<span class="src"> · ' + esc(x.from.join(' and ')) + '</span></span></label>';
-      }).join('') + '</div>' : '') +
-      '<div class="grid" style="margin-top:12px"><button class="btn" id="addrNone">' + (list.length ? 'Not listed: use what I typed' : 'Run with what I typed') + '</button>' +
-      (list.length ? '<button class="btn primary" id="addrOk">Confirm and check</button>' : '<button class="btn" id="addrBack">Change the address</button>') + '</div>';
-    sheet(html);
-    var ok = $('#addrOk');
-    if (ok) ok.addEventListener('click', function () {
-      var sel = document.querySelector('input[name="addrPick"]:checked');
-      if (!sel) { toast('Tap the house in the list first.'); return; }
-      var x = list[+sel.value];
-      input.confirmed = { key: ck, address: x.address + ', ' + pc, house: { flat: x.flat || '', number: x.number || '', name: x.name || '', street: x.street || '' }, from: x.from, at: new Date().toISOString() };
-      closeSheet();
-      showConfirmed();
-      runCheck();
-    });
-    $('#addrNone').addEventListener('click', function () {
-      input.confirmed = { key: ck, address: '', house: Checks.parseHouse(typed), unlisted: true, at: new Date().toISOString() };
-      closeSheet();
-      showConfirmed();
-      runCheck();
-    });
-    var back = $('#addrBack'); if (back) back.addEventListener('click', function () { closeSheet(); $('#fNumber').focus(); });
-  }
-
-  /** Under the form: the address the check will use. */
-  function showConfirmed() {
-    var el = $('#fConfirmed');
-    if (!el || !input) return;
-    var c = input.confirmed, ok = c && c.key === confirmKey();
-    el.innerHTML = ok ? (c.address ? '✓ ' + esc(c.address) : 'Not on public records: the check uses what you typed.') : '';
-    el.hidden = !ok;
-  }
-
   async function runCheck() {
     readForm();
     var msg = $('#formMsg');
     if (!Checks.normPostcode(input.postcode)) { msg.innerHTML = '<div class="err">Enter a full postcode, like SW1A 1AA.</div>'; return; }
     if (!input.house.number && !input.house.name) { msg.innerHTML = '<div class="err">Enter the house number or its name.</div>'; return; }
     msg.innerHTML = '';
-    // the buyer confirms the full address first (once for this number and postcode)
-    var ck = confirmKey();
-    if (!input.confirmed || input.confirmed.key !== ck) { confirmAddress(ck); return; }
-    input.house = Object.assign({}, input.house, input.confirmed.house);
     var key = aiKey();
     var epcKey = getPref('epcKey');
     var searchOpts = advertSearchOpts(), bbKey = getPref('broadbandKey'), mobKey = getPref('mobileKey');
     $('#steps').innerHTML = Object.keys(STEP_LABELS).filter(function (k) {
-      return (k !== 'ai' || key) && (k !== 'epc' || epcKey) && (k !== 'advert' && k !== 'agent' || searchOpts) && (k !== 'mobile' || mobKey);
+      return (k !== 'ai' || key) && (k !== 'epc' || epcKey) && (k !== 'advert' && k !== 'agent' || searchOpts) && (k !== 'broadband' || bbKey) && (k !== 'mobile' || mobKey);
     }).map(function (k) {
       return '<li id="st-' + k + '"><span class="ic"></span><div><div class="lbl">' + STEP_LABELS[k] + '</div><div class="txt"></div></div></li>';
     }).join('');
@@ -524,14 +451,7 @@
         // a search from the last few days for the same address is reused
         var old = input.advertSearch;
         if (old && old.address === addr && Date.now() - Date.parse(old.checkedAt) < 3 * 864e5) return Promise.resolve(old);
-        // Google's own search refused this key lately: not asked again for a week
-        var refused = null; try { refused = JSON.parse(getPref('groundingRefused') || 'null'); } catch (x) { refused = null; }
-        var opts2 = Object.assign({}, searchOpts, { skipGrounding: !!(refused && refused.key === keyTag(searchOpts.geminiKey) && Date.now() - refused.at < 7 * 864e5) });
-        return AI.findAdvert(net, opts2, { address: addr, nation: d.nation, street: (d.house && d.house.street) || '', postcode: d.postcode || input.postcode })
-          .then(function (a) { input.advertSearch = a; return a; }, function (e) {
-            if (e && e.needsKey && !opts2.skipGrounding && searchOpts.geminiKey) setPref('groundingRefused', JSON.stringify({ key: keyTag(searchOpts.geminiKey), at: Date.now() }));
-            throw e;
-          });
+        return AI.findAdvert(net, searchOpts, { address: addr, nation: d.nation, street: (d.house && d.house.street) || '', postcode: d.postcode || input.postcode }).then(function (a) { input.advertSearch = a; return a; });
       };
       data = await Checks.runAll({ house: input.house, postcode: input.postcode, councilBand: input.councilBand, advert: input.advert }, { net: net, readPixels: readPixels, onStep: onStep, epcKey: epcKey, findAdvert: findAdvert, broadbandKey: bbKey, mobileKey: mobKey });
       (data.diag || []).forEach(function (d) { log('note: ' + d); });
@@ -544,12 +464,47 @@
       if (data.councilTax) {
         // the band may have come from the estate agent's page just read
         var ctv = Checks.councilTaxView(data, input), ctt = Checks.councilTaxLines(ctv);
-        var ctText = data.councilTax.council + ' ' + data.councilTax.year + ': ' + (ctv.band ? ctt.value + ' (band from ' + ctv.from + ')' : 'band not found yet: "Find the official band" in the report');
+        var ctText = data.councilTax.council + ' ' + data.councilTax.year + ': ' + (ctv.band ? ctt.value + ' (band from ' + ctv.from + ')' : 'band not found; every band is in the report');
         setStep('counciltax', 'ok', ctText); data.steps.counciltax = { state: 'ok', text: ctText };
       }
       if (key) {
-        try { result = await writeAiReport(data, input, setPct); noteBandSeen(result && result.report, input); }
-        catch (e) { aiError = String(e.message || e); }
+        setStep('ai', 'run', 'Preparing the screenshots…');
+        setPct(39, 'Preparing the screenshots…');
+        var ai = { house: data.house || input.house, postcode: input.postcode, advert: input.advert, councilBand: input.councilBand, images: {} };
+        var total = 0;
+        for (var k = 0; k < KINDS.length; k++) {
+          ai.images[KINDS[k]] = [];
+          for (var i = 0; i < input.images[KINDS[k]].length; i++) {
+            var pieces = await piecesForAI(input.images[KINDS[k]][i].data);
+            pieces.forEach(function (p, j) {
+              if (total >= 30) return;
+              total++;
+              ai.images[KINDS[k]].push({ data: p, caption: pieces.length > 1 ? 'part ' + (j + 1) + ' of ' + pieces.length + ' of one screenshot' : '' });
+            });
+          }
+        }
+        var model = aiModel(), who = aiName(), prov = provider(), aiStart = Date.now();
+        var bytes = 0, thinking = false, thinkBytes = 0, writeFrom = -1;
+        var writing = function () {
+          var writeBytes = writeFrom >= 0 ? bytes - writeFrom : 0;
+          var share = AI.writingShare(prov, (Date.now() - aiStart) / 1000, writeBytes, thinkBytes);
+          var what = writeFrom >= 0 ? who + ' is writing the report' : thinkBytes ? who + ' is thinking about the house' : who + ' is reading the data and screenshots';
+          setPct(40 + 59 * share, what);
+          setStep('ai', 'run', what + '…');
+        };
+        writing();
+        var tick = setInterval(writing, 700);
+        try {
+          result = await AI.writeReportWith(net, { provider: prov, key: key, model: model }, data, ai, null, function (b, th) {
+            if (th) thinkBytes = b;                       // still thinking
+            else if (writeFrom < 0) writeFrom = thinkBytes; // the report has started
+            bytes = b;
+          });
+          setStep('ai', 'ok', 'Report written');
+        } catch (e) {
+          aiError = String(e.message || e);
+          setStep('ai', 'fail', aiError);
+        } finally { clearInterval(tick); }
       }
       // Flood map pictures are kept for the report screen; the big raw answers are not
       var id = editingId || ('r' + Date.now());
@@ -610,8 +565,8 @@
     if (!r) {
       html += advertHtml;
       html += '<div class="warn">' + (saved.aiError ? 'The report could not be written: ' + esc(saved.aiError) + '<br><br>' : '') +
-        'The checks are saved. ' + (aiKey() ? 'Tap "Write the report" to try the AI again: the checks are not run again.' + (/429|quota|limit/i.test(saved.aiError || '') ? ' The AI\'s free allowance may be used up for today: try later, or pick another model in Settings.' : '') : 'Add a free Google Gemini key in Settings, then tap "Write the report".') + '</div>';
-      html += '<div class="grid"><button class="btn primary" id="writeNow">Write the report</button><button class="btn" id="writeModel">AI model…</button></div><div style="height:12px"></div>';
+        'This check has the data only. ' + (aiKey() ? 'Tap "Write the report" to try again.' : 'Add a free Google Gemini key in Settings, then tap "Write the report".') + '</div>';
+      html += '<button class="btn primary" id="writeNow">Write the report</button><div style="height:12px"></div>';
       html += restrictionsCard(null, d);
       if (pics.floorplan.length || pics.epc.length) html += '<div class="card"><h2>Floor plan and EPC</h2>' + shotsHtml(pics.floorplan, 'Floor plan') + shotsHtml(pics.epc, 'EPC') + '</div>';
     } else {
@@ -639,8 +594,6 @@
         var rooms = s.title === 'Layout and floor plan' && r.rooms.length ? '<table class="t" style="margin-top:8px"><tr><th>Room</th><th>Size</th><th class="n">m²</th></tr>' + list(r.rooms, function (x) {
           return '<tr><td>' + esc(x.room) + (x.note ? '<div class="src">' + esc(x.note) + '</div>' : '') + '</td><td>' + esc(x.size || '') + '</td><td class="n">' + (x.area_m2 != null ? esc(x.area_m2) : '') + '</td></tr>';
         }) + '</table>' : '';
-        var fpc = s.title === 'Layout and floor plan' && r.floor_plan_check, fpRows = fpc ? [['Floor plan total', fpc.plan_total], ['EPC floor area', fpc.epc_total], ['Bedrooms', fpc.bedrooms], ['Bathrooms', fpc.bathrooms], ['Reception rooms', fpc.receptions], ['Difference', fpc.difference]].filter(function (x) { return x[1]; }) : [];
-        if (fpRows.length) rooms += '<h3>Floor plan against the EPC</h3><table class="t">' + fpRows.map(function (x) { return '<tr><td>' + x[0] + '</td><td>' + esc(x[1]) + '</td></tr>'; }).join('') + '</table>';
         return '<details class="sec"><summary><span class="ttl">' + esc(s.title) + '</span><span class="chip ' + chipClass(s.rating) + '">' + esc(s.rating) + '</span></summary><div class="body"><p>' + esc(s.summary) + '</p>' +
           (s.findings.length ? '<ul class="find">' + list(s.findings, function (f) { return '<li>' + esc(f.text) + (f.source ? ' <span class="src">(' + esc(f.source) + ')</span>' : '') + '</li>'; }) + '</ul>' : '') + rooms +
           (s.title === 'Layout and floor plan' ? shotsHtml(pics.floorplan, 'Floor plan') : s.title === 'Energy and construction' ? shotsHtml(pics.epc, 'EPC') : '') + '</div></details>';
@@ -667,8 +620,7 @@
     html += '<p class="footer-note">A desk assessment from public data and your screenshots, written by AI. It can be wrong or incomplete. It is not a survey, a valuation, or legal or financial advice.</p>';
     $('#repBody').innerHTML = html;
 
-    var w = $('#writeNow'); if (w) w.addEventListener('click', function () { retryReport(saved); });
-    var wm = $('#writeModel'); if (wm) wm.addEventListener('click', function () { openSettings(); });
+    var w = $('#writeNow'); if (w) w.addEventListener('click', function () { rewrite(saved); });
     var am = $('#addMore'); if (am) am.addEventListener('click', function () { openForm(saved.input, saved.id); });
     $('#updateCheck').addEventListener('click', function () { openForm(saved.input, saved.id); });
     $('#delCheck').addEventListener('click', function () { confirmDelete(saved); });
@@ -722,7 +674,8 @@
   function councilTaxCell(saved) {
     var v = Checks.councilTaxView(saved.data || {}, saved.input || {}), t = Checks.councilTaxLines(v);
     var html = '<b>' + esc(t.value) + '</b><div class="src">' + esc(t.detail) + '</div>' + (t.all ? '<div class="src">' + esc(t.all) + '</div>' : '') +
-      (v.official ? '' : '<button class="btn small band-lookup" data-url="' + esc(v.lookup) + '" style="margin-top:6px">Find the official band</button>');
+      '<div class="src"><a href="' + esc(v.lookup) + '" data-browse>' + (v.nation === 'Northern Ireland' ? 'Official valuation search' : 'Official band search') + '</a>' +
+      (v.nation === 'Northern Ireland' ? '' : ' · <a href="' + esc(v.chimnie) + '" data-browse>Chimnie</a>') + '</div>';
     return { label: t.label, html: html, short: t.short };
   }
 
@@ -745,8 +698,8 @@
       h += '<div class="small muted" style="margin-top:8px">Found online. Prices and status come from search results: confirm them on the advert.</div><div class="gchips"></div>';
     } else if (d.steps && d.steps.advert && d.steps.advert.state === 'fail') {
       h += '<div class="small muted" style="margin:8px 0">The search for the advert failed: ' + esc(d.steps.advert.text) + '</div>';
-    } else if (!getPref('searchKey')) {
-      h += '<div class="warn" style="margin:8px 0">The advert was not searched: the check needs the free web search key (1,000 searches a month, no card). <a href="#" id="toSearchKey">Add it in Settings</a>, then run the check again.</div>';
+    } else if (!advertSearchOpts()) {
+      h += '<div class="small muted" style="margin:8px 0">Add a free web search key in Settings and the check searches the web for the advert.</div>';
     }
     if (!adv) h += '<div class="hint" style="margin-top:10px">In the advert, tap <b>Take photos, floor plan and price from this advert</b> at the bottom. They are added to this check and the report is rewritten with them.</div>';
     h += searchLinks(saved.address, (saved.input && saved.input.postcode) || d.postcode || '');
@@ -755,19 +708,17 @@
   function wireAdvertCard(saved) {
     $$('#advertCard [data-open-advert]').forEach(function (b) { b.addEventListener('click', function () { browse(b.getAttribute('data-open-advert'), saved.id); }); });
     $$('#advertCard [data-browse]').forEach(function (b) { b.addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation(); browse(b.getAttribute('href'), saved.id); }, true); });
-    var tk = $('#toSearchKey');
-    if (tk) tk.addEventListener('click', function (e) { e.preventDefault(); openSettings(); setTimeout(function () { var k = $('#sSearchKey'); if (k) { k.scrollIntoView({ block: 'center' }); k.focus(); } }, 150); });
     var a = saved.data && saved.data.advert;
     if (a && a.searchHtml) showSearchChips($('#advertCard .gchips'), a.searchHtml);
   }
 
   /** Downloads a picture from the advert as a JPEG data URL (at most 1800 px). */
-  async function fetchPicture(url, referer, maxSide) {
+  async function fetchPicture(url, referer) {
     var res = await net({ url: url.replace(/^http:/, 'https:'), binary: true, timeout: 40, headers: { Referer: referer } });
     if (res.status !== 200 || !res.base64) throw new Error('picture ' + res.status);
     var type = String(res.type || 'image/jpeg').split(';')[0];
     if (!/^image\//.test(type)) type = 'image/jpeg';
-    return shrink('data:' + type + ';base64,' + res.base64, maxSide);
+    return shrink('data:' + type + ';base64,' + res.base64);
   }
 
   /** Adds what advert-reader.js read (photos, floor plans, price, description) to a check's input. */
@@ -776,7 +727,7 @@
     var site = a.site || 'advert';
     var photos = [], plans = [];
     for (var i = 0; i < a.photos.length && photos.length < 5; i++) { try { photos.push(await fetchPicture(a.photos[i], a.url)); } catch (e) { /* skip */ } }
-    for (var j = 0; j < a.plans.length && plans.length < 3; j++) { try { plans.push(await fetchPicture(a.plans[j], a.url, 2600)); } catch (e) { /* skip */ } }
+    for (var j = 0; j < a.plans.length && plans.length < 3; j++) { try { plans.push(await fetchPicture(a.plans[j], a.url)); } catch (e) { /* skip */ } }
     // replace anything taken from an earlier advert, keep the buyer's own screenshots
     ['photo', 'listing', 'floorplan'].forEach(function (k) { inp.images[k] = inp.images[k].filter(function (x) { return !x.fromAdvert; }); });
     if (photos.length) inp.images.photo = [{ data: photos[0], fromAdvert: true }];
@@ -801,49 +752,7 @@
       pendingRewrite = target.id;
     } else renderThumbs();
   };
-  var pendingRewrite = null, pendingRender = null;
-
-  /**
-   * The page the buyer is looking at in the app's browser, read by the app itself when they tap the
-   * button (one request for that page, as their own view: no script runs in the website).
-   */
-  /**
-   * The advert the buyer is looking at in the app's browser, read by the app itself when they tap the
-   * button (one request for that page; no script runs in the website).
-   */
-  window.__readPage = async function (kind, url) {
-    var target = browseFor ? store.load(browseFor) : null;
-    var inp = target ? target.input : input;
-    if (!inp || kind !== 'advert') return;
-    try {
-      var res = await net({ url: url, timeout: 40 });
-      if (res.status !== 200 || !res.body) throw new Error('the page did not open (' + res.status + ')');
-      var a = window.readAdvertPage(new DOMParser().parseFromString(res.body, 'text/html'), url, null);
-      if (!a.photos.length && !a.plans.length && !a.price) { say('Nothing could be read from this page. Use the buttons below to keep what is on screen.'); return; }
-      await window.__advert(a);
-    } catch (e) { say('This page could not be read (' + (e.message || e) + '). Use the buttons below to keep what is on screen.'); }
-  };
-
-  /** On the official council tax register, the buyer tapped the band the page shows for the house. */
-  window.__bandPicked = function (band, url) {
-    band = String(band || '').toUpperCase();
-    if (!/^[A-I]$/.test(band)) return;
-    var target = browseFor ? store.load(browseFor) : null;
-    var inp = target ? target.input : input;
-    if (!inp) return;
-    inp.councilBand = band; inp.councilBandFrom = 'the official register'; inp.councilBandAddress = ''; inp.councilBandAt = new Date().toISOString();
-    if (target) { store.save(target.id, target); pendingRender = target.id; }
-    else { $('#fBand').value = band; renderThumbs(); }
-    say('Council tax band ' + band + ' saved, from the official register. Tap Done to go back.');
-  };
-
-  /* "Find the official band": the official register in the app's browser, for this check */
-  document.addEventListener('click', function (ev) {
-    var b = ev.target.closest && ev.target.closest('.band-lookup');
-    if (!b) return;
-    ev.preventDefault();
-    browse(b.getAttribute('data-url'), current && $('#report').classList.contains('on') ? current.id : null);
-  });
+  var pendingRewrite = null;
 
   /**
    * The estate agent's own advert, found by the web search, is read during the check: one page,
@@ -937,14 +846,13 @@
     try {
     for (var i = 0; i < srcs.length; i++) {
       var f = srcs[i][1];
+      try { await call('freeze', { text: 'Export in progress\nFlood map ' + (i + 1) + ' of ' + srcs.length + '…' }); } catch (e) { /* not in the app */ }
       map.setCenter({ lat: d.location.lat, lng: d.location.lng });
       map.setZoom(17);
       liveMap.show(srcs[i][0]);
       $$('.seg [data-fm]').forEach(function (x) { x.classList.toggle('on', x.getAttribute('data-fm') === srcs[i][0]); });
       el.scrollIntoView({ block: 'center' });
       await new Promise(function (r) { google.maps.event.addListenerOnce(map, 'idle', r); setTimeout(r, 4000); });
-      var rc0 = el.getBoundingClientRect();
-      exportCover('Export in progress\nCopying flood map ' + (i + 1) + ' of ' + srcs.length + '…', rc0);
       await wait(2500);   // the flood layer's own tiles come after the map's
       var rc = el.getBoundingClientRect();
       var pic = await call('snap', { x: rc.left, y: rc.top, w: rc.width, h: rc.height });
@@ -1001,7 +909,7 @@
     var h = '<details class="sec"><summary><span class="ttl">What the app found</span><span class="chip Notchecked">data</span></summary><div class="body">';
     var steps = d.steps || {};
     h += '<table class="t">' + Object.keys(STEP_LABELS).filter(function (k) { return steps[k]; }).map(function (k) {
-      return '<tr><td>' + STEP_LABELS[k] + '</td><td>' + (steps[k].state === 'fail' ? '<span style="color:var(--bad)">Failed: </span>' : steps[k].state === 'na' ? (/Settings/.test(steps[k].text) ? '' : '<span class="muted">Not available in ' + esc(d.nation || '') + ': </span>') : '') + esc(steps[k].text) + '</td></tr>';
+      return '<tr><td>' + STEP_LABELS[k] + '</td><td>' + (steps[k].state === 'fail' ? '<span style="color:var(--bad)">Failed: </span>' : steps[k].state === 'na' ? '<span class="muted">Not available in ' + esc(d.nation || '') + ': </span>' : '') + esc(steps[k].text) + '</td></tr>';
     }).join('') + '</table>';
     if ((d.notAvailable || []).length) {
       h += '<h3>Where to check by hand (' + esc(d.nation) + ')</h3><ul class="find">' + d.notAvailable.map(function (x) { return '<li>' + esc(x.text) + (x.url ? ' <a href="' + esc(x.url) + '" data-browse>Open</a>' : '') + '</li>'; }).join('') + '</ul>';
@@ -1016,7 +924,7 @@
       }) + '</table>' : '<p class="small muted">None found.</p>');
       if (!d.sales.byType.length && d.sales.nearError) h += '<h3>Nearby sales, last 3 years</h3><p class="small muted">Not available: ' + esc(d.sales.nearError) + '</p>';
       if (d.sales.byType.length) {
-        h += '<h3>Nearby sales, last ' + (d.sales.nearYears || 3) + ' years (about ' + (d.sales.nearKm || 1) + ' km)</h3><table class="t"><tr><th>Type</th><th class="n">Sales</th><th class="n">Median</th><th class="n">Range</th></tr>' + list(d.sales.byType, function (t) {
+        h += '<h3>Nearby sales, last 3 years (about 800 m)</h3><table class="t"><tr><th>Type</th><th class="n">Sales</th><th class="n">Median</th><th class="n">Range</th></tr>' + list(d.sales.byType, function (t) {
           return '<tr><td>' + esc(t.type) + '</td><td class="n">' + t.count + '</td><td class="n">' + money(t.median) + '</td><td class="n">' + money(t.min) + '–' + money(t.max) + '</td></tr>';
         }) + '</table>';
       }
@@ -1068,52 +976,17 @@
 
   var EPC_COLOURS = { A: '#008054', B: '#19b459', C: '#8dce46', D: '#ffd500', E: '#fcaa65', F: '#ef8023', G: '#e9153b' };
   /** The EPC as found on the government register: a rating chart like the certificate's, and the main features. */
-  /** The buyer picks the house's certificate from those in the postcode; then the report can be rewritten. */
-  function chooseEpcSheet(saved) {
-    var e = saved.data && saved.data.epc;
-    if (!e || !e.choices) return;
-    sheet('<h2 style="margin:0 0 6px">Which certificate is the house?</h2><p class="muted small" style="margin:0 0 8px">Energy certificates in ' + esc(saved.data.postcode || '') + ', newest first for each home.</p><div class="addr-list">' +
-      e.choices.map(function (x, i) {
-        var on = e.latest && e.latest.certificate === x.certificate;
-        return '<label class="addr"><input type="radio" name="epcPick" value="' + i + '"' + (on ? ' checked' : '') + '><span><b>' + esc(x.address) + '</b><span class="src"> · rated ' + esc(String(x.band || '').toUpperCase()) + ', ' + esc(x.date ? niceDate(x.date) : '') + '</span></span></label>';
-      }).join('') + '</div><div class="grid" style="margin-top:12px"><button class="btn" id="epcNo">Cancel</button><button class="btn primary" id="epcYes">Use this certificate</button></div>');
-    $('#epcNo').addEventListener('click', closeSheet);
-    $('#epcYes').addEventListener('click', async function () {
-      var sel = document.querySelector('input[name="epcPick"]:checked');
-      if (!sel) { toast('Tap the house in the list first.'); return; }
-      var pick = e.choices[+sel.value];
-      $('#sheetIn').innerHTML = '<h2 style="margin:0">Reading the certificate…</h2>';
-      try {
-        saved.data.epc = await Checks.chooseEpc(net, getPref('epcKey'), e, pick.certificate);
-        store.save(saved.id, saved);
-        renderReport(saved);
-        if (aiKey()) {
-          sheet('<h2 style="margin:0 0 6px">Rewrite the report with this certificate?</h2><p class="muted small" style="margin:0">Only the report is written again; the checks are not run again.</p><div class="grid"><button class="btn" id="rwLater2">Later</button><button class="btn primary" id="rwNow2">Rewrite now</button></div>');
-          $('#rwLater2').addEventListener('click', closeSheet);
-          $('#rwNow2').addEventListener('click', function () { closeSheet(); retryReport(saved); });
-        } else closeSheet();
-      } catch (x) { closeSheet(); toast('The certificate could not be read: ' + (x.message || x), 6000); }
-    });
-  }
-  document.addEventListener('click', function (ev) {
-    var b = ev.target.closest && ev.target.closest('#epcChoose');
-    if (b && current) { ev.preventDefault(); chooseEpcSheet(current); }
-  });
-
   function epcHtml(e) {
     var h = '<h3>Energy certificate (EPC)</h3>';
     if (e.raw) return h + '<p class="small" style="color:var(--bad)">The certificate could not be read. Copy the check log (below) and send it.</p>';
     var c = e.latest;
-    var choose = e.choices && e.choices.length && getPref('epcKey') ? '<button class="btn small" id="epcChoose" style="margin:6px 0">' + (c ? 'Not this house? Pick the certificate' : 'Pick the certificate from the ' + e.choices.length + ' in the postcode') + '</button>' : '';
-    if (!c) return h + '<p class="small muted">No certificate matched this house (' + e.count + ' found in the postcode).</p>' + choose;
-    if (e.ambiguous) h += '<div class="warn">' + e.ambiguous + ' homes in the postcode answer to this number or name. The latest certificate among them is shown: check the address below is the house.</div>';
-    h += '<p class="small"><b>' + esc(c.address || '') + '</b>' + (c.chosen ? ' <span class="muted">(picked by you)</span>' : '') + '</p>' + choose;
+    if (!c) return h + '<p class="small muted">No certificate matched this house (' + e.count + ' found in the postcode). Check the register link below.</p>';
     h += '<div class="epc">' + 'ABCDEFG'.split('').map(function (b, i) {
       var cur = c.band === b, pot = c.potentialBand === b;
       return '<div class="er"><span class="eb" style="width:' + (34 + i * 9) + '%;background:' + EPC_COLOURS[b] + '">' + b + '</span>' +
         (cur ? '<span class="ea">Now ' + (c.score != null ? c.score : b) + '</span>' : '') + (pot ? '<span class="ea pot">Could be ' + (c.potentialScore != null ? c.potentialScore : b) + '</span>' : '') + '</div>';
     }).join('') + '</div>';
-    var rows = [['Certificate date', c.date && niceDate(c.date)], ['Floor area', c.floorArea && c.floorArea + ' m²'], ['Property', [c.builtForm, c.propertyType].filter(Boolean).join(' ')], ['Built', c.ageBand], ['Fuel', c.fuelName || c.fuel], ['Habitable rooms', c.rooms], ['Floors measured', Checks.floorsText(c)], ['Heated rooms', c.heatedRooms], ['Storeys', c.storeys], ['Extensions', c.extensions], ['Open fireplaces', c.fireplaces], ['Floor of the flat', c.flatLevel]];
+    var rows = [['Certificate date', c.date && niceDate(c.date)], ['Floor area', c.floorArea && c.floorArea + ' m²'], ['Property', [c.builtForm, c.propertyType].filter(Boolean).join(' ')], ['Built', c.ageBand], ['Fuel', c.fuelName || c.fuel], ['Habitable rooms', c.rooms]];
     if (!(c.features && c.features.length)) rows = rows.concat([['Walls', c.walls], ['Roof', c.roof], ['Floor', c.floor], ['Windows', c.windows], ['Heating', c.heating], ['Hot water', c.hotWater]]);
     rows = rows.filter(function (r) { return r[1]; });
     h += '<table class="t">' + rows.map(function (r) { return '<tr><td>' + r[0] + '</td><td>' + esc(r[1]) + '</td></tr>'; }).join('') + '</table>';
@@ -1200,25 +1073,17 @@
       h += sec('Schools', (sc.primary.length + sc.secondary.length) + ' nearby', body);
     } else if (d.steps && d.steps.schools && d.steps.schools.state === 'fail') h += sec('Schools', 'not checked', '<p class="small muted">' + esc(d.steps.schools.text) + '</p>');
     if (d.crime) {
-      var cr = d.crime, crl = Checks.crimeRateLines(cr.rate);
-      var rateHtml = crl ? '<p class="small"><b>' + esc(crl.head) + '</b></p>' + (crl.rows.length ? '<table class="t"><tr><th>Crimes per 1,000 residents a year</th><th class="n">Rate</th></tr>' +
-        crl.rows.map(function (x, i) { return '<tr><td>' + esc(x[0]) + (x[2] ? '<div class="src">' + esc(x[2]) + '</div>' : '') + '</td><td class="n">' + (i === 0 ? '<b>' + x[1] + '</b>' : x[1]) + '</td></tr>'; }).join('') + '</table>' : '') +
-        '<p class="src">' + esc(crl.note) + '</p>' : '';
-      h += sec('Crime', cr.rate && cr.rate.local != null ? cr.rate.vsEnglandWales + ' average' : cr.total + ' in a year', rateHtml + '<p class="small">' + cr.total + ' crimes recorded within ' + cr.radiusM + ' m from ' + esc(cr.from) + ' to ' + esc(cr.to) + ' (' + cr.months + ' months). Burglary or vehicle crime within 150 m: ' + cr.near150 + '.</p>' +
+      var cr = d.crime;
+      h += sec('Crime', cr.total + ' in a year', '<p class="small">' + cr.total + ' crimes recorded within ' + cr.radiusM + ' m from ' + esc(cr.from) + ' to ' + esc(cr.to) + ' (' + cr.months + ' months). Burglary or vehicle crime within 150 m: ' + cr.near150 + '.</p>' +
         '<table class="t">' + cr.byCategory.map(function (c) { return '<tr><td>' + esc(c.category) + '</td><td class="n">' + c.count + '</td></tr>'; }).join('') + '</table>' +
         (cr.streets.length ? '<p class="small">Most often recorded on: ' + esc(cr.streets.map(function (x) { return x.street + ' (' + x.count + ')'; }).join(', ')) + '.</p>' : '') +
         '<p class="src">Public crime data. Locations are approximate (snapped to nearby points). <a href="' + esc(cr.url) + '">Crime map</a></p>');
     }
-    if (!d.broadband && d.steps && d.steps.broadband && d.steps.broadband.state === 'na') {
-      h += sec('Broadband and mobile', 'not checked', '<p class="small">' + esc(d.steps.broadband.text) + '</p><p class="small"><a href="' + esc((d.links && d.links.broadband) || 'https://www.ofcom.org.uk/mobile-coverage-checker') + '">Open the official coverage checker</a> · <a href="#" class="toSettings2">Add the Ofcom key</a></p>');
-    }
     if (d.broadband || d.mobile) {
       var body2 = '';
       if (d.broadband) {
-        var bbl = Checks.broadbandLines(d.broadband);
-        body2 += '<h3>Broadband</h3><p class="small"><b>' + esc(bbl.head) + '</b></p>' +
-          (bbl.lines.length ? '<table class="t">' + bbl.lines.map(function (x) { return '<tr><td>' + esc(x[0]) + '</td><td class="n">' + esc(x[1]) + '</td></tr>'; }).join('') + '</table>' : '') +
-          (bbl.note ? '<p class="src">' + esc(bbl.note) + '</p>' : '');
+        var bb = d.broadband;
+        body2 += '<h3>Broadband</h3><p class="small">' + (bb.house ? '<b>' + esc(bb.house.tier) + '</b>: up to ' + bb.house.down + ' Mbit/s download and ' + bb.house.up + ' Mbit/s upload at the house.' : 'House not matched. In the postcode: up to ' + bb.postcodeBest + ' Mbit/s (slowest ' + bb.postcodeWorst + ').') + '</p>';
       }
       if (d.mobile) {
         var ops = d.mobile.operators, cols = ['4G indoor', '4G outdoor', '5G outdoor', 'Calls indoor'];
@@ -1227,7 +1092,7 @@
           Object.keys(ops).map(function (o) { return '<tr><td>' + esc(o) + '</td>' + cols.map(function (c) { return '<td>' + esc(ops[o][c] || '–') + '</td>'; }).join('') + '</tr>'; }).join('') + '</table>';
       }
       body2 += '<p class="src">Predicted coverage from public data. <a href="' + esc((d.links && d.links.broadband) || '') + '">Official coverage checker</a></p>';
-      h += sec('Broadband and mobile', d.broadband ? (Checks.broadbandLines(d.broadband).short || 'coverage') : 'coverage', body2);
+      h += sec('Broadband and mobile', d.broadband && d.broadband.house ? d.broadband.house.tier : 'coverage', body2);
     }
     var ct = d.location ? councilTaxCell(saved) : null, epc = d.epc && d.epc.latest, ins = d.insurance;
     if (ct || (epc && epc.costs && Object.keys(epc.costs).length) || ins) {
@@ -1243,111 +1108,6 @@
       h += sec('Running costs and insurance', ct && ct.short ? ct.short : 'costs', body3);
     }
     return h ? '<div class="card"><h2>The area and running costs</h2>' + h + '</div>' : '';
-  }
-
-  /**
-   * The AI step on its own: the screenshots, then the report from the data. Used by the full check
-   * and by "Write the report again", which reuses the saved data. One more try on a passing fault
-   * (busy, overloaded, timed out).
-   */
-  async function writeAiReport(data, input, setPct) {
-    var key = aiKey();
-    setStep('ai', 'run', 'Preparing the screenshots…');
-    setPct(39, 'Preparing the screenshots…');
-    var ai = { house: data.house || input.house, postcode: input.postcode, advert: input.advert, councilBand: input.councilBand, address: input.confirmed && input.confirmed.address, images: {} };
-    var total = 0;
-    for (var k = 0; k < KINDS.length; k++) {
-      ai.images[KINDS[k]] = [];
-      var list = (input.images && input.images[KINDS[k]]) || [];
-      for (var i = 0; i < list.length; i++) {
-        var pieces = await piecesForAI(list[i].data, KINDS[k]);
-        pieces.forEach(function (p, j) {
-          if (total >= 30) return;
-          total++;
-          ai.images[KINDS[k]].push({ data: p, caption: pieces.length > 1 ? 'part ' + (j + 1) + ' of ' + pieces.length + ' of one screenshot' : '' });
-        });
-      }
-    }
-    var model = aiModel(), who = aiName(), prov = provider();
-    for (var attempt = 1; ; attempt++) {
-      var aiStart = Date.now(), bytes = 0, thinkBytes = 0, writeFrom = -1;
-      var writing = function () {
-        var writeBytes = writeFrom >= 0 ? bytes - writeFrom : 0;
-        var share = AI.writingShare(prov, (Date.now() - aiStart) / 1000, writeBytes, thinkBytes);
-        var what = writeFrom >= 0 ? who + ' is writing the report' : thinkBytes ? who + ' is thinking about the house' : who + ' is reading the data and screenshots';
-        setPct(40 + 59 * share, what);
-        setStep('ai', 'run', what + (attempt > 1 ? ' (second try)' : '') + '…');
-      };
-      writing();
-      var tick = setInterval(writing, 700);
-      try {
-        var result = await AI.writeReportWith(net, { provider: prov, key: key, model: model }, data, ai, null, function (b, th) {
-          if (th) thinkBytes = b;                       // still thinking
-          else if (writeFrom < 0) writeFrom = thinkBytes; // the report has started
-          bytes = b;
-        });
-        setStep('ai', 'ok', 'Report written');
-        return result;
-      } catch (e) {
-        var why = String(e.message || e);
-        log('AI attempt ' + attempt + ' failed: ' + why);
-        if (attempt < 2 && /\b(500|502|503|504)\b|overload|unavailable|busy|timed? ?out|network|connection|stream/i.test(why)) {
-          setStep('ai', 'run', 'The AI was busy: trying again in a few seconds…');
-          await new Promise(function (r) { setTimeout(r, 6000); });
-          continue;
-        }
-        setStep('ai', 'fail', why);
-        throw e;
-      } finally { clearInterval(tick); }
-    }
-  }
-
-  /** A band the AI read in a screenshot or the advert: used for the council tax when no other source gave one. */
-  function noteBandSeen(report, inp) {
-    var b = report && report.council_tax_band_seen, band = String(b && b.band || '').trim().toUpperCase().replace(/^BAND\s*/, '');
-    if (/^[A-I]$/.test(band)) inp.bandSeen = { band: band, source: String(b.source || '') };
-  }
-
-  /** The report again from the saved data: only the AI step runs. */
-  async function retryReport(saved) {
-    if (running) { toast('A check is already running.'); return; }
-    if (!aiKey()) { openSettings(); toast('Add a free Google Gemini key first.'); return; }
-    $('#steps').innerHTML = '<li id="st-ai"><span class="ic"></span><div><div class="lbl">' + STEP_LABELS.ai + '</div><div class="txt"></div></div></li>';
-    $('#runAddr').textContent = saved.address;
-    $('#runMsg').innerHTML = '<div class="ok-note">Using the data from the check of ' + esc(niceDate(saved.created)) + ': only the report is written again.</div>';
-    $('#runDone').hidden = true;
-    show('run');
-    running = true;
-    LOG = (saved.log || []).slice();
-    log('Writing the report again · AI ' + aiName() + ' ' + aiModel());
-    var pct = 0;
-    function setPct(n, text) {
-      pct = Math.max(pct, Math.min(100, Math.round(n)));
-      $('#pctNum').textContent = pct + '%';
-      $('#pctBar').style.width = pct + '%';
-      if (text) $('#pctText').textContent = text;
-      bg('bgProgress', pct, text || '');
-    }
-    bg('askNotify');
-    bg('bgStart', 'Writing the report for ' + saved.address);
-    setPct(38, 'Starting…');
-    var result = null, aiError = '';
-    try { result = await writeAiReport(saved.data, saved.input, setPct); noteBandSeen(result && result.report, saved.input); }
-    catch (e) { aiError = String(e.message || e); }
-    running = false;
-    if (result) {
-      saved.report = result.report; saved.usage = result.usage; saved.model = result.model || aiModel(); saved.aiError = '';
-    } else saved.aiError = aiError;
-    saved.log = LOG.slice();
-    store.save(saved.id, saved);
-    setIndex(index().map(function (r) { return r.id === saved.id ? Object.assign({}, r, { verdict: saved.report ? saved.report.verdict : r.verdict }) : r; }));
-    setPct(100, 'Done');
-    if (result) bg('bgDone', saved.id, 'Your house report is ready', saved.address + ' · ' + saved.report.verdict);
-    else bg('bgDone', saved.id, 'The report could not be written', saved.address + ': ' + aiError);
-    history = ['home'];
-    renderReport(saved);
-    show('report', true);
-    if (aiError) toast('The report could not be written: ' + aiError, 7000);
   }
 
   async function rewrite(saved) {
@@ -1386,38 +1146,27 @@
   }
 
   /**
-   * "Export in progress", drawn in the page: everything is dimmed and still except the flood map's
-   * own box, which is copied for the PDF (the copy reads only that box, so the cover is not in it).
+   * The PDF. The screen is covered first ("Export in progress", over a still picture of it), so the
+   * flood map moving and changing layers for its copies is not seen.
    */
-  function exportCover(text, hole) {
-    var c = $('#exportCover');
-    if (!c) { c = document.createElement('div'); c.id = 'exportCover'; document.body.appendChild(c); }
-    var W = window.innerWidth, H = window.innerHeight, panel = function (x, y, w, h) { return w > 0 && h > 0 ? '<div class="ec-p" style="left:' + x + 'px;top:' + y + 'px;width:' + w + 'px;height:' + h + 'px"></div>' : ''; };
-    var panels, at;
-    if (hole) {
-      var t = Math.max(0, Math.floor(hole.top) - 1), b = Math.min(H, Math.ceil(hole.bottom) + 1), l = Math.max(0, Math.floor(hole.left) - 1), r = Math.min(W, Math.ceil(hole.right) + 1);
-      panels = panel(0, 0, W, t) + panel(0, b, W, H - b) + panel(0, t, l, b - t) + panel(r, t, W - r, b - t);
-      // the message sits clear of the map: above it when there is room, else below
-      at = t > 150 ? 'bottom:' + (H - t + 14) + 'px' : 'top:' + (b + 14) + 'px';
-    } else { panels = panel(0, 0, W, H); at = 'top:40%'; }
-    c.innerHTML = '<div class="ec-block"></div>' + panels + '<div class="ec-msg" style="' + at + '"><span class="ec-spin"></span>' + esc(text) + '</div>';
-  }
-  function exportUncover() { var c = $('#exportCover'); if (c) c.remove(); }
-
   var exporting = false;
   async function savePdf(saved) {
     if (exporting) return;
     exporting = true;
-    exportCover('Export in progress…');
+    var covered = false;
+    try { await call('freeze', { text: 'Export in progress…' }); covered = true; } catch (e) { /* not in the app */ }
     try { await buildPdf(saved); }
-    finally { exporting = false; exportUncover(); }
+    finally {
+      exporting = false;
+      if (covered) call('unfreeze', {}).catch(function () {});
+    }
   }
 
   async function buildPdf(saved) {
     var pics = picturesOf(saved), fl = saved.data && saved.data.flood;
     pics.flood = [];
     try { pics.flood = await liveFloodPics(saved); } catch (e) { pics.flood = []; }
-    exportCover('Export in progress\nWriting the PDF…');
+    try { await call('freeze', { text: 'Export in progress\nWriting the PDF…' }); } catch (e) { /* not in the app */ }
     if (!pics.flood.length) {
       try { pics.flood = await googleFloodPics(saved); } catch (e) { toast('The Google map could not be added to the PDF (' + (e.message || e) + '). Using the plain flood maps.', 5000); }
     }
@@ -1435,7 +1184,7 @@
     try { b64 = HousePdf.housePdf(saved.report, meta, saved.data); } catch (e) { toast('Could not make the PDF: ' + e.message); return; }
     var name = 'House check ' + saved.address.replace(/[^A-Za-z0-9 ,-]/g, '').slice(0, 60) + ' ' + saved.created.slice(0, 10) + '.pdf';
     return call('savePdf', { name: name, data: b64 }).then(function (uri) {
-      exportUncover();
+      call('unfreeze', {}).catch(function () {});
       sheet('<h2 style="margin:0 0 6px">PDF saved</h2><p class="muted small" style="margin:0">In Downloads › My House Check</p><div class="grid"><button class="btn primary" id="pdfOpen">Open</button><button class="btn" id="pdfShare">Share</button></div>');
       $('#pdfOpen').addEventListener('click', function () { A.openFile(uri); closeSheet(); });
       $('#pdfShare').addEventListener('click', function () { A.shareFile(uri); closeSheet(); });

@@ -42,10 +42,6 @@ final class Net {
      * Returns {"status", "body"} for text, or {"status", "type", "base64"} for binary answers.
      * Throws only if the request could not be made at all.
      */
-    private static final java.util.Set<String> ALLOWED_HEADERS = new java.util.HashSet<>(java.util.Arrays.asList(
-            "authorization", "x-api-key", "x-goog-api-key", "anthropic-version", "anthropic-beta", "content-type", "accept",
-            "ocp-apim-subscription-key", "referer"));
-
     static String request(String specJson) throws Exception {
         return request(specJson, null);
     }
@@ -56,7 +52,6 @@ final class Net {
         String url = spec.getString("url");
         if (!url.startsWith("https://")) throw new IllegalArgumentException("Only https addresses are allowed");
         String method = spec.optString("method", "GET").toUpperCase(java.util.Locale.ROOT);
-        if (!"GET".equals(method) && !"POST".equals(method)) throw new IllegalArgumentException("Only GET and POST are used");
         boolean binary = spec.optBoolean("binary", false);
         int timeout = Math.max(10, Math.min(900, spec.optInt("timeout", 60)));
         HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
@@ -72,8 +67,7 @@ final class Net {
                 Iterator<String> keys = headers.keys();
                 while (keys.hasNext()) {
                     String k = keys.next();
-                    // only the headers the app's own requests need (keys for the services, content type, referer for pictures)
-                    if (ALLOWED_HEADERS.contains(k.toLowerCase(java.util.Locale.ROOT))) c.setRequestProperty(k, headers.getString(k));
+                    c.setRequestProperty(k, headers.getString(k));
                 }
             }
             if (spec.has("body") && !"GET".equals(method)) {

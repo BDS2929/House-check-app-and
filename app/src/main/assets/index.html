@@ -79,15 +79,6 @@
   .steps li:last-child { border-bottom: 0; }
   .steps .ic { width: 24px; height: 24px; flex: none; border-radius: 50%; display: grid; place-items: center; font-size: 14px; font-weight: 700;
     border: 2px solid var(--line); color: var(--muted); }
-  #exportCover { position: fixed; inset: 0; z-index: 9999; }
-  #exportCover .ec-block { position: absolute; inset: 0; background: transparent; }
-  #exportCover .ec-p { position: absolute; background: rgba(11, 18, 32, .9); }
-  #exportCover .ec-msg { position: absolute; left: 50%; transform: translateX(-50%); background: #1B2436; color: #fff; border-radius: 16px; padding: 14px 22px; font-weight: 700; text-align: center; white-space: pre-line; max-width: 80%; box-shadow: 0 6px 24px rgba(0,0,0,.4); }
-  #exportCover .ec-spin { display: block; width: 26px; height: 26px; margin: 0 auto 10px; border: 3px solid rgba(255,255,255,.25); border-top-color: #fff; border-radius: 50%; animation: ecspin .9s linear infinite; }
-  @keyframes ecspin { to { transform: rotate(360deg); } }
-  .addr-list { max-height: 48vh; overflow-y: auto; margin: 0 -4px; }
-  .addr { display: flex; gap: 10px; align-items: flex-start; padding: 10px 6px; border-bottom: 1px solid var(--line, rgba(127,127,127,.2)); }
-  .addr input { margin-top: 3px; }
   .steps .na .ic { border-color: var(--line); color: var(--muted); }
   .steps .na .lbl { color: var(--muted); }
   .steps .run .ic { border-color: var(--accent); border-top-color: transparent; animation: spin 0.9s linear infinite; }
@@ -264,7 +255,6 @@
       <div><label class="f" for="fNumber">House number or name</label><input class="t" id="fNumber" inputmode="text" autocomplete="off" placeholder="e.g. 12 or Rose Cottage"></div>
       <div><label class="f" for="fPostcode">Postcode</label><input class="t" id="fPostcode" autocomplete="off" autocapitalize="characters" placeholder="e.g. SW1A 1AA"></div>
     </div>
-    <div class="ok-note" id="fConfirmed" hidden></div>
   </div>
   <div id="formMsg"></div>
   <button class="btn primary" id="runCheck">Check this house</button>
@@ -274,7 +264,7 @@
     <summary class="card" style="display:block"><h2 style="display:inline">Optional: council tax band, the advert, screenshots</h2></summary>
     <div class="card">
       <h2>Council tax band</h2>
-      <div class="hint">The band comes from the official register: open it, find the house in the list, then tap the band it shows (the buttons at the bottom). <a href="https://www.tax.service.gov.uk/check-council-tax-band/search" data-browse>England and Wales</a> · <a href="https://www.saa.gov.uk/" data-browse>Scotland</a>. If you leave it, the check looks for it in the advert.</div>
+      <div class="hint">Leave it if you do not know it: the check looks for it in the advert. To look it up: the official band search for <a href="https://www.tax.service.gov.uk/check-council-tax-band/search" data-browse>England and Wales</a> or <a href="https://www.saa.gov.uk/" data-browse>Scotland</a>, or <a href="https://www.chimnie.co.uk/" data-browse>Chimnie</a>.</div>
       <select class="t" id="fBand" aria-label="Council tax band">
         <option value="">Not known</option><option>A</option><option>B</option><option>C</option><option>D</option><option>E</option><option>F</option><option>G</option><option>H</option><option value="I">I (Wales only)</option>
       </select>

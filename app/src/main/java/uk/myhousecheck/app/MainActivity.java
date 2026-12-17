@@ -163,13 +163,8 @@ public class MainActivity extends Activity {
                 }
 
                 @Override
-                public void readPage(String kind, String url) {
-                    js("window.__readPage && window.__readPage(" + JSONObject.quote(kind) + "," + JSONObject.quote(url) + ")");
-                }
-
-                @Override
-                public void bandPicked(String band, String url) {
-                    js("window.__bandPicked && window.__bandPicked(" + JSONObject.quote(band) + "," + JSONObject.quote(url) + ")");
+                public void advert(String jsonLiteral) {
+                    js("window.__advert && window.__advert(" + jsonLiteral + ")");
                 }
             });
             setContentView(root);
@@ -217,6 +212,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        hideFreeze();
         // The page does the check, so closing the app stops it: say so rather than leave the progress showing
         if (ReportService.running && isFinishing()) {
             ReportService.finish(this, null, "House check stopped", "The app was closed before the report was finished. Open it and run the check again.", true);
@@ -419,6 +415,101 @@ public class MainActivity extends Activity {
             if (w == null) return;
             try { w.evaluateJavascript(code, null); } catch (Throwable ignored) { }
         });
+    }
+
+    /* ------------------------------------------------------------------ "Export in progress": the screen stays still */
+
+    /*
+     * While the PDF is made, the flood map is moved and switched between layers so that each one
+     * can be copied. A window of its own goes over the app with a still picture of the screen and
+     * the message. PixelCopy reads only the app's own window, so the copies are of the map, not of
+     * this cover.
+     */
+    private android.app.Dialog freezeDialog;
+    private TextView freezeLabel;
+    private Bitmap freezeShot;
+    private boolean freezeWanted = false;
+    private final Runnable freezeTimeout = this::hideFreeze;
+
+    private void showFreeze(final String text, final Runnable then) {
+        freezeWanted = true;
+        main.removeCallbacks(freezeTimeout);
+        main.postDelayed(freezeTimeout, 90_000);   // never leaves the app covered if the page stops answering
+        if (freezeDialog != null) { freezeLabel.setText(text); then.run(); return; }
+        final View decor = getWindow().getDecorView();
+        final int w = decor.getWidth(), h = decor.getHeight();
+        if (w < 1 || h < 1) { coverWith(null, text); then.run(); return; }
+        try {
+            final Bitmap shot = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+            android.view.PixelCopy.request(getWindow(), shot, result -> {
+                if (result != android.view.PixelCopy.SUCCESS) { shot.recycle(); coverWith(null, text); }
+                else coverWith(shot, text);
+                then.run();
+            }, main);
+        } catch (Exception e) {
+            coverWith(null, text);
+            then.run();
+        }
+    }
+
+    private void coverWith(Bitmap shot, String text) {
+        if (!freezeWanted || freezeDialog != null || isFinishing()) { if (shot != null) shot.recycle(); return; }
+        android.app.Dialog dlg = new android.app.Dialog(this, android.R.style.Theme_Black_NoTitleBar);
+        FrameLayout cover = new FrameLayout(this);
+        if (shot != null) {
+            android.widget.ImageView still = new android.widget.ImageView(this);
+            still.setScaleType(android.widget.ImageView.ScaleType.FIT_XY);
+            still.setImageBitmap(shot);
+            cover.addView(still, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        }
+        View shade = new View(this);
+        shade.setBackgroundColor(0xB30B1220);
+        cover.addView(shade, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setGravity(android.view.Gravity.CENTER);
+        int pad = Math.round(22 * density);
+        box.setPadding(pad, pad, pad, pad);
+        android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+        bg.setColor(0xFF1B2436);
+        bg.setCornerRadius(16 * density);
+        box.setBackground(bg);
+        android.widget.ProgressBar spin = new android.widget.ProgressBar(this);
+        box.addView(spin, new LinearLayout.LayoutParams(Math.round(40 * density), Math.round(40 * density)));
+        TextView label = new TextView(this);
+        label.setText(text);
+        label.setTextColor(Color.WHITE);
+        label.setTextSize(17);
+        label.setTypeface(Typeface.DEFAULT_BOLD);
+        label.setGravity(android.view.Gravity.CENTER);
+        label.setPadding(0, Math.round(14 * density), 0, 0);
+        box.addView(label, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        FrameLayout.LayoutParams at = new FrameLayout.LayoutParams(Math.round(280 * density), ViewGroup.LayoutParams.WRAP_CONTENT);
+        at.gravity = android.view.Gravity.CENTER;
+        cover.addView(box, at);
+        dlg.setContentView(cover);
+        dlg.setCancelable(false);
+        Window win = dlg.getWindow();
+        if (win != null) {
+            win.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+            win.setWindowAnimations(0);
+            win.addFlags(android.view.WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS | android.view.WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN);
+            win.clearFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            win.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0xFF0B1220));
+        }
+        try { dlg.show(); } catch (Exception e) { if (shot != null) shot.recycle(); return; }
+        freezeDialog = dlg;
+        freezeLabel = label;
+        freezeShot = shot;
+    }
+
+    private void hideFreeze() {
+        freezeWanted = false;
+        main.removeCallbacks(freezeTimeout);
+        if (freezeDialog != null) { try { freezeDialog.dismiss(); } catch (Exception ignored) { } }
+        freezeDialog = null;
+        freezeLabel = null;
+        if (freezeShot != null) { freezeShot.recycle(); freezeShot = null; }
     }
 
     /** Sends a result back to the page: window.__native(id, ok, data). */
@@ -733,6 +824,21 @@ public class MainActivity extends Activity {
                     reply(id, false, String.valueOf(e.getMessage()));
                 }
             });
+        }
+
+        /** Covers the app with a still picture of the screen and a message ({text}); answers when it shows. */
+        @JavascriptInterface
+        public void freeze(final String id, final String specJson) {
+            runOnUiThread(() -> {
+                String text = "Export in progress…";
+                try { text = new JSONObject(specJson).optString("text", text); } catch (Exception ignored) { }
+                showFreeze(text, () -> reply(id, true, ""));
+            });
+        }
+
+        @JavascriptInterface
+        public void unfreeze(final String id, final String specJson) {
+            runOnUiThread(() -> { hideFreeze(); reply(id, true, ""); });
         }
 
         /** A short message that shows over the app's browser too. */
