@@ -140,6 +140,8 @@ def ofsted_grades():
     overall_c = col('overall effectiveness') or col('overall', 'effectiveness')
     date_c = col('inspection', 'end', 'date') or col('publication', 'date') or col('inspection', 'date')
     card = [h for h in heads if any(w in h.lower() for w in REPORT_CARD) and 'previous' not in h.lower() and 'oeif' not in h.lower()]
+    oeif_parts = [(h, n) for w, n in (('quality of education', 'Quality of education'), ('behaviour and attitudes', 'Behaviour'), ('personal development', 'Personal development'), ('leadership and management', 'Leadership'))
+                  for h in heads if 'oeif' in h.lower() and w in h.lower()]
     oeif_date_c = next((h for h in heads if 'oeif' in h.lower() and 'publication' in h.lower()), None) or next((h for h in heads if 'oeif' in h.lower() and 'start date' in h.lower()), None)
     out = {}
     for r in reader:
@@ -161,6 +163,14 @@ def ofsted_grades():
         if not grade and overall_c:
             v = (r.get(overall_c) or '').strip()
             grade = GRADES.get(v, v if v and v.lower() not in ('null', 'not judged', '9', 'na') else '')
+            if not grade and oeif_parts:
+                # from September 2024 to November 2025 there was no overall grade, only these judgements
+                bits = []
+                for h, name in oeif_parts:
+                    v = (r.get(h) or '').strip()
+                    if v in GRADES:
+                        bits.append(name + ' ' + GRADES[v].lower())
+                grade = ('Judgements: ' + ', '.join(bits)) if bits else ''
             when = iso(r.get(oeif_date_c)) if oeif_date_c and grade else ''
         out[urn] = (grade[:220], when)
     print('Ofsted grades read:', len(out), 'overall column:', overall_c, 'report card columns:', card)
