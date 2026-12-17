@@ -3,15 +3,14 @@ Builds the area data the app reads from its "data" branch, all public data (Open
 
 - broadband/<district>.json  Ofcom Connected Nations: fixed broadband coverage per postcode
                              (residential premises), one file per postcode district (OX5, SW1A ...).
-- oa/<cell>.json             ONS Census 2021: residents of each output area at its population-weighted
-                             centre, by map cell (0.2 x 0.3 degrees, as the schools), to count the people
-                             living within a distance of a house.
+- pop/<district>.json        ONS Census 2021 (Nomis P001): usual residents of each postcode, to count the
+                             people living within a distance of a house.
 - crime_rates.json           ONS police recorded crime: crimes per 1,000 residents by police force area,
                              by community safety partnership (district) and for England and Wales.
 - voa/<council code>.json    VOA Council Tax stock of properties: homes by band and property type in each
                              neighbourhood (LSOA), to give the likely band of a house.
 
-Usage: python scripts/build_area.py OUT_DIR [broadband] [oa] [crime] [voa]
+Usage: python scripts/build_area.py OUT_DIR [broadband] [pop] [crime] [voa]
 Each part is built on its own: a failure in one leaves the others.
 """
 import csv
@@ -180,138 +179,46 @@ def broadband(out_dir):
     raise SystemExit('no postcode broadband data read')
 
 
-# ------------------------------------------------------------------ residents by output area (ONS Census 2021)
+# ------------------------------------------------------------------ residents by postcode (ONS Census 2021, Nomis)
 
-ARCGIS = 'https://services1.arcgis.com/ESMARspQHYMw9BZ9/arcgis/rest/services/{}/FeatureServer/0/query'
-OA_SERVICES = ['OA_December_2021_EW_PWC_V4', 'Output_Areas_2021_PWC_V3', 'Output_Areas_2021_PWC']
-
-
-def services(pattern):
-    """The ONS map services whose names match: the names change with each version."""
-    try:
-        j = json.loads(get('https://services1.arcgis.com/ESMARspQHYMw9BZ9/arcgis/rest/services?f=json', timeout=120))
-        names = [x['name'] for x in j.get('services', []) if x.get('type') == 'FeatureServer' and re.search(pattern, x['name'], re.I)]
-        print('  map services matching', pattern, names[:20])
-        return names
-    except Exception as e:  # noqa: BLE001
-        print('  services list failed', e)
-        return []
-
-
-HUB_ITEMS = {'OA': ['558170d37ab04f34845034db91a86914', 'b9b2b2440af240ce9d30a1d39a7507c2'], 'LSOA': []}
-
-
-def hub_centres(level):
-    """The ONS Open Geography portal's CSV download of the centres (no token needed)."""
-    from pyproj import Transformer
-    bng = Transformer.from_crs('EPSG:27700', 'EPSG:4326', always_xy=True)
-    for item in HUB_ITEMS.get(level, []):
-        for url in ('https://hub.arcgis.com/api/download/v1/items/%s/csv?redirect=true&layers=0' % item,
-                    'https://open-geography-portalx-ons.hub.arcgis.com/api/download/v1/items/%s/csv?redirect=true&layers=0' % item,
-                    'https://www.arcgis.com/sharing/rest/content/items/%s/data' % item):
-            try:
-                raw = get(url, timeout=600)
-                text = raw.decode('utf-8-sig', errors='replace')
-                rows = csv.reader(io.StringIO(text))
-                head = [h.strip() for h in next(rows)]
-                low = [h.lower() for h in head]
-                print('  hub', url, len(raw) // 1024, 'KB; columns', head[:10])
-                ci = next(i for i, h in enumerate(low) if re.match(r'^(oa|lsoa)\d\dcd$', h))
-                li = next((i for i, h in enumerate(low) if h in ('lat', 'latitude', 'y_lat')), None)
-                gi = next((i for i, h in enumerate(low) if h in ('long', 'lon', 'lng', 'longitude', 'x_long')), None)
-                xi = next((i for i, h in enumerate(low) if h in ('x', 'bng_e', 'easting')), None)
-                yi = next((i for i, h in enumerate(low) if h in ('y', 'bng_n', 'northing')), None)
-                pts = {}
-                for r in rows:
-                    try:
-                        if li is not None and gi is not None:
-                            pts[r[ci]] = (float(r[li]), float(r[gi]))
-                        else:
-                            lng, lat = bng.transform(float(r[xi]), float(r[yi]))
-                            pts[r[ci]] = (lat, lng)
-                    except (ValueError, IndexError, TypeError):
-                        continue
-                print('  centres from the portal download:', len(pts))
-                if len(pts) > 150000:
-                    return pts
-            except Exception as e:  # noqa: BLE001
-                print('  hub', url, 'failed:', e)
-    return None
-
-
-def oa_centres(level='OA'):
-    pts = hub_centres(level)
-    if pts:
-        return pts
-    found = services(r'(^OA|Output_Area).*2021.*(PWC|Centroid)' if level == 'OA' else r'(LSOA|Lower_Layer|LLSOA).*2021.*(PWC|Centroid)')
-    names = list(dict.fromkeys(sorted(found, key=lambda n: re.findall(r'V(\d+)', n)[-1:] or ['0'], reverse=True) + (OA_SERVICES if level == 'OA' else ['LSOA_PopCentroids_EW_2021_V4'])))
-    for svc in names:
-        pts, offset = {}, 0
-        try:
-            while True:
-                q = urllib.parse.urlencode({'where': '1=1', 'outFields': '*', 'outSR': '4326', 'f': 'json', 'returnGeometry': 'true',
-                                            'resultOffset': offset, 'resultRecordCount': 2000, 'orderByFields': 'FID'})
-                j = json.loads(get(ARCGIS.format(svc) + '?' + q, timeout=120))
-                if 'error' in j:
-                    raise RuntimeError(j['error'])
-                feats = j.get('features') or []
-                for f in feats:
-                    a = f.get('attributes') or {}
-                    code = next((v for k, v in a.items() if re.match(r'^(OA|LSOA)\d\dCD$', k, re.I)), None)
-                    g = f.get('geometry') or {}
-                    if code and 'x' in g:
-                        pts[code] = (g['y'], g['x'])
-                if offset == 0:
-                    print('  ', svc, 'fields', list((feats[0].get('attributes') or {}).keys()) if feats else None)
-                offset += len(feats)
-                if not feats or not j.get('exceededTransferLimit') and len(feats) < 2000:
-                    break
-            print('  centres from', svc, len(pts))
-            if len(pts) > (150000 if level == 'OA' else 30000):
-                return pts
-        except Exception as e:  # noqa: BLE001
-            print('  ', svc, 'failed:', e)
-    raise RuntimeError('no %s centres' % level)
-
-
-def oa_people(level='OA'):
-    path = get_to_file('https://www.nomisweb.co.uk/output/census/2021/census2021-ts001.zip')
-    for name, opener in csv_members(path):
-        if not re.search(r'-%s\.csv$' % level.lower(), name, re.I):
-            continue
-        with opener() as raw:
-            rows = csv.reader(io.TextIOWrapper(raw, encoding='utf-8-sig'))
-            head = next(rows)
-            print('  ', name, head)
-            ci = next(i for i, h in enumerate(head) if h.strip().lower() == 'geography code')
-            vi = next((i for i, h in enumerate(head) if re.search(r'total', h, re.I) and re.search(r'value|residents', h, re.I)), len(head) - 1)
-            out = {}
-            for r in rows:
-                v = num(r[vi])
-                if v is not None:
-                    out[r[ci]] = int(v)
-            print('  residents for', len(out), 'output areas; total', sum(out.values()))
-            return out
-    raise SystemExit('no output area file in the census ZIP')
-
-
-def oa(out_dir):
-    try:
-        people, pts = oa_people('OA'), oa_centres('OA')
-    except Exception as e:  # noqa: BLE001 - neighbourhoods (LSOA, about 1,500 people) instead of output areas
-        print('  output areas failed (%s): using neighbourhoods' % e)
-        people, pts = oa_people('LSOA'), oa_centres('LSOA')
-    cells = {}
-    for code, (lat, lng) in pts.items():
-        p = people.get(code)
-        if p is None:
-            continue
-        cy, cx = int(lat // CELL_LAT), int(lng // CELL_LNG)
-        c = cells.setdefault((cy, cx), [])
-        c += [int(round((lat - cy * CELL_LAT) * 1e4)), int(round((lng - cx * CELL_LNG) * 1e4)), p]
-    for (cy, cx), flat in cells.items():
-        write_json(os.path.join(out_dir, 'oa', '%d_%d.json' % (cy, cx)), {'origin': [round(cy * CELL_LAT, 4), round(cx * CELL_LNG, 4)], 'scale': 1e4, 'd': flat})
-    print('  output areas written in', len(cells), 'cells')
+def pop(out_dir):
+    """Usual residents of each postcode (Census 2021, England and Wales): pop/<district>.json {postcode: residents}."""
+    path = get_to_file('https://www.nomisweb.co.uk/output/census/2021/pcd_p001.csv')
+    by_district = {}
+    with open(path, encoding='utf-8-sig', errors='replace') as f:
+        rows = csv.reader(f)
+        head = [h.strip() for h in next(rows)]
+        low = [h.lower() for h in head]
+        print('  columns', head)
+        pi = next(i for i, h in enumerate(low) if 'postcode' in h)
+        si = next((i for i, h in enumerate(low) if h == 'sex' or 'sex' in h and 'count' not in h and 'value' not in h), None)
+        ti = next((i for i, h in enumerate(low) if re.search(r'total|all persons|usual residents|count|value|observation', h) and i != pi and i != si), None)
+        if ti is None:
+            ti = len(head) - 1
+        print('  reading postcode', head[pi], '; residents', head[ti], '; sex', head[si] if si is not None else None)
+        shown = 0
+        for r in rows:
+            if len(r) <= max(pi, ti):
+                continue
+            if si is not None:
+                sx = r[si].strip().lower()
+                if shown < 3:
+                    print('   row', r)
+                    shown += 1
+                if sx and not re.search(r'all|total|persons', sx):
+                    continue
+            v = num(r[ti])
+            pc = re.sub(r'\s+', '', r[pi]).upper()
+            if v is None or len(pc) < 5:
+                continue
+            by_district.setdefault(pc[:-3], {})[pc] = int(v)
+    n = sum(len(v) for v in by_district.values())
+    total = sum(sum(v.values()) for v in by_district.values())
+    print('  residents for', n, 'postcodes in', len(by_district), 'districts; total', total)
+    if n < 500000:
+        raise SystemExit('too few postcodes read')
+    for d, pcs in by_district.items():
+        write_json(os.path.join(out_dir, 'pop', d + '.json'), pcs)
 
 
 # ------------------------------------------------------------------ crime rates (ONS police recorded crime)
@@ -499,7 +406,7 @@ def voa(out_dir):
 
 def main():
     out_dir = sys.argv[1] if len(sys.argv) > 1 else 'out'
-    parts = sys.argv[2:] or ['broadband', 'oa', 'crime', 'voa']
+    parts = sys.argv[2:] or ['broadband', 'pop', 'crime', 'voa']
     failed = []
     for p in parts:
         t = time.time()
