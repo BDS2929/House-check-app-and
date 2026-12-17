@@ -37,3 +37,27 @@ A competitor's free report covers these. The ones marked "have" are already in M
 - One-page brief for the solicitor
 - Compare two homes side by side
 - Their prices: £4.99 and £6.99 per report
+
+# A second competitor: HouseCheckUP (December 2026)
+
+Prices: Complete £24.99 (33 sections, PDF emailed within 24 hours, partly checked by hand); Lite £9.99 (flood, ground and contaminated land only).
+
+## Free quick check: 8 records with a traffic light and "tap for what it means"
+- Past flooding within 250 m (recorded flood outlines)
+- Radon, 1 km square (band of 6, British Geological Survey)
+- Former landfill within 1 km, with the nearest distance (have)
+- Flood zone at the point (have)
+- Clay shrink-swell subsidence risk for the 2030s (British Geological Survey)
+- Coal mining area (Coal Authority)
+- Energy rating with its year (have)
+- Last recorded sale (have)
+- "8 of 8 checks answered · 3 worth a look"; a register that does not answer is named, never scored as a pass
+
+## Complete report sections
+- Verdict: a score, what stands out, how it was scored
+- Safety and environment: flood risk, flood defences nearby, ground and subsidence, ground hazards, contaminated land, landfill and environmental permits, air quality
+- Value and market: price history, rental yield, council tax, tenure and leasehold
+- Home and energy: property facts, energy and running costs, solar potential, broadband and mobile, heritage and what you can change, planning and land designations
+- Area and lifestyle: amenities and walkability, crime, schools and Ofsted, getting around, noise, deprivation, who lives here, food hygiene ratings nearby
+- Checked by hand: company ownership and building control records
+- Next steps: questions for the surveyor, before you offer, sources consulted
