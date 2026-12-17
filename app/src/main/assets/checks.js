@@ -643,6 +643,29 @@
 
   /* ------------------------------------------------------------------ 6. historic landfill (Environment Agency) */
 
+  /* ------------------------------------------------------------------ the house's exact position (Google's address lookup) */
+
+  /**
+   * The house's own position from its full address. Used only when Google matches the exact building
+   * (ROOFTOP) in the same postcode, close to the postcode's centre; otherwise null (the postcode centre stays).
+   */
+  async function geocodeHouse(net, key, address, postcode, centre) {
+    var pc = normPostcode(postcode);
+    var url = 'https://maps.googleapis.com/maps/api/geocode/json?address=' + enc(address) + '&components=' + enc('country:GB|postal_code:' + pc) + '&region=uk&key=' + enc(key);
+    var j = parseJson(await net({ url: url, timeout: 30, headers: { Referer: 'https://appassets.androidplatform.net/' } }), 'Address lookup');
+    if (j.status === 'REQUEST_DENIED') throw new Error('Google refused the address lookup: turn on Geocoding API for your Google Maps key' + (j.error_message ? ' (' + j.error_message.slice(0, 120) + ')' : ''));
+    if (j.status === 'OVER_QUERY_LIMIT' || j.status === 'OVER_DAILY_LIMIT') throw new Error('Google\'s address lookup limit is reached for today');
+    if (j.status !== 'OK' || !(j.results || []).length) return { used: false, why: 'the address was not found (' + (j.status || 'no answer') + ')' };
+    var r = j.results[0], loc = r.geometry && r.geometry.location, type = r.geometry && r.geometry.location_type;
+    var rpc = ((r.address_components || []).filter(function (c) { return (c.types || []).indexOf('postal_code') >= 0; })[0] || {}).long_name || '';
+    var moved = loc && centre ? Math.round(distanceM(centre.lat, centre.lng, loc.lat, loc.lng)) : null;
+    var base = { type: type || '', found: r.formatted_address || '', movedM: moved };
+    if (!loc || type !== 'ROOFTOP') return Object.assign(base, { used: false, why: 'Google only found ' + (type === 'GEOMETRIC_CENTER' ? 'the street or area' : 'an approximate point') });
+    if (rpc && normPostcode(rpc) !== pc) return Object.assign(base, { used: false, why: 'Google matched a house in another postcode (' + rpc + ')' });
+    if (moved != null && moved > 3000) return Object.assign(base, { used: false, why: 'Google\'s point is ' + moved + ' m from the postcode' });
+    return Object.assign(base, { used: true, lat: loc.lat, lng: loc.lng });
+  }
+
   /* ------------------------------------------------------------------ ground hazards and past flooding (public BGS, Coal Authority and Environment Agency data) */
 
   /** Features of a public map layer at the house (ArcGIS query by point). */
@@ -1585,6 +1608,22 @@
       });
     }
 
+    // the house's exact position from its full address, when a Google Maps key is set; else the postcode's centre
+    data.position = { source: 'postcode', lat: lat, lng: lng };
+    if (opts.googleKey) {
+      await attempt('position', 'Finding the house on the map…', async function () {
+        var addr = data.address && data.address.line1 ? [data.address.line1, data.address.town, data.postcode].filter(Boolean).join(', ') : [house.name, [house.number, house.street].filter(Boolean).join(' '), data.postcode].filter(Boolean).join(', ');
+        var g = await geocodeHouse(net, opts.googleKey, addr, data.postcode, { lat: lat, lng: lng });
+        diag('Position: ' + JSON.stringify(g).slice(0, 300));
+        if (!g.used) { note('position', 'ok', 'Postcode centre used: ' + g.why); data.position.why = g.why; return g; }
+        data.location.postcodeLat = lat; data.location.postcodeLng = lng;
+        lat = data.location.lat = g.lat; lng = data.location.lng = g.lng;
+        data.position = { source: 'address', lat: lat, lng: lng, found: g.found, movedM: g.movedM };
+        note('position', 'ok', 'Exact address found' + (g.movedM != null ? ', ' + g.movedM + ' m from the postcode centre' : ''));
+        return g;
+      });
+    } else data.position.why = 'no Google Maps key';
+
     data.planning = await attempt('planning', 'Planning applications…', async function () {
       // Searched by the postcode's coordinates: PlanIt does not know new postcodes (new-build estates)
       var where = { lat: lat.toFixed(6), lng: lng.toFixed(6) };
@@ -1703,7 +1742,7 @@
     links: links, runAll: runAll, lookupPostcode: lookupPostcode, UA_NOTE: UA_NOTE, titleCase: titleCase, isMajor: isMajor,
     epcRecords: epcRecords, cleanEpc: cleanEpc, epcLookup: epcLookup, bandOf: bandOf, epcBreakdown: epcBreakdown, ratingWord: ratingWord,
     googleSearch: googleSearch, registerOf: registerOf,
-    parseHouse: parseHouse, floorsText: floorsText, completeEpc: completeEpc, pdSignals: pdSignals, radonAt: radonAt, clayAt: clayAt, coalAt: coalAt, pastFloods: pastFloods, streetFrom: streetFrom, pickStreet: pickStreet, broadbandSummary: broadbandSummary, mobileSummary: mobileSummary,
+    parseHouse: parseHouse, geocodeHouse: geocodeHouse, floorsText: floorsText, completeEpc: completeEpc, pdSignals: pdSignals, radonAt: radonAt, clayAt: clayAt, coalAt: coalAt, pastFloods: pastFloods, streetFrom: streetFrom, pickStreet: pickStreet, broadbandSummary: broadbandSummary, mobileSummary: mobileSummary,
     polygonAround: polygonAround, crime: crime, schools: schools, schoolCells: schoolCells, insuranceFactors: insuranceFactors, INSURANCE_AVERAGE: INSURANCE_AVERAGE,
     NATIONS: NATIONS, ELSEWHERE: ELSEWHERE, nationOf: nationOf, floodSources: floodSources, NRW: NRW, SEPA: SEPA, mapUrl: mapUrl, landfillWales: landfillWales, floodSource: floodSource,
     merc: merc, tileBox: tileBox, staticBox: staticBox, unmerc: unmerc, wmsBox: wmsBox, legendUrl: legendUrl

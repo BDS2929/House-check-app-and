@@ -371,7 +371,7 @@
 
   var STEP_LABELS = {
     postcode: 'Postcode', sales: 'Sale history', epc: 'Energy certificate (EPC)', broadband: 'Broadband', mobile: '4G and 5G',
-    advert: 'The advert', agent: 'The estate agent\'s advert (photos, floor plan)', planning: 'Planning applications', designations: 'Designations',
+    advert: 'The advert', position: 'The house on the map', agent: 'The estate agent\'s advert (photos, floor plan)', planning: 'Planning applications', designations: 'Designations',
     flood: 'Flood risk', landfill: 'Historic landfill', hazards: 'Radon, subsidence, coal mining', crime: 'Crime', schools: 'Schools', counciltax: 'Council tax', ai: 'Writing the report'
   };
 
@@ -431,7 +431,7 @@
     var data = null, result = null, aiError = '';
     // Progress: the data checks take the first 38% (40% before the AI), the AI the rest
     var dataEnd = key ? 38 : 100, pct = 0, lastSent = -1, lastTime = 0, label = 'Starting…';
-    var WEIGHT = { postcode: 2, sales: 7, epc: 10, broadband: 11, mobile: 12, advert: 16, planning: 23, designations: 26, flood: 31, landfill: 32, hazards: 33, crime: 35, schools: 37, counciltax: 38 };
+    var WEIGHT = { postcode: 2, sales: 7, epc: 10, broadband: 11, mobile: 12, advert: 16, position: 17, planning: 23, designations: 26, flood: 31, landfill: 32, hazards: 33, crime: 35, schools: 37, counciltax: 38 };
     function setPct(n, text) {
       pct = Math.max(pct, Math.min(100, Math.round(n)));
       if (text) label = text;
@@ -458,7 +458,7 @@
         if (old && old.address === addr && Date.now() - Date.parse(old.checkedAt) < 3 * 864e5) return Promise.resolve(old);
         return AI.findAdvert(net, searchOpts, { address: addr, nation: d.nation, street: (d.house && d.house.street) || '', postcode: d.postcode || input.postcode }).then(function (a) { input.advertSearch = a; return a; });
       };
-      data = await Checks.runAll({ house: input.house, postcode: input.postcode, councilBand: input.councilBand, advert: input.advert }, { net: net, readPixels: readPixels, onStep: onStep, epcKey: epcKey, findAdvert: findAdvert, broadbandKey: bbKey, mobileKey: mobKey });
+      data = await Checks.runAll({ house: input.house, postcode: input.postcode, councilBand: input.councilBand, advert: input.advert }, { net: net, readPixels: readPixels, onStep: onStep, epcKey: epcKey, findAdvert: findAdvert, broadbandKey: bbKey, mobileKey: mobKey, googleKey: getPref('googleKey') });
       (data.diag || []).forEach(function (d) { log('note: ' + d); });
       if (!data.location) throw new Error((data.steps.postcode && data.steps.postcode.text) || 'The postcode could not be found.');
       if (searchOpts && data.advert) {
@@ -804,6 +804,13 @@
 
   /* ------------------------------------------------------------------ flood map on Google Maps */
 
+  /** Where the red dot comes from: the exact address, or the postcode's centre (approximate). */
+  function positionText(d) {
+    var p = d.position;
+    if (p && p.source === 'address') return 'Red dot: the house\'s exact address' + (p.movedM != null ? ' (' + p.movedM + ' m from the postcode centre)' : '') + '.';
+    return 'Red dot: the centre of the postcode, so it can be off the house' + (p && p.why ? ' (' + p.why + ')' : '') + '. Distances are measured from it.';
+  }
+
   function floodCard(d) {
     if (!d || !d.location || !d.flood) return '';
     var near = [d.flood.rivers, d.flood.surface].filter(Boolean).map(function (f) {
@@ -815,6 +822,7 @@
     h += '<div class="seg"><button data-fm="both" class="on">Both</button><button data-fm="rivers">Rivers and sea</button><button data-fm="surface">Surface water</button></div>';
     h += '<div class="fmap" id="fmMap">Loading the map…</div>';
     h += '<div class="small">Nearest mapped flood area: ' + esc(near) + '</div>';
+    h += '<div class="src">' + esc(positionText(d)) + '</div>';
     if (fsrc.rivers.type !== 'arcgis') h += '<div class="legend"><img alt="" onerror="this.remove()" src="' + Checks.legendUrl(fsrc.rivers) + '"><img alt="" onerror="this.remove()" src="' + Checks.legendUrl(fsrc.surface) + '"></div>';
     return h + '</div>';
   }

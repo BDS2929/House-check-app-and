@@ -1031,3 +1031,14 @@ test('EPC in the register\'s newer format: parts by name, improvements by number
   assert.equal(c.rooms, '5'); assert.equal(c.extensions, '1');
 });
 
+
+test('the house\'s exact position from Google\'s address lookup, only when it is the building in the same postcode', async () => {
+  const answer = (o) => async (spec) => { assert.match(spec.url, /geocode\/json\?address=4%20Orchard%20Way.*components=country%3AGB%7Cpostal_code%3AAB1%203FE/); assert.equal(spec.headers.Referer, 'https://appassets.androidplatform.net/'); return ok(o); };
+  const centre = { lat: 51.8563, lng: -1.3071 };
+  const res = (type, pc, lat, lng) => ({ status: 'OK', results: [{ formatted_address: '4 Orchard Way, Middleton ' + pc, geometry: { location: { lat, lng }, location_type: type }, address_components: [{ long_name: pc, types: ['postal_code'] }] }] });
+  const g = await C.geocodeHouse(answer(res('ROOFTOP', 'AB1 3FE', 51.8571, -1.3080)), 'AIzaX', '4 Orchard Way, Middleton, AB1 3FE', 'ab13fe', centre);
+  assert.equal(g.used, true); assert.ok(g.movedM > 90 && g.movedM < 120, String(g.movedM));
+  assert.equal((await C.geocodeHouse(answer(res('GEOMETRIC_CENTER', 'AB1 3FE', 51.857, -1.308)), 'k', '4 Orchard Way, Middleton, AB1 3FE', 'AB1 3FE', centre)).used, false);
+  assert.match((await C.geocodeHouse(answer(res('ROOFTOP', 'AB1 3FF', 51.857, -1.308)), 'k', '4 Orchard Way, Middleton, AB1 3FE', 'AB1 3FE', centre)).why, /another postcode/);
+  await assert.rejects(C.geocodeHouse(answer({ status: 'REQUEST_DENIED', error_message: 'This API project is not authorized to use this API.' }), 'k', '4 Orchard Way, Middleton, AB1 3FE', 'AB1 3FE', centre), /turn on Geocoding API/);
+});

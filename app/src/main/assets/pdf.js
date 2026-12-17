@@ -655,6 +655,8 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
         d.y += mw + 22;
         d.para('Each map is 300 m across with the house at the red dot; the dashed ring is 50 m. Coloured areas are mapped flood risk (any band).', { size: 7.8, color: GREY, after: 6 });
       }
+      var pos = data.position;
+      d.para(pos && pos.source === 'address' ? 'The red dot is the house\'s exact address' + (pos.movedM != null ? ' (' + pos.movedM + ' m from the postcode centre)' : '') + '.' : 'The red dot is the centre of the postcode, so it can be off the house; distances are measured from it.', { size: 8, color: GREY });
       d.table([{ title: 'Source', w: 0.3 }, { title: 'At the house', w: 0.3 }, { title: 'Nearest mapped flood area', w: 0.4, align: 'right' }],
         [f.rivers, f.surface].filter(Boolean).map(function (x) { return [x.source, { text: x.band, bold: true }, x.map ? (x.map.nearestM == null ? 'None within 150 m' : x.map.nearestM + ' m') : '-']; }));
       d.para('Flood warning or alert areas within 1.5 km: ' + (f.areas.length ? f.areas.map(function (a) { return a.name; }).join('; ') : 'none.'), { size: 8.5, color: GREY });
