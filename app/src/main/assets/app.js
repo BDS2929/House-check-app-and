@@ -837,8 +837,16 @@
     if (!liveMap || !el || !d || !d.flood || !A || !A.snap || !(window.google && google.maps)) return [];
     var out = [], map = liveMap.map;
     var srcs = [['rivers', d.flood.rivers], ['surface', d.flood.surface]].filter(function (x) { return x[1]; });
+    // what the buyer was looking at, put back afterwards: scroll positions, map position, layer
+    var scrolled = [], node = el.parentNode;
+    for (; node && node.nodeType === 1; node = node.parentNode) if (node.scrollHeight > node.clientHeight) scrolled.push([node, node.scrollTop]);
+    var page = document.scrollingElement || document.documentElement;
+    scrolled.push([page, page.scrollTop]);
+    var was = { center: map.getCenter ? map.getCenter() : null, zoom: map.getZoom ? map.getZoom() : null, layer: ($('.seg [data-fm].on') || { getAttribute: function () { return 'both'; } }).getAttribute('data-fm') };
+    try {
     for (var i = 0; i < srcs.length; i++) {
       var f = srcs[i][1];
+      try { await call('freeze', { text: 'Export in progress\nFlood map ' + (i + 1) + ' of ' + srcs.length + '…' }); } catch (e) { /* not in the app */ }
       map.setCenter({ lat: d.location.lat, lng: d.location.lng });
       map.setZoom(17);
       liveMap.show(srcs[i][0]);
@@ -850,8 +858,13 @@
       var pic = await call('snap', { x: rc.left, y: rc.top, w: rc.width, h: rc.height });
       out.push({ wide: true, label: f.source + ': ' + f.band + ' at the house (red dot); nearest mapped flood area ' + (f.map && f.map.nearestM != null ? f.map.nearestM + ' m' : 'not within 150 m') + '. White ring 50 m, yellow ring 150 m. The darker the blue, the higher the chance of flooding.', data: pic });
     }
-    liveMap.show('both');
-    $$('.seg [data-fm]').forEach(function (x) { x.classList.toggle('on', x.getAttribute('data-fm') === 'both'); });
+    } finally {
+      if (was.center) map.setCenter(was.center);
+      if (was.zoom != null) map.setZoom(was.zoom);
+      liveMap.show(was.layer);
+      $$('.seg [data-fm]').forEach(function (x) { x.classList.toggle('on', x.getAttribute('data-fm') === was.layer); });
+      scrolled.forEach(function (x) { x[0].scrollTop = x[1]; });
+    }
     return out;
   }
 
@@ -1132,10 +1145,28 @@
     }).catch(function () { return null; });
   }
 
+  /**
+   * The PDF. The screen is covered first ("Export in progress", over a still picture of it), so the
+   * flood map moving and changing layers for its copies is not seen.
+   */
+  var exporting = false;
   async function savePdf(saved) {
+    if (exporting) return;
+    exporting = true;
+    var covered = false;
+    try { await call('freeze', { text: 'Export in progress…' }); covered = true; } catch (e) { /* not in the app */ }
+    try { await buildPdf(saved); }
+    finally {
+      exporting = false;
+      if (covered) call('unfreeze', {}).catch(function () {});
+    }
+  }
+
+  async function buildPdf(saved) {
     var pics = picturesOf(saved), fl = saved.data && saved.data.flood;
     pics.flood = [];
     try { pics.flood = await liveFloodPics(saved); } catch (e) { pics.flood = []; }
+    try { await call('freeze', { text: 'Export in progress\nWriting the PDF…' }); } catch (e) { /* not in the app */ }
     if (!pics.flood.length) {
       try { pics.flood = await googleFloodPics(saved); } catch (e) { toast('The Google map could not be added to the PDF (' + (e.message || e) + '). Using the plain flood maps.', 5000); }
     }
@@ -1152,7 +1183,8 @@
     meta.input = saved.input || {};
     try { b64 = HousePdf.housePdf(saved.report, meta, saved.data); } catch (e) { toast('Could not make the PDF: ' + e.message); return; }
     var name = 'House check ' + saved.address.replace(/[^A-Za-z0-9 ,-]/g, '').slice(0, 60) + ' ' + saved.created.slice(0, 10) + '.pdf';
-    call('savePdf', { name: name, data: b64 }).then(function (uri) {
+    return call('savePdf', { name: name, data: b64 }).then(function (uri) {
+      call('unfreeze', {}).catch(function () {});
       sheet('<h2 style="margin:0 0 6px">PDF saved</h2><p class="muted small" style="margin:0">In Downloads › My House Check</p><div class="grid"><button class="btn primary" id="pdfOpen">Open</button><button class="btn" id="pdfShare">Share</button></div>');
       $('#pdfOpen').addEventListener('click', function () { A.openFile(uri); closeSheet(); });
       $('#pdfShare').addEventListener('click', function () { A.shareFile(uri); closeSheet(); });
