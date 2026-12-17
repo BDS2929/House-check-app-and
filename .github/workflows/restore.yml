@@ -36,9 +36,8 @@ jobs:
         run: |
           ls -la out
           sha256sum out/*
-          SHA=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID" -q .head_sha)
           gh release delete latest --yes --cleanup-tag || true
           gh release create latest out/my-house-check.apk out/my-house-check-play.aab \
-            --target "$SHA" \
+            --target "$GITHUB_SHA" \
             --title "My House Check - build $BUILD" \
             --notes "Build $BUILD, restored exactly as it was first built. Open this page on your Android phone, tap my-house-check.apk under Assets, then open the download to install."
