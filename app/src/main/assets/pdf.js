@@ -3,6 +3,8 @@
  * the app's other projects) and the house report layout. Everything is drawn in the app.
  */
 (function () {
+  /* The shared checks code (council tax): a global in the app, a module in the tests */
+  var Checks = typeof window !== 'undefined' && window.Checks ? window.Checks : (typeof require === 'function' ? require('./checks.js') : null);
   'use strict';
 
   /* Helvetica / Helvetica-Bold character widths (1/1000 em) for Windows-1252 codes 32 to 255,
@@ -437,27 +439,35 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
           return [{ text: f.name, bold: true }, f.description, { text: f.rating || 'Not rated', bold: true, color: RATE_COL[f.rating] || GREY }];
         }));
     }
+    if (c.insulation && c.insulation.length) {
+      this.sub('Insulation', 'from the EPC');
+      var INS_COL = function (t) { return /^Not insulated|Single glazed|Little/.test(t) ? BAD : /^Partly|Some insulation|Partly double|Secondary/.test(t) ? WARN : /^Insulated|Double|Triple/.test(t) ? GOOD : GREY; };
+      this.table([{ title: 'Part', w: 0.2 }, { title: 'Insulation', w: 0.32 }, { title: 'On the certificate', w: 0.48 }],
+        c.insulation.map(function (x) { return [{ text: x.part, bold: true }, { text: x.status, bold: true, color: INS_COL(x.status) }, x.description + (x.assumed ? '' : '')]; }));
+      if (c.insulationSavings && c.insulationSavings.length) this.para('Heating demand the missing insulation adds, from the certificate: ' + c.insulationSavings.map(function (x) { return x.what + ' about ' + x.kwh.toLocaleString('en-GB') + ' kWh a year'; }).join('; ') + '.', { size: 8.5, color: GREY });
+      if (c.insulation.some(function (x) { return x.assumed; })) this.para('"Assumed" means the assessor did not see it: a survey can confirm it.', { size: 8, color: GREY });
+    }
     if (c.costs && Object.keys(c.costs).length) {
       this.sub('Energy running costs a year', 'at prices when the certificate was made');
       this.table([{ title: 'Use', w: 0.4 }, { title: 'Now', w: 0.3, align: 'right' }, { title: 'Could be', w: 0.3, align: 'right' }],
         Object.keys(c.costs).map(function (k) { return [k, { text: c.costs[k].current != null ? money(c.costs[k].current) : '', bold: true }, c.costs[k].potential != null ? money(c.costs[k].potential) : '']; }));
     }
     if (c.recommendations && c.recommendations.length) {
-      this.sub('Recommended improvements');
-      this.table([{ title: 'Improvement', w: 0.5 }, { title: 'Cost', w: 0.28 }, { title: 'Saving a year', w: 0.22, align: 'right' }],
-        c.recommendations.map(function (x) { return [x.title, x.cost || '', x.saving || '']; }));
-    }
-    var rows = [['Certificate date', c.date && day(c.date)], ['Total floor area', c.floorArea && c.floorArea + ' m²'], ['Property', [c.builtForm, c.propertyType].filter(Boolean).join(' ')], ['Built', c.ageBand], ['Main fuel', c.fuel]];
+      this.sub('Improvements recommended on the EPC', 'in the order given');
+      this.table([{ title: 'Improvement', w: 0.44 }, { title: 'Cost', w: 0.22 }, { title: 'Saving a year', w: 0.17, align: 'right' }, { title: 'Rating after', w: 0.17, align: 'right' }],
+        c.recommendations.map(function (x, i) { return [(i + 1) + '. ' + x.title, x.cost || '', x.saving || '', { text: x.ratingAfter || '', bold: true }]; }));
+    } else if (c.features && c.features.length) this.para('The certificate lists no recommended improvements.', { size: 9, color: GREY });
+    var rows = [['Certificate date', c.date && day(c.date)], ['Total floor area', c.floorArea && c.floorArea + ' m²'], ['Property', [c.builtForm, c.propertyType].filter(Boolean).join(' ')], ['Built', c.ageBand], ['Main fuel', c.fuelName || c.fuel]];
     if (!(c.features && c.features.length)) rows = rows.concat([['Walls', c.walls], ['Roof', c.roof], ['Floor', c.floor], ['Windows', c.windows], ['Heating', c.heating], ['Hot water', c.hotWater]]);
     rows = rows.filter(function (r) { return r[1]; }).map(function (r) { return [{ text: r[0], color: GREY }, r[1]]; });
-    if (c.url) rows.push([{ text: 'Certificate', color: GREY }, { text: c.certificate + ' (open on GOV.UK)', link: c.url, color: BLUE }]);
+    if (c.url) rows.push([{ text: 'Certificate', color: GREY }, { text: c.certificate + ' (open the certificate)', link: c.url, color: BLUE }]);
     if (rows.length) { this.sub('The certificate'); this.table([{ title: 'Item', w: 0.3 }, { title: 'Detail', w: 0.7 }], rows); }
   };
 
   Doc.prototype.epcSection = function (e) {
-    if (e.raw) { this.para('The EPC register answered in a way the app could not read.', { size: 9, color: BAD }); return; }
+    if (e.raw) { this.para('The energy certificate could not be read.', { size: 9, color: BAD }); return; }
     var c = e.latest;
-    if (!c) { this.para('No certificate on the government register matched this house (' + e.count + ' in the postcode).', { size: 9, color: GREY }); return; }
+    if (!c) { this.para('No energy certificate matched this house (' + e.count + ' in the postcode).', { size: 9, color: GREY }); return; }
     this.epcChart(c);
     this.epcDetails(c);
   };
@@ -473,14 +483,14 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
     };
     var s = data.sales, ws = data.advert && data.advert.sales;
     if (!s && data.steps && data.steps.sales && data.steps.sales.state === 'na') {
-      out.push(ws && ws.length ? { label: 'Last sold', value: money(ws[0].price), sub: ws[0].date + ' · from a web search (no open price records in ' + data.nation + ')', color: BLUE }
+      out.push(ws && ws.length ? { label: 'Last sold', value: money(ws[0].price), sub: ws[0].date + ' · found online (no open price records in ' + data.nation + ')', color: BLUE }
         : { label: 'Last sold', value: 'Not open data', sub: 'No open sale price records in ' + data.nation, color: NONE });
     }
     else if (!s) out.push(notChecked('Last sold', 'sales'));
     else if (s.house.length) {
       var last = s.house[0], first = s.house[s.house.length - 1];
       out.push({ label: 'Last sold', value: money(last.price), sub: day(last.date) + ' · ' + (s.house.length > 1 ? s.house.length + ' sales since ' + first.date.slice(0, 4) + ' (first ' + money(first.price) + ')' : 'the only sale on record'), color: BLUE });
-    } else out.push({ label: 'Last sold', value: 'No sale found', sub: 'No Land Registry sale matched this house since 1995', color: NONE });
+    } else out.push({ label: 'Last sold', value: 'No sale found', sub: 'No recorded sale matched this house since 1995', color: NONE });
     if (s && s.byType.length && out[0].sub) { var t = s.byType[0]; out[0].sub += ' · nearby ' + t.type.toLowerCase() + ' median ' + money(t.median); }
     var e = data.epc;
     if (e && e.latest) {
@@ -504,7 +514,7 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
       var srcs = [f.rivers, f.surface].filter(Boolean), worst = 0, near = null, at = false;
       srcs.forEach(function (x) { worst = Math.max(worst, BAND[x.band] != null ? BAND[x.band] : 2); if (x.at) at = true; if (x.map && x.map.nearestM != null) near = near == null ? x.map.nearestM : Math.min(near, x.map.nearestM); });
       var value = worst <= 1 ? 'Very low' : srcs.map(function (x) { return (x.source === 'Surface water' ? 'Surface water ' : 'Rivers ') + x.band.toLowerCase(); }).join(', ');
-      out.push({ label: 'Flood risk', value: value, sub: 'Rivers, sea and surface water (EA) · ' + (near == null ? 'no mapped flood area within 150 m' : 'nearest mapped area ' + near + ' m'), color: worst >= 3 ? BAD : worst === 2 || at || (near != null && near < 30) ? WARN : GOOD });
+      out.push({ label: 'Flood risk', value: value, sub: 'Rivers, sea and surface water · ' + (near == null ? 'no mapped flood area within 150 m' : 'nearest mapped area ' + near + ' m'), color: worst >= 3 ? BAD : worst === 2 || at || (near != null && near < 30) ? WARN : GOOD });
     }
     var d = data.designations;
     if (!d) out.push(notChecked('Designations', 'designations'));
@@ -514,7 +524,7 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
     }
     var l = data.landfill;
     if (!l) out.push(notChecked('Historic landfill', 'landfill'));
-    else if (!l.length) out.push({ label: 'Historic landfill', value: 'None', sub: 'No historic landfill within 1 km (EA)', color: GOOD });
+    else if (!l.length) out.push({ label: 'Historic landfill', value: 'None', sub: 'No historic landfill within 1 km', color: GOOD });
     else out.push({ label: 'Historic landfill', value: l[0].distanceM != null ? l[0].distanceM + ' m away' : 'Nearby', sub: cap(tc(l[0].name), 40) + (l.length > 1 ? ' · ' + l.length + ' sites within 1 km' : ''), color: l[0].distanceM < 250 ? BAD : l[0].distanceM < 500 ? WARN : GOOD });
     return out;
   }
@@ -523,11 +533,11 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
   function restrictionsPdf(d, r, data) {
     var list = ((r && r.restrictions) || []).slice();
     ((data && data.designations && data.designations.here) || []).forEach(function (x) {
-      if (/article 4|conservation|listed|tree|green belt|national landscape|aonb|national park/i.test(x.label)) list.push({ restriction: x.label + (x.name ? ': ' + x.name : ''), detail: '', source: 'planning.data.gov.uk', certainty: 'Confirmed' });
+      if (/article 4|conservation|listed|tree|green belt|national landscape|aonb|national park/i.test(x.label)) list.push({ restriction: x.label + (x.name ? ': ' + x.name : ''), detail: '', source: 'Public planning data', certainty: 'Confirmed' });
     });
     var re = /permitted development|remov\w* (of )?(pd|permitted)|class [a-e]\b|article 4|open[- ]plan|restrict\w*|no (fence|wall|extension)|condition \d+.*(fence|wall|extension|garage|enclos)/i;
     ((data && data.planning && data.planning.house) || []).concat((data && data.planning && data.planning.postcode) || []).forEach(function (a) {
-      if (re.test(a.description)) list.push({ restriction: 'Planning record mentions a restriction', detail: a.ref + ': ' + a.description, source: 'PlanIt', certainty: 'To check' });
+      if (re.test(a.description)) list.push({ restriction: 'Planning record mentions a restriction', detail: a.ref + ': ' + a.description, source: 'Planning record', certainty: 'To check' });
     });
     var seen = {};
     list = list.filter(function (x) { var k = String(x.restriction).toLowerCase().slice(0, 40) + String(x.detail || '').slice(0, 20); if (seen[k]) return false; seen[k] = 1; return true; });
@@ -538,7 +548,14 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
   }
 
   /** Schools, crime, broadband and mobile, running costs and insurance: the facts as found. */
-  function areaPdf(d, data) {
+  /** Council tax (or rates): band, the council's yearly charge and every band, linked to the official band search. */
+  function councilTaxPdf(data, inp) {
+    var v = Checks.councilTaxView(data, inp || {}), t = Checks.councilTaxLines(v);
+    return [[{ text: t.label, color: GREY }, { text: t.value, bold: true, link: v.lookup }],
+      [{ text: '', color: GREY }, { text: t.detail + '.' + (t.all ? ' ' + t.all + '.' : ''), color: GREY }]];
+  }
+
+  function areaPdf(d, data, inp) {
     var sc = data.schools;
     if (sc && (sc.primary.length || sc.secondary.length)) {
       d.heading('Schools nearby', BLUE);
@@ -556,7 +573,7 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
       d.heading('Crime within ' + cr.radiusM + ' m', BLUE);
       d.para(cr.total + ' crimes recorded from ' + cr.from + ' to ' + cr.to + ' (' + cr.months + ' months). Burglary ' + cr.burglary + ', vehicle crime ' + cr.vehicle + '; burglary or vehicle crime within 150 m: ' + cr.near150 + '.', { size: 9.5 });
       d.table([{ title: 'Type', w: 0.75 }, { title: 'Count', w: 0.25, align: 'right' }], cr.byCategory.slice(0, 10).map(function (c) { return [c.category, { text: String(c.count), bold: true }]; }));
-      if (cr.streets.length) d.para('Most often recorded on: ' + cr.streets.map(function (x) { return x.street + ' (' + x.count + ')'; }).join(', ') + '. Source: police.uk (locations are approximate).', { size: 8, color: GREY });
+      if (cr.streets.length) d.para('Most often recorded on: ' + cr.streets.map(function (x) { return x.street + ' (' + x.count + ')'; }).join(', ') + '. Public crime data (locations are approximate).', { size: 8, color: GREY });
     }
     if (data.broadband || data.mobile) {
       d.heading('Broadband and mobile', BLUE);
@@ -568,13 +585,13 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
         if (mcols.length) d.table([{ title: mo.matched ? 'At the house' : 'In the postcode', w: 0.24 }].concat(mcols.map(function (c) { return { title: c, w: 0.76 / mcols.length }; })),
           Object.keys(ops).map(function (o) { return [{ text: o, bold: true }].concat(mcols.map(function (c) { var v = ops[o][c] || '-'; return { text: v, color: v === 'Likely' ? GOOD : v === 'Limited' ? WARN : v === 'None' || v === 'Weak' ? BAD : GREY }; })); }));
       }
-      d.para('Source: Ofcom Connected Nations (predicted).', { size: 8, color: GREY });
+      d.para('Predicted coverage from public data.', { size: 8, color: GREY });
     }
-    var ct = data.advert && data.advert.councilTax, epc = data.epc && data.epc.latest, ins = data.insurance;
+    var ct = data.location ? councilTaxPdf(data, inp) : null, epc = data.epc && data.epc.latest, ins = data.insurance;
     if (ct || ins || (epc && epc.costs && Object.keys(epc.costs).length)) {
       d.heading('Running costs and insurance', BLUE);
       var rows = [];
-      if (ct && ct.band) rows.push([{ text: 'Council tax', color: GREY }, { text: 'Band ' + ct.band + (ct.annual ? ', about ' + money(ct.annual) + ' a year' : '') + (ct.year ? ' (' + ct.year + ')' : '') + '. From a web search: check on the VOA site.', bold: true, link: (data.links && data.links.councilTax) || undefined }]);
+      if (ct) rows = rows.concat(ct);
       if (epc && epc.costs && Object.keys(epc.costs).length) {
         var tot = Object.keys(epc.costs).reduce(function (t, k) { return t + (epc.costs[k].current || 0); }, 0);
         rows.push([{ text: 'Energy', color: GREY }, 'About ' + money(tot) + ' a year for heating, hot water and lighting (EPC estimate at ' + (epc.date ? epc.date.slice(0, 4) : 'its') + ' prices)' + (epc.fuel ? '; ' + epc.fuel : '') + '.']);
@@ -589,18 +606,18 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
   }
 
   /** Asking price, last sale, council tax and the adverts found, with links. */
-  function priceRows(data, adv) {
+  function priceRows(data, adv, inp) {
     var rows = [], a = data.advert, top = a && a.listings && a.listings[0];
     if (adv && adv.price) rows.push([{ text: 'Asking price', color: GREY }, { text: adv.price + ' (from the ' + adv.site + ' advert)', bold: true, link: adv.url }]);
-    else if (top && (top.price || top.priceText)) rows.push([{ text: 'Asking price', color: GREY }, { text: (top.price ? money(top.price) : top.priceText) + (top.status ? ' · ' + top.status : '') + ' (web search: confirm on the advert)', bold: true }]);
+    else if (top && (top.price || top.priceText)) rows.push([{ text: 'Asking price', color: GREY }, { text: (top.price ? money(top.price) : top.priceText) + (top.status ? ' · ' + top.status : '') + ' (found online: confirm on the advert)', bold: true }]);
     var last = data.sales && data.sales.house && data.sales.house[0];
-    if (last) rows.push([{ text: 'Last sold', color: GREY }, { text: money(last.price) + ' on ' + day(last.date) + ' (HM Land Registry)', bold: true }]);
-    if (a && a.councilTax && a.councilTax.band) rows.push([{ text: 'Council tax', color: GREY }, { text: 'Band ' + a.councilTax.band + (a.councilTax.annual ? ', about ' + money(a.councilTax.annual) + ' a year' : '') + ' (web search: check on the VOA site)' }]);
+    if (last) rows.push([{ text: 'Last sold', color: GREY }, { text: money(last.price) + ' on ' + day(last.date) + ' (public records)', bold: true }]);
+    if (data.location) rows = rows.concat(councilTaxPdf(data, inp));
     if (a) {
       (a.listings || []).forEach(function (l) {
         rows.push([{ text: 'Advert: ' + l.site, color: GREY }, { text: [l.price ? money(l.price) : l.priceText, l.status, l.agent, l.listed && 'listed ' + l.listed].filter(Boolean).join(' · ') + (l.url ? '  (open the advert)' : ''), color: l.url ? BLUE : INK, link: l.url || undefined }]);
       });
-      if (!(a.listings || []).length) rows.push([{ text: 'Advert', color: GREY }, { text: 'No advert found by the web search' + (a.notes ? ': ' + a.notes : '.'), color: GREY }]);
+      if (!(a.listings || []).length) rows.push([{ text: 'Advert', color: GREY }, { text: 'No advert found online' + (a.notes ? ': ' + a.notes : '.'), color: GREY }]);
       (a.pages || []).slice(0, 3).forEach(function (pg) { rows.push([{ text: pg.site, color: GREY }, { text: pg.title, color: BLUE, link: pg.url }]); });
     }
     return rows;
@@ -618,18 +635,18 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
     }
     var ws = data.advert && data.advert.sales;
     if (!data.sales && ws && ws.length) {
-      d.heading('Past sale prices (web search)', BLUE);
+      d.heading('Past sale prices (found online)', BLUE);
       d.table([{ title: 'Date', w: 0.25 }, { title: 'Price', w: 0.25, align: 'right' }, { title: 'Found on', w: 0.5 }], ws.map(function (x) { return [x.date, { text: money(x.price), bold: true }, { text: x.source.replace(/^https:\/\/(www\.)?/, '').slice(0, 60), link: x.source, color: BLUE }]; }));
     }
 
     var s = data.sales;
     if (s) {
       d.heading('Sale history', BLUE);
-      d.sub('This house (HM Land Registry)');
+      d.sub('This house');
       if (s.house.length) d.table([{ title: 'Date', w: 0.2 }, { title: 'Details', w: 0.58 }, { title: 'Price', w: 0.22, align: 'right' }],
         s.house.map(function (x) { return [day(x.date), [x.type, x.tenure, x.newBuild ? 'new build' : '', x.standard ? '' : 'not a standard sale'].filter(Boolean).join(', '), { text: money(x.price), bold: true }]; }));
       else d.para('No sale matched. The house may not have sold since 1995, or its address is recorded differently.', { color: GREY, size: 9 });
-      d.sub('Sales in the postcode', s.postcode.length > 30 ? 'latest 30 of ' + s.postcode.length : '');
+      d.sub('Sales in the postcode' + (s.postcodeSince ? ', last 10 years' : ''), s.postcode.length > 30 ? 'latest 30 of ' + s.postcode.length : '');
       if (s.postcode.length) d.table([{ title: 'Date', w: 0.17 }, { title: 'Address', w: 0.5 }, { title: 'Type', w: 0.15 }, { title: 'Price', w: 0.18, align: 'right' }],
         s.postcode.slice(0, 30).map(function (x) { return [day(x.date), addr(x), x.type, { text: money(x.price), bold: true }]; }));
       else d.para('None found.', { color: GREY, size: 9 });
@@ -647,7 +664,7 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
       d.heading('Planning applications', BLUE);
       if (pl.register) d.para((pl.council || 'The council') + '\'s planning register: ' + pl.register, { size: 8.5, color: BLUE, link: pl.register });
       d.sub('This house, all years');
-      if (pl.house.length) pl.house.forEach(function (a) { d.application(a); }); else d.para('None matched in PlanIt. Older records can be missing: check the council\'s register.', { color: GREY, size: 9 });
+      if (pl.house.length) pl.house.forEach(function (a) { d.application(a); }); else d.para('None matched in the public planning records. Older records can be missing: check the council\'s register.', { color: GREY, size: 9 });
       d.sub('Rest of the postcode' + (pl.postcodeSince ? ', since ' + day(pl.postcodeSince) : ''));
       if (pl.postcode.length) pl.postcode.forEach(function (a) { d.application(a); }); else d.para('None.', { color: GREY, size: 9 });
       if (pl.nearby && pl.nearby.length) { d.sub('Neighbours within 250 m'); pl.nearby.slice(0, 20).forEach(function (a) { d.application(a); }); }
@@ -666,10 +683,10 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
 
     var f = data.flood;
     if (f) {
-      d.heading('Flood risk (' + (f.by || 'Environment Agency') + ')', BLUE);
+      d.heading('Flood risk', BLUE);
       var maps = (pics && pics.flood) || [];
       if (maps.length && maps[0].wide) {
-        maps.forEach(function (m) { d.picture(m.data, W - 2 * M, 320, m.label + ' Map data © Google; flood risk © Environment Agency.'); });
+        maps.forEach(function (m) { d.picture(m.data, W - 2 * M, 320, m.label + ' Map data © Google; flood risk from public data.'); });
       } else if (maps.length) {
         var mw = 200;
         d.need(mw + 30);
@@ -711,7 +728,7 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
     p.text('MY HOUSE CHECK', M + 36, 42, { size: 8.5, bold: true, color: YELLOW });
     p.text('Pre-offer house check', M, 84, { size: 22, bold: true, color: '#FFFFFF' });
     addrLines.forEach(function (l, i) { p.text(l, M, 106 + i * 18, { size: 14, bold: true, color: '#FFFFFF' }); });
-    p.text('Checked ' + (meta.date || '') + (meta.model ? '  ·  report by ' + meta.model : ''), M, band - 12, { size: 8.5, color: '#AEB7CA' });
+    p.text('Checked ' + (meta.date || '') + (meta.model ? '  ·  AI report from public data' : ''), M, band - 12, { size: 8.5, color: '#AEB7CA' });
     d.y = band + 20;
 
     if (pics.photo && pics.photo.length) d.picture(pics.photo[0], W - 2 * M, 220);
@@ -728,7 +745,7 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
     }
 
     if (data) { d.heading('At a glance'); d.tiles(glance(data)); }
-    var pr = data ? priceRows(data, meta.advert) : [];
+    var pr = data ? priceRows(data, meta.advert, meta.input) : [];
     if (pr.length) {
       d.heading('Price and advert');
       d.table([{ title: 'Item', w: 0.27 }, { title: 'Details', w: 0.73 }], pr);
@@ -742,7 +759,7 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
       d.y += 50;
       if ((pics.floorplan || []).length) { d.heading('Floor plan'); (pics.floorplan || []).forEach(function (u) { d.picture(u, W - 2 * M, 560, 'Floor plan, from your screenshot'); }); }
       if ((pics.epc || []).length) { d.heading('EPC'); (pics.epc || []).forEach(function (u) { d.picture(u, W - 2 * M, 560, 'EPC, from your screenshot'); }); }
-      if (data) { restrictionsPdf(d, null, data); areaPdf(d, data); }
+      if (data) { restrictionsPdf(d, null, data); areaPdf(d, data, meta.input); }
     } else {
       d.heading('Pros', GOOD);
       if (!r.pros.length) d.para('None identified.', { color: GREY });
@@ -776,7 +793,7 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
         if (s.title === 'Energy and construction') (pics.epc || []).forEach(function (u, i, a) { d.picture(u, W - 2 * M, 560, 'EPC, from your screenshot' + (a.length > 1 ? ' (' + (i + 1) + ' of ' + a.length + ')' : '')); });
       });
 
-      if (data) areaPdf(d, data);
+      if (data) areaPdf(d, data, meta.input);
 
       var q = r.questions;
       if (q.agent.length || q.solicitor.length || q.surveyor.length) {
@@ -798,7 +815,7 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
       if (r) d.newPage(); else d.y += 4;
       appendix(d, data, pics, !!r);
     }
-    d.heading('Sources', NONE);
+    d.heading('Data and licences', NONE);
     (meta.sources || []).forEach(function (s) { d.para('•  ' + s, { size: 8, color: GREY, after: 1 }); });
     d.y += 6;
     d.para((r ? 'This report was written by an AI from public data and the screenshots supplied, on the date shown. ' : 'This file lists public data collected on the date shown. ') + 'It can be wrong or incomplete. It is not a survey, a valuation, or legal or financial advice. Check anything important with your solicitor, surveyor, lender and the official sources.', { size: 8, color: GREY });

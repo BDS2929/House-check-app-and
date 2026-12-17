@@ -261,7 +261,14 @@
   <p class="footer-note" id="runNote"></p>
 
   <details class="extras">
-    <summary class="card" style="display:block"><h2 style="display:inline">Optional: find the advert first, or add screenshots</h2></summary>
+    <summary class="card" style="display:block"><h2 style="display:inline">Optional: council tax band, the advert, screenshots</h2></summary>
+    <div class="card">
+      <h2>Council tax band</h2>
+      <div class="hint">Leave it if you do not know it: the check looks for it in the advert. To look it up: the official band search for <a href="https://www.tax.service.gov.uk/check-council-tax-band/search" data-browse>England and Wales</a> or <a href="https://www.saa.gov.uk/" data-browse>Scotland</a>, or <a href="https://www.chimnie.co.uk/" data-browse>Chimnie</a>.</div>
+      <select class="t" id="fBand" aria-label="Council tax band">
+        <option value="">Not known</option><option>A</option><option>B</option><option>C</option><option>D</option><option>E</option><option>F</option><option>G</option><option>H</option><option value="I">I (Wales only)</option>
+      </select>
+    </div>
     <div class="hint" style="margin-top:10px">Not needed: the check searches for the advert itself. Use this to take the advert's photos and floor plan before the check.</div>
     <button class="btn" id="findAdvert">Find the advert</button>
     <div id="advertFound"></div>
@@ -294,7 +301,7 @@
   </div>
   <div class="card shot" data-kind="other">
     <h2>Anything else <span class="count" hidden></span></h2>
-    <div class="hint">Council planning register pages, the Environment Agency flood map, a survey, notes from a viewing.</div>
+    <div class="hint">Council planning register pages, the official flood map, a survey, notes from a viewing.</div>
     <div class="thumbs"></div>
     <div class="row"><button class="btn small add">+ Add screenshots</button></div>
     <div class="links" data-links="other"></div>

@@ -201,6 +201,7 @@
     $('#formTitle').textContent = id ? 'Update this check' : 'Check a house';
     $('#fNumber').value = input.house.number || input.house.name || '';
     $('#fPostcode').value = input.postcode || '';
+    $('#fBand').value = input.councilBand || '';
     $('#formMsg').innerHTML = '';
     $('#runNote').textContent = !aiKey() ? 'No ' + aiName() + ' key yet: the app will collect the data only. Add a key in Settings for the pros and cons.'
       : provider() === 'claude' ? 'Takes two to four minutes. Each report uses your Claude credit.' : 'Takes two to four minutes. Free with Google Gemini (a limited number of reports a day).';
@@ -215,6 +216,7 @@
     // only the number (or name) and the postcode: the street is found from the records
     input.house = { number: h.number, name: h.name, street: '' };
     input.postcode = $('#fPostcode').value.trim();
+    input.councilBand = $('#fBand').value;
   }
 
   function renderFormLinks() {
@@ -223,7 +225,7 @@
     var set = function (k, html) { var el = $('[data-links="' + k + '"]'); if (el) el.innerHTML = html; };
     set('listing', L ? '<a href="' + L.rightmoveSold + '" data-browse>Rightmove sold prices for ' + esc(pc) + '</a>' : '<span class="small muted">Enter the postcode for quick links.</span>');
     set('epc', L ? '<a href="' + L.epc + '" data-browse>EPC register for ' + esc(pc) + '</a>' : '');
-    set('other', '<a href="https://check-long-term-flood-risk.service.gov.uk/postcode" data-browse>EA long term flood risk</a>');
+    set('other', '<a href="https://check-long-term-flood-risk.service.gov.uk/postcode" data-browse>Official flood risk check (England)</a>');
 
   }
   $('#fPostcode').addEventListener('input', renderFormLinks);
@@ -365,9 +367,9 @@
   /* ------------------------------------------------------------------ running a check */
 
   var STEP_LABELS = {
-    postcode: 'Postcode', sales: 'Sale history', epc: 'EPC (government register)', broadband: 'Broadband (Ofcom)', mobile: '4G and 5G (Ofcom)',
-    advert: 'The advert and council tax (web search)', agent: 'The estate agent\'s advert (photos, floor plan)', planning: 'Planning applications', designations: 'Designations',
-    flood: 'Flood risk', landfill: 'Historic landfill', crime: 'Crime (police.uk)', schools: 'Schools', ai: 'Writing the report'
+    postcode: 'Postcode', sales: 'Sale history', epc: 'Energy certificate (EPC)', broadband: 'Broadband', mobile: '4G and 5G',
+    advert: 'The advert', agent: 'The estate agent\'s advert (photos, floor plan)', planning: 'Planning applications', designations: 'Designations',
+    flood: 'Flood risk', landfill: 'Historic landfill', crime: 'Crime', schools: 'Schools', counciltax: 'Council tax', ai: 'Writing the report'
   };
 
   function setStep(id, state, text) {
@@ -424,7 +426,7 @@
     var data = null, result = null, aiError = '';
     // Progress: the data checks take the first 38% (40% before the AI), the AI the rest
     var dataEnd = key ? 38 : 100, pct = 0, lastSent = -1, lastTime = 0, label = 'Starting…';
-    var WEIGHT = { postcode: 2, sales: 7, epc: 10, broadband: 11, mobile: 12, advert: 16, planning: 23, designations: 26, flood: 31, landfill: 32, crime: 36, schools: 38 };
+    var WEIGHT = { postcode: 2, sales: 7, epc: 10, broadband: 11, mobile: 12, advert: 16, planning: 23, designations: 26, flood: 31, landfill: 32, crime: 35, schools: 37, counciltax: 38 };
     function setPct(n, text) {
       pct = Math.max(pct, Math.min(100, Math.round(n)));
       if (text) label = text;
@@ -451,7 +453,7 @@
         if (old && old.address === addr && Date.now() - Date.parse(old.checkedAt) < 3 * 864e5) return Promise.resolve(old);
         return AI.findAdvert(net, searchOpts, { address: addr, nation: d.nation }).then(function (a) { input.advertSearch = a; return a; });
       };
-      data = await Checks.runAll({ house: input.house, postcode: input.postcode }, { net: net, readPixels: readPixels, onStep: onStep, epcKey: epcKey, findAdvert: findAdvert, broadbandKey: bbKey, mobileKey: mobKey });
+      data = await Checks.runAll({ house: input.house, postcode: input.postcode, councilBand: input.councilBand, advert: input.advert }, { net: net, readPixels: readPixels, onStep: onStep, epcKey: epcKey, findAdvert: findAdvert, broadbandKey: bbKey, mobileKey: mobKey });
       (data.diag || []).forEach(function (d) { log('note: ' + d); });
       if (!data.location) throw new Error((data.steps.postcode && data.steps.postcode.text) || 'The postcode could not be found.');
       if (searchOpts && data.advert) {
@@ -459,10 +461,16 @@
         try { var got = await agentAdvert(data.advert, input); setStep('agent', 'ok', got); data.steps.agent = { state: 'ok', text: got }; }
         catch (e) { var why = String(e.message || e); setStep('agent', 'fail', why); data.steps.agent = { state: 'fail', text: why }; }
       }
+      if (data.councilTax) {
+        // the band may have come from the estate agent's page just read
+        var ctv = Checks.councilTaxView(data, input), ctt = Checks.councilTaxLines(ctv);
+        var ctText = data.councilTax.council + ' ' + data.councilTax.year + ': ' + (ctv.band ? ctt.value + ' (band from ' + ctv.from + ')' : 'band not found; every band is in the report');
+        setStep('counciltax', 'ok', ctText); data.steps.counciltax = { state: 'ok', text: ctText };
+      }
       if (key) {
         setStep('ai', 'run', 'Preparing the screenshots…');
         setPct(39, 'Preparing the screenshots…');
-        var ai = { house: data.house || input.house, postcode: input.postcode, advert: input.advert, images: {} };
+        var ai = { house: data.house || input.house, postcode: input.postcode, advert: input.advert, councilBand: input.councilBand, images: {} };
         var total = 0;
         for (var k = 0; k < KINDS.length; k++) {
           ai.images[KINDS[k]] = [];
@@ -546,7 +554,7 @@
   function renderReport(saved) {
     current = saved;
     var r = saved.report, d = saved.data || {}, html = '';
-    $('#repTitle').innerHTML = esc(saved.address) + '<small>' + esc(niceDate(saved.created)) + (saved.model ? ' · ' + esc(modelName(saved.model)) : '') + '</small>';
+    $('#repTitle').innerHTML = esc(saved.address) + '<small>' + esc(niceDate(saved.created)) + (saved.model ? ' · AI report' : '') + '</small>';
 
     var pics = picturesOf(saved);
     if (pics.photo.length) html += '<img class="hero-photo zoom" src="' + pics.photo[0] + '" alt="The house">';
@@ -662,26 +670,34 @@
     try { var root = el.attachShadow({ mode: 'open' }); root.innerHTML = htmlText; } catch (e) { /* not essential */ }
   }
 
+  /** Council tax (or Northern Ireland rates): the band, the council's yearly charge, every band, where to check. */
+  function councilTaxCell(saved) {
+    var v = Checks.councilTaxView(saved.data || {}, saved.input || {}), t = Checks.councilTaxLines(v);
+    var html = '<b>' + esc(t.value) + '</b><div class="src">' + esc(t.detail) + '</div>' + (t.all ? '<div class="src">' + esc(t.all) + '</div>' : '') +
+      '<div class="src"><a href="' + esc(v.lookup) + '" data-browse>' + (v.nation === 'Northern Ireland' ? 'Official valuation search' : 'Official band search') + '</a>' +
+      (v.nation === 'Northern Ireland' ? '' : ' · <a href="' + esc(v.chimnie) + '" data-browse>Chimnie</a>') + '</div>';
+    return { label: t.label, html: html, short: t.short };
+  }
+
   function advertCard(saved) {
     var d = saved.data || {}, a = d.advert, adv = saved.input && saved.input.advert;
     var h = '<div class="card" id="advertCard"><h2>Price and advert</h2>';
     var rows = [];
     var top = a && a.listings && a.listings[0];
     if (adv && adv.price) rows.push(['Asking price (advert)', esc(adv.price)]);
-    else if (top && (top.price || top.priceText)) rows.push(['Asking price (web search)', esc(top.price ? money(top.price) : top.priceText) + (top.status ? ' · ' + esc(top.status) : '')]);
+    else if (top && (top.price || top.priceText)) rows.push(['Asking price (found online)', esc(top.price ? money(top.price) : top.priceText) + (top.status ? ' · ' + esc(top.status) : '')]);
     var last = d.sales && d.sales.house && d.sales.house[0];
-    if (last) rows.push(['Last sold', money(last.price) + ' <span class="small muted">' + esc(niceDate(last.date)) + ' (HM Land Registry)</span>']);
-    var ct = a && a.councilTax;
-    if (ct && ct.band) rows.push(['Council tax', 'Band ' + esc(ct.band) + (ct.annual ? ', about ' + money(ct.annual) + ' a year' : '') + '<div class="small muted">' + esc([ct.year, ct.council].filter(Boolean).join(', ')) + ' · web search: <a href="' + esc((d.links && d.links.councilTax) || '') + '" data-browse>check on the VOA site</a></div>']);
+    if (last) rows.push(['Last sold', money(last.price) + ' <span class="small muted">' + esc(niceDate(last.date)) + ' (public records)</span>']);
+    if (d.location) { var ctl = councilTaxCell(saved); rows.push([ctl.label, ctl.html]); }
     if (rows.length) h += '<table class="t">' + rows.map(function (r) { return '<tr><td>' + r[0] + '</td><td>' + r[1] + '</td></tr>'; }).join('') + '</table>';
     if (adv) h += '<div class="ok-note">Taken ' + (adv.auto ? 'automatically from the estate agent\'s page (' + esc(adv.site) + ')' : 'from the ' + esc(adv.site) + ' advert') + ': ' + [adv.price && 'price', 'house photo', adv.photos > 1 && (adv.photos - 1) + ' more photos', adv.plans ? adv.plans + ' floor plan' + (adv.plans > 1 ? 's' : '') : 'no floor plan found', adv.text && 'description'].filter(Boolean).join(', ') + '.</div>';
     if (a) {
       if (a.listings && a.listings.length) h += listingRows(a, true);
-      else h += '<div class="small muted" style="margin:8px 0">The web search found no advert for this house' + (a.notes ? ': ' + esc(a.notes) : '.') + '</div>';
+      else h += '<div class="small muted" style="margin:8px 0">No advert was found online for this house' + (a.notes ? ': ' + esc(a.notes) : '.') + '</div>';
       h += otherPages(a);
-      h += '<div class="small muted" style="margin-top:8px">Found by ' + esc(a.by) + '. Prices and status from search results: confirm them on the advert.</div><div class="gchips"></div>';
+      h += '<div class="small muted" style="margin-top:8px">Found online. Prices and status come from search results: confirm them on the advert.</div><div class="gchips"></div>';
     } else if (d.steps && d.steps.advert && d.steps.advert.state === 'fail') {
-      h += '<div class="small muted" style="margin:8px 0">The web search for the advert failed: ' + esc(d.steps.advert.text) + '</div>';
+      h += '<div class="small muted" style="margin:8px 0">The search for the advert failed: ' + esc(d.steps.advert.text) + '</div>';
     } else if (!advertSearchOpts()) {
       h += '<div class="small muted" style="margin:8px 0">Add a free Gemini key in Settings and the check searches the web for the advert.</div>';
     }
@@ -767,7 +783,7 @@
       var addr = addressOf(input, loc ? { location: loc } : null);
       var a = await AI.findAdvert(net, opts, { address: addr, nation: loc ? Checks.nationOf(loc) : '' });
       input.advertSearch = a;
-      out.innerHTML = (a.listings.length ? listingRows(a, false) : '<div class="small muted" style="margin:8px 0">No advert found for this house' + (a.notes ? ': ' + esc(a.notes) : '.') + '</div>') + otherPages(a) + '<div class="small muted" style="margin-top:6px">Found by ' + esc(a.by) + '.</div><div class="gchips"></div>';
+      out.innerHTML = (a.listings.length ? listingRows(a, false) : '<div class="small muted" style="margin:8px 0">No advert found for this house' + (a.notes ? ': ' + esc(a.notes) : '.') + '</div>') + otherPages(a) + '<div class="gchips"></div>';
       showSearchChips($('#advertFound .gchips'), a.searchHtml);
       $$('#advertFound [data-open-advert]').forEach(function (b) { b.addEventListener('click', function () { browse(b.getAttribute('data-open-advert')); }); });
       var first = a.listings.filter(function (l) { return l.url; })[0];
@@ -786,7 +802,7 @@
       return (f.source === 'Surface water' ? 'surface water ' : 'rivers and sea ') + (f.map && f.map.nearestM != null ? f.map.nearestM + ' m' : 'none within 150 m');
     }).join(' · ');
     var fsrc = Checks.floodSources(d.nation || 'England');
-    var h = '<div class="card"><h2>Flood map</h2><div class="hint">' + esc((d.flood && d.flood.by) || 'Environment Agency') + ' flood risk over Google Maps. Red dot: the house. White ring: 50 m. Yellow ring: 150 m. Coloured areas are where the maps show a chance of flooding; the key is below the map.</div>';
+    var h = '<div class="card"><h2>Flood map</h2><div class="hint">Public flood risk data over Google Maps. Red dot: the house. White ring: 50 m. Yellow ring: 150 m. Coloured areas are where the maps show a chance of flooding; the key is below the map.</div>';
     if (!getPref('googleKey')) return h + '<div class="warn" style="margin:0">Add your Google Maps key in Settings to see the flood map on Google Maps.</div></div>';
     h += '<div class="seg"><button data-fm="both" class="on">Both</button><button data-fm="rivers">Rivers and sea</button><button data-fm="surface">Surface water</button></div>';
     h += '<div class="fmap" id="fmMap">Loading the map…</div>';
@@ -887,10 +903,10 @@
     }
 
     if (d.sales) {
-      h += '<h3>Sales of this house (HM Land Registry)</h3>' + (d.sales.house.length ? '<table class="t">' + list(d.sales.house, function (s) {
+      h += '<h3>Sales of this house</h3>' + (d.sales.house.length ? '<table class="t">' + list(d.sales.house, function (s) {
         return '<tr><td>' + esc(niceDate(s.date)) + '</td><td>' + esc([s.type, s.tenure, s.newBuild ? 'new build' : ''].filter(Boolean).join(', ')) + '</td><td class="n">' + money(s.price) + '</td></tr>';
       }) + '</table>' : '<p class="small muted">None matched. The house may not have sold since 1995, or its address is recorded differently.</p>');
-      h += '<h3>All sales in the postcode</h3>' + (d.sales.postcode.length ? '<table class="t">' + list(d.sales.postcode.slice(0, 40), function (s) {
+      h += '<h3>Sales in the postcode' + (d.sales.postcodeSince ? ' (last 10 years)' : '') + '</h3>' + (d.sales.postcode.length ? '<table class="t">' + list(d.sales.postcode.slice(0, 40), function (s) {
         return '<tr><td>' + esc(niceDate(s.date)) + '<div class="src">' + esc(Checks.titleCase(Checks.saleAddress(s))) + '</div></td><td>' + esc(s.type) + '</td><td class="n">' + money(s.price) + '</td></tr>';
       }) + '</table>' : '<p class="small muted">None found.</p>');
       if (!d.sales.byType.length && d.sales.nearError) h += '<h3>Nearby sales, last 3 years</h3><p class="small muted">Not available: ' + esc(d.sales.nearError) + '</p>';
@@ -909,14 +925,14 @@
       };
       var pl = d.planning;
       if (pl.register) h += '<p class="small" style="margin:8px 0 0"><a href="' + esc(pl.register) + '">Open ' + esc(pl.council || 'the council') + '\'s planning register</a> · each reference opens its council page</p>';
-      h += '<h3>Planning: this house (all years)</h3>' + (pl.house.length ? list(pl.house, app) : '<p class="small muted">None matched in PlanIt. Older records may be missing: check the council\'s register.</p>');
+      h += '<h3>Planning: this house (all years)</h3>' + (pl.house.length ? list(pl.house, app) : '<p class="small muted">None matched in the public planning records. Older records may be missing: check the council\'s register.</p>');
       h += '<h3>Planning: rest of the postcode' + (pl.postcodeSince ? ' since ' + esc(niceDate(pl.postcodeSince)) : '') + '</h3>' + (pl.postcode.length ? list(pl.postcode, app) : '<p class="small muted">None.</p>');
       if (pl.nearby && pl.nearby.length) h += '<h3>Planning: neighbours within 250 m</h3>' + list(pl.nearby.slice(0, 25), app);
       h += '<h3>Larger developments (any age close by; 2 km, 8 years)</h3>' + ((pl.major || []).length ? list(pl.major.slice(0, 25), app) : '<p class="small muted">' + (pl.majorError ? 'Not available.' : 'None found.') + '</p>');
     }
 
     if (d.epc) h += epcHtml(d.epc);
-    else if (steps.epc && steps.epc.state === 'fail') h += '<h3>EPC (government register)</h3><p class="small" style="color:var(--bad)">The lookup failed. Send this to Claude:</p><pre class="small" style="white-space:pre-wrap;word-break:break-all;background:#0E1525;padding:8px;border-radius:8px">' + esc(steps.epc.text) + '</pre>';
+    else if (steps.epc && steps.epc.state === 'fail') h += '<h3>Energy certificate (EPC)</h3><p class="small" style="color:var(--bad)">The check failed. Copy the check log and send it:</p><pre class="small" style="white-space:pre-wrap;word-break:break-all;background:#0E1525;padding:8px;border-radius:8px">' + esc(steps.epc.text) + '</pre>';
     if (d.designations) {
       var des = function (e) { return '<li>' + esc(e.label) + (e.name ? ': ' + esc(e.name) : '') + (e.distanceM != null ? ' <span class="src">' + e.distanceM + ' m</span>' : '') + (e['documentation-url'] ? ' <a href="' + esc(e['documentation-url']) + '">details</a>' : '') + '</li>'; };
       h += '<h3>Designations at the house</h3>' + (d.designations.here.length ? '<ul class="find">' + list(d.designations.here, des) + '</ul>' : '<p class="small muted">None found (coverage varies by council).</p>');
@@ -924,7 +940,7 @@
     }
 
     if (d.flood) {
-      h += '<h3>Flood risk (Environment Agency)</h3><table class="t">' + [d.flood.rivers, d.flood.surface].filter(Boolean).map(function (f) {
+      h += '<h3>Flood risk</h3><table class="t">' + [d.flood.rivers, d.flood.surface].filter(Boolean).map(function (f) {
         return '<tr><td>' + esc(f.source) + '</td><td><b>' + esc(f.band) + '</b>' + (f.map ? '<div class="src">Nearest mapped area: ' + (f.map.nearestM == null ? 'none within 150 m' : f.map.nearestM + ' m') + ' · ' + f.map.within50mPct + '% of the 50 m circle</div>' : '') + '</td></tr>';
       }).join('') + '</table>';
       var imgs = [d.flood.rivers, d.flood.surface].filter(function (f) { return f && f.image; });
@@ -939,17 +955,17 @@
       h += '<h3>Historic landfill within 1 km</h3>' + (d.landfill.length ? '<ul class="find">' + list(d.landfill.slice(0, 10), function (l) { return '<li>' + esc(l.name) + (l.distanceM != null ? ' <span class="src">' + l.distanceM + ' m</span>' : '') + '</li>'; }) + '</ul>' : '<p class="small muted">None found.</p>');
     }
     if (d.links) {
-      h += '<h3>Official sites for screenshots</h3><div class="links"><a href="' + d.links.rightmoveSold + '">Rightmove sold prices</a><a href="' + d.links.epc + '">EPC register</a><a href="' + d.links.flood + '">EA flood risk</a><a href="' + d.links.radon + '">Radon map</a><a href="' + d.links.title + '">Land Registry title (£)</a></div>';
+      h += '<h3>Official sites for screenshots</h3><div class="links"><a href="' + d.links.rightmoveSold + '">Rightmove sold prices</a><a href="' + d.links.epc + '">EPC register</a><a href="' + d.links.flood + '">Flood risk (official)</a><a href="' + d.links.radon + '">Radon map</a><a href="' + d.links.title + '">Title register (£)</a></div>';
     }
-    h += '<p class="src" style="margin-top:10px">Contains HM Land Registry data © Crown copyright and database right ' + new Date().getFullYear() + ', OGL v3.0. Planning data from PlanIt and planning.data.gov.uk. Flood and landfill data © Environment Agency.</p>';
+    h += '<p class="src" style="margin-top:10px">' + esc(Checks.licences()) + '</p>';
     return h + '</div></details>';
   }
 
   var EPC_COLOURS = { A: '#008054', B: '#19b459', C: '#8dce46', D: '#ffd500', E: '#fcaa65', F: '#ef8023', G: '#e9153b' };
   /** The EPC as found on the government register: a rating chart like the certificate's, and the main features. */
   function epcHtml(e) {
-    var h = '<h3>EPC (government register)</h3>';
-    if (e.raw) return h + '<p class="small" style="color:var(--bad)">The register answered in a way the app does not understand yet. Send this to Claude:</p><pre class="small" style="white-space:pre-wrap;word-break:break-all;background:#0E1525;padding:8px;border-radius:8px">' + esc(e.raw) + '</pre>';
+    var h = '<h3>Energy certificate (EPC)</h3>';
+    if (e.raw) return h + '<p class="small" style="color:var(--bad)">The certificate could not be read. Copy the check log (below) and send it.</p>';
     var c = e.latest;
     if (!c) return h + '<p class="small muted">No certificate matched this house (' + e.count + ' found in the postcode). Check the register link below.</p>';
     h += '<div class="epc">' + 'ABCDEFG'.split('').map(function (b, i) {
@@ -957,7 +973,7 @@
       return '<div class="er"><span class="eb" style="width:' + (34 + i * 9) + '%;background:' + EPC_COLOURS[b] + '">' + b + '</span>' +
         (cur ? '<span class="ea">Now ' + (c.score != null ? c.score : b) + '</span>' : '') + (pot ? '<span class="ea pot">Could be ' + (c.potentialScore != null ? c.potentialScore : b) + '</span>' : '') + '</div>';
     }).join('') + '</div>';
-    var rows = [['Certificate date', c.date && niceDate(c.date)], ['Floor area', c.floorArea && c.floorArea + ' m²'], ['Property', [c.builtForm, c.propertyType].filter(Boolean).join(' ')], ['Built', c.ageBand], ['Fuel', c.fuel], ['Habitable rooms', c.rooms]];
+    var rows = [['Certificate date', c.date && niceDate(c.date)], ['Floor area', c.floorArea && c.floorArea + ' m²'], ['Property', [c.builtForm, c.propertyType].filter(Boolean).join(' ')], ['Built', c.ageBand], ['Fuel', c.fuelName || c.fuel], ['Habitable rooms', c.rooms]];
     if (!(c.features && c.features.length)) rows = rows.concat([['Walls', c.walls], ['Roof', c.roof], ['Floor', c.floor], ['Windows', c.windows], ['Heating', c.heating], ['Hot water', c.hotWater]]);
     rows = rows.filter(function (r) { return r[1]; });
     h += '<table class="t">' + rows.map(function (r) { return '<tr><td>' + r[0] + '</td><td>' + esc(r[1]) + '</td></tr>'; }).join('') + '</table>';
@@ -966,16 +982,26 @@
         return '<tr><td>' + esc(f.name) + '</td><td>' + esc(f.description) + '</td><td class="n">' + rateChip(f.rating) + '</td></tr>';
       }).join('') + '</table>';
     }
+    if (c.insulation && c.insulation.length) {
+      var insCls = function (t) { return /^Not insulated|Single glazed|Little/.test(t) ? 'vp' : /^Partly|Some insulation|Secondary/.test(t) ? 'a' : /^Insulated|Double|Triple/.test(t) ? 'g' : 'n'; };
+      h += '<h3>Insulation</h3><table class="t">' + c.insulation.map(function (x) {
+        return '<tr><td>' + esc(x.part) + '</td><td><span class="rate ' + insCls(x.status) + '">' + esc(x.status) + '</span><div class="src">' + esc(x.description) + '</div></td></tr>';
+      }).join('') + '</table>';
+      if (c.insulationSavings && c.insulationSavings.length) h += '<p class="src">Heating demand the missing insulation adds, from the certificate: ' + esc(c.insulationSavings.map(function (x) { return x.what + ' about ' + x.kwh.toLocaleString('en-GB') + ' kWh a year'; }).join('; ')) + '.</p>';
+      if (c.insulation.some(function (x) { return x.assumed; })) h += '<p class="src">"Assumed" means the assessor did not see it: a survey can confirm it.</p>';
+    }
     if (c.costs && Object.keys(c.costs).length) {
       h += '<h3>Energy running costs (on the certificate)</h3><table class="t"><tr><th></th><th class="n">Now</th><th class="n">Could be</th></tr>' + Object.keys(c.costs).map(function (k) {
         return '<tr><td>' + esc(k) + '</td><td class="n">' + (c.costs[k].current != null ? money(c.costs[k].current) : '') + '</td><td class="n">' + (c.costs[k].potential != null ? money(c.costs[k].potential) : '') + '</td></tr>';
       }).join('') + '</table><p class="src">At energy prices when the certificate was made' + (c.date ? ' (' + esc(niceDate(c.date)) + ')' : '') + '.</p>';
     }
     if (c.recommendations && c.recommendations.length) {
-      h += '<h3>Recommended improvements</h3><ul class="find">' + c.recommendations.map(function (r) { return '<li>' + esc(r.title) + (r.cost ? ' <span class="src">cost ' + esc(r.cost) + '</span>' : '') + (r.saving ? ' <span class="src">saves ' + esc(r.saving) + ' a year</span>' : '') + '</li>'; }).join('') + '</ul>';
-    }
-    if (!(c.features && c.features.length) && c.certSample) h += '<p class="small muted">The breakdown could not be read from the certificate. Send this to Claude: </p><pre class="small" style="white-space:pre-wrap;word-break:break-all;background:#0E1525;padding:8px;border-radius:8px">' + esc(c.certSample) + '</pre>';
-    if (c.url) h += '<p class="small" style="margin:6px 0 0"><a href="' + esc(c.url) + '">Open the certificate on GOV.UK</a>' + (e.house.length > 1 ? ' · ' + e.house.length + ' certificates for this house' : '') + '</p>';
+      h += '<h3>Improvements recommended on the EPC</h3><table class="t"><tr><th>In this order</th><th>Cost</th><th class="n">Saving a year</th><th class="n">Rating after</th></tr>' + c.recommendations.map(function (r, n) {
+        return '<tr><td>' + (n + 1) + '. ' + esc(r.title) + '</td><td>' + esc(r.cost || '') + '</td><td class="n">' + esc(r.saving || '') + '</td><td class="n"><b>' + esc(r.ratingAfter || '') + '</b></td></tr>';
+      }).join('') + '</table>';
+    } else if (c.features && c.features.length) h += '<p class="small muted">The certificate lists no recommended improvements.</p>';
+    if (!(c.features && c.features.length) && c.certSample) h += '<p class="small muted">The breakdown could not be read from the certificate. Copy the check log (below) and send it.</p>';
+    if (c.url) h += '<p class="small" style="margin:6px 0 0"><a href="' + esc(c.url) + '">Open the certificate</a>' + (e.house.length > 1 ? ' · ' + e.house.length + ' certificates for this house' : '') + '</p>';
     return h;
   }
 
@@ -990,11 +1016,11 @@
   function restrictionsFromData(d) {
     var out = [];
     ((d.designations && d.designations.here) || []).forEach(function (x) {
-      if (/article 4|conservation|listed|tree|green belt|national landscape|aonb|national park/i.test(x.label)) out.push({ restriction: x.label + (x.name ? ': ' + x.name : ''), detail: '', source: 'planning.data.gov.uk', certainty: 'Confirmed' });
+      if (/article 4|conservation|listed|tree|green belt|national landscape|aonb|national park/i.test(x.label)) out.push({ restriction: x.label + (x.name ? ': ' + x.name : ''), detail: '', source: 'Public planning data', certainty: 'Confirmed' });
     });
     var re = /permitted development|remov\w* (of )?(pd|permitted)|class [a-e]\b|article 4|open[- ]plan|restrict\w*|no (fence|wall|extension)|condition \d+.*(fence|wall|extension|garage|enclos)/i;
     ((d.planning && d.planning.house) || []).concat((d.planning && d.planning.postcode) || []).forEach(function (a) {
-      if (re.test(a.description)) out.push({ restriction: 'Planning record mentions a restriction', detail: a.ref + ': ' + a.description, source: 'PlanIt', certainty: 'To check', url: a.url });
+      if (re.test(a.description)) out.push({ restriction: 'Planning record mentions a restriction', detail: a.ref + ': ' + a.description, source: 'Planning record', certainty: 'To check', url: a.url });
     });
     return out;
   }
@@ -1011,10 +1037,10 @@
   }
 
   var SCHOOL_SOURCE = {
-    England: 'Department for Education, Get Information about Schools; Ofsted',
-    Wales: 'Get Information about Schools (Welsh schools)',
-    Scotland: 'Scottish Government, School Roll and Locations',
-    'Northern Ireland': 'Department of Education (NI), School Locations (the open list dates from 2016: check Schools Plus for changes)'
+    England: 'Public schools data with the latest Ofsted grades',
+    Wales: 'Public schools data',
+    Scotland: 'Public schools data',
+    'Northern Ireland': 'Public schools data (the open list dates from 2016: check Schools Plus for changes)'
   };
 
   /** Schools, crime, broadband and mobile, running costs and insurance. */
@@ -1038,7 +1064,7 @@
       h += sec('Crime', cr.total + ' in a year', '<p class="small">' + cr.total + ' crimes recorded within ' + cr.radiusM + ' m from ' + esc(cr.from) + ' to ' + esc(cr.to) + ' (' + cr.months + ' months). Burglary or vehicle crime within 150 m: ' + cr.near150 + '.</p>' +
         '<table class="t">' + cr.byCategory.map(function (c) { return '<tr><td>' + esc(c.category) + '</td><td class="n">' + c.count + '</td></tr>'; }).join('') + '</table>' +
         (cr.streets.length ? '<p class="small">Most often recorded on: ' + esc(cr.streets.map(function (x) { return x.street + ' (' + x.count + ')'; }).join(', ')) + '.</p>' : '') +
-        '<p class="src">police.uk street-level data. Locations are approximate (snapped to nearby points). <a href="' + esc(cr.url) + '">police.uk</a></p>');
+        '<p class="src">Public crime data. Locations are approximate (snapped to nearby points). <a href="' + esc(cr.url) + '">Crime map</a></p>');
     }
     if (d.broadband || d.mobile) {
       var body2 = '';
@@ -1052,13 +1078,13 @@
         body2 += '<h3>Mobile' + (d.mobile.matched ? ' at the house' : ' in the postcode') + '</h3><table class="t"><tr><th></th>' + cols.map(function (c) { return '<th>' + c + '</th>'; }).join('') + '</tr>' +
           Object.keys(ops).map(function (o) { return '<tr><td>' + esc(o) + '</td>' + cols.map(function (c) { return '<td>' + esc(ops[o][c] || '–') + '</td>'; }).join('') + '</tr>'; }).join('') + '</table>';
       }
-      body2 += '<p class="src">Ofcom Connected Nations predictions. <a href="' + esc((d.links && d.links.broadband) || '') + '">Ofcom checker</a></p>';
-      h += sec('Broadband and mobile', d.broadband && d.broadband.house ? d.broadband.house.tier : 'Ofcom', body2);
+      body2 += '<p class="src">Predicted coverage from public data. <a href="' + esc((d.links && d.links.broadband) || '') + '">Official coverage checker</a></p>';
+      h += sec('Broadband and mobile', d.broadband && d.broadband.house ? d.broadband.house.tier : 'coverage', body2);
     }
-    var ct = d.advert && d.advert.councilTax, epc = d.epc && d.epc.latest, ins = d.insurance;
+    var ct = d.location ? councilTaxCell(saved) : null, epc = d.epc && d.epc.latest, ins = d.insurance;
     if (ct || (epc && epc.costs && Object.keys(epc.costs).length) || ins) {
       var body3 = '<table class="t">';
-      if (ct && ct.band) body3 += '<tr><td>Council tax</td><td>Band ' + esc(ct.band) + (ct.annual ? ', about ' + money(ct.annual) + ' a year' : '') + '<div class="src">' + esc([ct.year, ct.council].filter(Boolean).join(', ')) + ' (web search) · <a href="' + esc((d.links && d.links.councilTax) || '') + '" data-browse>check on the VOA site</a></div></td></tr>';
+      if (ct) body3 += '<tr><td>' + ct.label + '</td><td>' + ct.html + '</td></tr>';
       if (epc && epc.costs && Object.keys(epc.costs).length) {
         var tot = Object.keys(epc.costs).reduce(function (t, k) { return t + (epc.costs[k].current || 0); }, 0);
         body3 += '<tr><td>Energy</td><td>About ' + money(tot) + ' a year<div class="src">EPC estimate for heating, hot water and lighting at ' + esc(epc.date ? epc.date.slice(0, 4) : 'its') + ' prices' + (epc.fuel ? ' · ' + esc(epc.fuel) : '') + '</div></td></tr>';
@@ -1066,7 +1092,7 @@
       if (ins) body3 += '<tr><td>Home insurance</td><td>No quote possible. UK average ' + money(ins.average.combined) + ' a year for buildings and contents<div class="src">' + esc(ins.average.source + ', ' + ins.average.period) + '</div></td></tr>';
       body3 += '</table>';
       if (ins && ins.factors.length) body3 += '<h3>What will affect the insurance price</h3><ul class="find">' + ins.factors.map(function (x) { return '<li><b>' + esc(x.factor) + '</b> (' + esc(x.effect.toLowerCase()) + '): ' + esc(x.detail) + '</li>'; }).join('') + '</ul>';
-      h += sec('Running costs and insurance', ct && ct.band ? 'Band ' + ct.band : 'costs', body3);
+      h += sec('Running costs and insurance', ct && ct.short ? ct.short : 'costs', body3);
     }
     return h ? '<div class="card"><h2>The area and running costs</h2>' + h + '</div>' : '';
   }
@@ -1115,16 +1141,15 @@
     }
     if (!pics.flood.length && fl) pics.flood = (await Promise.all([fl.rivers, fl.surface].filter(function (f) { return f && f.image; }).map(floodJpeg))).filter(Boolean);
     var meta = {
-      address: saved.address, date: niceDate(saved.created), model: saved.model ? modelName(saved.model) : '', pictures: pics,
+      address: saved.address, date: niceDate(saved.created), model: saved.model ? 'AI' : '', pictures: pics,
       sources: [
-        'Contains HM Land Registry data © Crown copyright and database right ' + new Date(saved.created).getFullYear() + '. Licensed under the Open Government Licence v3.0.',
-        'Planning applications: PlanIt (planit.org.uk), from council registers. Designations: planning.data.gov.uk (OGL).',
-        'Flood risk, flood warning areas and historic landfill: © Environment Agency copyright and/or database right.',
-        (saved.report ? 'Report written by ' + modelName(saved.model || '') + '. ' : '') + 'Screenshots supplied by the buyer: ' + KINDS.map(function (k) { return (saved.input.images[k] || []).length + ' ' + { photo: 'house photo', listing: 'listing', floorplan: 'floor plan', epc: 'EPC', other: 'other' }[k]; }).join(', ') + '.'
+        (saved.report ? 'Report written by AI from the data above. ' : '') + 'Screenshots supplied by the buyer: ' + KINDS.map(function (k) { return (saved.input.images[k] || []).length + ' ' + { photo: 'house photo', listing: 'listing', floorplan: 'floor plan', epc: 'EPC', other: 'other' }[k]; }).join(', ') + '.',
+        Checks.licences(new Date(saved.created).getFullYear())
       ]
     };
     var b64;
     meta.advert = saved.input && saved.input.advert;
+    meta.input = saved.input || {};
     try { b64 = HousePdf.housePdf(saved.report, meta, saved.data); } catch (e) { toast('Could not make the PDF: ' + e.message); return; }
     var name = 'House check ' + saved.address.replace(/[^A-Za-z0-9 ,-]/g, '').slice(0, 60) + ' ' + saved.created.slice(0, 10) + '.pdf';
     call('savePdf', { name: name, data: b64 }).then(function (uri) {

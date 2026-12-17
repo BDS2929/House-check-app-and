@@ -50,7 +50,7 @@ Without the key the app still checks flood risk and puts the plain EA flood maps
 
 ### Schools data
 
-The schools list for the whole UK is built once a month by `.github/workflows/schools.yml` and published on the `data` branch (`schools/<cell>.json`): England and Wales from the Department for Education's Get Information about Schools, with Ofsted grades from Ofsted's monthly management information; Scotland from the Scottish Government's School Roll and Locations; Northern Ireland from the Department of Education's School Locations (OpenDataNI; the open file dates from 2016). Run it by hand from the Actions tab (Schools data → Run workflow) to refresh it.
+The schools list for the whole UK is built once a month by `.github/workflows/schools.yml` and published on the `data` branch (`schools/<cell>.json`): England and Wales from the Department for Education's Get Information about Schools, with Ofsted grades from Ofsted's monthly management information; Scotland from the Scottish Government's School Roll and Locations; Northern Ireland from the Department of Education's School Locations (OpenDataNI; the open file dates from 2016). The same job builds `counciltax.json`: each council's Band D council tax for the current year from the official tables (England: Council Tax levels set by local authorities, Table 9 area Band D; Wales: Council Tax levels; Scotland: Band D council tax by council). The app multiplies Band D by the legal ratio for the house's band. Run it by hand from the Actions tab (Public data → Run workflow) to refresh it.
 
 ## Across the UK
 
@@ -67,19 +67,22 @@ The app works for any UK postcode. It reads the nation from the postcode and use
 | Crime | police.uk | police.uk | Not published by street: link | police.uk |
 | Schools | GIAS, Ofsted grades | GIAS (Estyn links) | Scottish Government school list | Department of Education school list |
 | Broadband, 4G/5G | Ofcom | Ofcom | Ofcom | Ofcom |
-| Advert, council tax | Web search | Web search | Web search | Web search (domestic rates) |
+| Advert | Web search | Web search | Web search | Web search |
+| Council tax | Band from the advert, the buyer or the web search; council's Band D × band ratio | Same, bands A to I | Same, Scottish ratios | Domestic rates: link to the LPS valuation search |
 
 ## Where the data comes from
 
 | Check | Source | Licence |
 |---|---|---|
 | Postcode position, parish, council | postcodes.io (ONS / OS data) | Open Government Licence |
-| Sale history of the house, the postcode and nearby sales (3 years, about 800 m) | HM Land Registry Price Paid Data (SPARQL) | Open Government Licence; attribution required |
+| Sale history: every sale of the house, the rest of the postcode for 10 years, nearby sales (3 years, about 800 m) | HM Land Registry Price Paid Data (SPARQL) | Open Government Licence; attribution required |
 | Planning applications: the house (all years), the postcode (5 years), larger schemes (any age close by; 2 km, 8 years). Searched by coordinates, so new postcodes work | PlanIt (planit.org.uk), from council registers | See planit.org.uk; rate limited |
 | Crime within 500 m, last 12 months | police.uk street-level data | Open Government Licence |
 | Schools within 5 km with Ofsted grades | Department for Education, Get Information about Schools | Open Government Licence |
 | Broadband speeds and 4G/5G coverage (with free keys) | Ofcom Connected Nations API | Ofcom API terms of use |
 | The advert, asking price and council tax band | Gemini with Google Search (free allowance on the 2.5 models) | Search results; confirm on the advert and the VOA site |
+| Council tax for each band | Official Band D tables (MHCLG, Welsh Government, Scottish Government), built monthly | Open Government Licence |
+| Council tax band lookup by hand | VOA (England and Wales), Scottish Assessors, Chimnie (links only: Chimnie's terms forbid automated collection) | – |
 | Photos, floor plan, price, description | The estate agent's own advert page (read once during the check), or the advert the buyer opens in the app's browser | The agent's content: for the buyer's own use |
 | Insurance average | Association of British Insurers, Property Insurance Premium Tracker (Q3 2026) | Quoted figure |
 | Conservation areas, listed buildings, Article 4, TPOs, green belt, flood zones and more | planning.data.gov.uk | Open Government Licence |
@@ -91,7 +94,9 @@ The app works for any UK postcode. It reads the nation from the postcode and use
 
 Rightmove, Zoopla and the other portals are never contacted by the app automatically: their terms do not allow automated access. The web search finds their adverts from Google's results; the buyer opens one in the app's browser and taps **Take photos, floor plan and price from this advert**. When the search also finds the advert on the estate agent's own website, the check reads that one page itself. Screenshots can still be added from the phone or shared into the app.
 
-With a free key from the government's Get energy performance of buildings data service (GOV.UK One Login, then My account), the app looks up the house's EPC itself: rating, score, potential, floor area, walls, roof, heating, with an EPC chart in the report and the PDF.
+With a free key from the government's Get energy performance of buildings data service (GOV.UK One Login, then My account), the app looks up the house's EPC itself: rating, score, potential, floor area, every rated part, the insulation of walls, roof, floor and windows, the heating demand that insulation would save, and every recommended improvement with its cost, saving and the rating after it, with an EPC chart in the report and the PDF.
+
+The report and the PDF say "public data" rather than naming the services. The attribution lines the licences require (Land Registry, Environment Agency, Natural Resources Wales, SEPA, Google) appear once, in small print at the end.
 
 ## Before going public
 
