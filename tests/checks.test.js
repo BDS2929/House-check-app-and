@@ -954,3 +954,29 @@ test('advert search: without an AI the street decides; a used-up or wrong key sa
   await assert.rejects(AI.findAdvert(refused, { geminiKey: 'AQ.test', geminiModel: 'gemini-3.5-flash' }, { address: 'x' }), /Add a free web search key in Settings/);
   assert.ok(AI.isSearchKey('tvly-dev-abcdefghijk1234')); assert.ok(!AI.isSearchKey('AQ.abc'));
 });
+
+const PC_ANSWER = ok({ status: 200, result: { postcode: 'AB1 3FE', latitude: 51.8563, longitude: -1.3071, admin_district: 'Mid District', parish: 'Northfield', region: 'South East', pfa: 'Middle Valley', lsoa21: 'Mid District 001A', codes: { admin_district: 'E07000999', pfa: 'E23000099', lsoa21: 'E01099999' } } });
+
+test('the full address to confirm: matching homes first, flats told apart, every address when none matches', async () => {
+  const sale = (saon, paon, street) => ({ saon: saon ? { value: saon } : undefined, paon: { value: paon }, street: { value: street }, town: { value: 'MIDDLETON' }, postcode: { value: 'AB1 3FE' }, amount: { value: '300000' }, date: { value: '2020-01-01' }, category: { value: 'http://landregistry.data.gov.uk/def/ppi/standardPricePaidTransaction' } });
+  const net = stubNet([
+    [/api\.postcodes\.io/, PC_ANSWER],
+    [/landregistry/, ok({ results: { bindings: [sale('', 'THE WILLOWS, 4', 'ORCHARD WAY'), sale('', '4', 'ORCHARD WAY'), sale('', '6', 'ORCHARD WAY'), sale('FLAT 2', '10', 'ORCHARD WAY'), sale('FLAT 3', '10', 'ORCHARD WAY')] } })],
+    [/domestic\/search/, ok({ data: { assessments: [{ certificateNumber: '1', addressLine1: '14 Orchard Way', addressLine2: 'Middleton', postcode: 'AB1 3FE', registrationDate: '2024-01-01', currentEnergyEfficiencyBand: 'C' }] } })]
+  ]);
+  const r = await C.findAddresses(net, 'ab13fe', '4', { epcKey: 'token' });
+  assert.equal(r.postcode, 'AB1 3FE');
+  assert.ok(r.matches.length >= 1);
+  assert.ok(r.matches.every((x) => /\b4\b/.test(x.address) && !/14/.test(x.address)), r.matches.map((x) => x.address).join(' | '));
+  assert.ok(r.all.some((x) => x.address === '14 Orchard Way, Middleton' && x.from.includes('energy certificates')));
+  const flats = await C.findAddresses(net, 'AB1 3FE', '10');
+  assert.deepEqual(flats.matches.map((x) => x.address), ['Flat 2, 10 Orchard Way, Middleton', 'Flat 3, 10 Orchard Way, Middleton']);
+  assert.equal(flats.matches[0].flat, 'Flat 2');
+  assert.ok(C.matchesHouse('FLAT 2, 10 ORCHARD WAY', { number: '10', flat: 'Flat 2', street: 'Orchard Way' }));
+  assert.ok(!C.matchesHouse('FLAT 3, 10 ORCHARD WAY', { number: '10', flat: 'Flat 2', street: 'Orchard Way' }), 'the chosen flat only');
+  const none = await C.findAddresses(net, 'AB1 3FE', '99');
+  assert.equal(none.matches.length, 0); assert.equal(none.all.length, 4, 'every home to pick from, each once');
+  assert.deepEqual(r.matches.map((x) => x.address), ['The Willows, 4 Orchard Way, Middleton'], '"THE WILLOWS, 4" and "4" are one house');
+  assert.deepEqual(C.addressParts('Flat 2, 10 High Street, Town'), { flat: 'Flat 2', number: '10', name: '', street: 'High Street', town: 'Town' });
+});
+

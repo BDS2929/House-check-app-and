@@ -207,6 +207,7 @@
       : provider() === 'claude' ? 'Takes two to four minutes. Each report uses your Claude credit.' : 'Takes two to four minutes. Free with Google Gemini (a limited number of reports a day).';
     renderThumbs();
     renderFormLinks();
+    showConfirmed();
     var af = $('#advertFound'); if (af) af.innerHTML = input.advert ? '<div class="ok-note">Taken from the ' + esc(input.advert.site) + ' advert' + (input.advert.price ? ': ' + esc(input.advert.price) : '') + '.</div>' : '';
     show('form');
   }
@@ -218,6 +219,7 @@
     input.postcode = $('#fPostcode').value.trim();
     input.councilBand = $('#fBand').value;
   }
+  ['#fNumber', '#fPostcode'].forEach(function (sel) { $(sel).addEventListener('input', function () { if (input) showConfirmed(); }); });
 
   function renderFormLinks() {
     var pc = Checks.normPostcode($('#fPostcode').value);
@@ -392,6 +394,8 @@
   }
 
   function addressOf(inp, data) {
+    // the address the buyer confirmed before the check
+    if (inp.confirmed && inp.confirmed.address) return inp.confirmed.address;
     // the address as HM Land Registry records it, when the house has sold since 1995
     if (data && data.address && data.address.line1) return [data.address.line1, data.address.town, Checks.normPostcode(inp.postcode)].filter(Boolean).join(', ');
     var h = inp.house;
@@ -400,13 +404,74 @@
     return [first || 'House', place, Checks.normPostcode(inp.postcode)].filter(Boolean).join(', ');
   }
 
+  /* ------------------------------------------------------------------ before the checks: the full address, with or without the AI */
+
+  function confirmKey() { return String($('#fNumber').value || '').trim().toUpperCase().replace(/\s+/g, ' ') + '|' + Checks.normPostcode(input.postcode); }
+  var addrFound = null;   // the last address lookup: { key, r }
+
+  /** Run: first the buyer confirms the full address and chooses with or without the AI report. */
   async function runCheck() {
     readForm();
     var msg = $('#formMsg');
     if (!Checks.normPostcode(input.postcode)) { msg.innerHTML = '<div class="err">Enter a full postcode, like SW1A 1AA.</div>'; return; }
     if (!input.house.number && !input.house.name) { msg.innerHTML = '<div class="err">Enter the house number or its name.</div>'; return; }
     msg.innerHTML = '';
-    var key = aiKey();
+    var ck = confirmKey(), typed = String($('#fNumber').value || '').trim();
+    var r = addrFound && addrFound.key === ck ? addrFound.r : null;
+    if (!r) {
+      sheet('<h2 style="margin:0 0 6px">Finding the address…</h2><p class="muted small" style="margin:0">Looking up ' + esc(typed) + ', ' + esc(Checks.normPostcode(input.postcode)) + ' on public records.</p>');
+      try { r = await Checks.findAddresses(net, input.postcode, typed, { epcKey: getPref('epcKey') }); addrFound = { key: ck, r: r }; }
+      catch (e) { closeSheet(); msg.innerHTML = '<div class="err">' + esc(e.message || e) + '</div>'; return; }
+    }
+    var list = r.matches.length ? r.matches : r.all, pc = r.postcode;
+    var was = input.confirmed && input.confirmed.key === ck ? input.confirmed : null, pick = '';
+    if (was && was.unlisted) pick = 'typed';
+    else if (was) list.forEach(function (x, i) { if (x.address + ', ' + pc === was.address) pick = String(i); });
+    else if (r.matches.length === 1) pick = '0';
+    var intro = r.matches.length === 1 ? 'Found on public records:' : r.matches.length ? r.matches.length + ' homes match "' + typed + '". Pick the right one:' :
+      r.all.length ? 'No address on public records matches "' + typed + '" in ' + pc + '. If the house is below, pick it:' :
+      'No addresses on public records for ' + pc + ' (new homes are often missing). The check can still run with what you typed.';
+    var hasAi = !!aiKey(), useAi = hasAi && input.useAi !== false;
+    function opt(name, value, on, title, text, off) {
+      return '<label class="addr' + (off ? ' off' : '') + '"><input type="radio" name="' + name + '" value="' + value + '"' + (on ? ' checked' : '') + (off ? ' disabled' : '') + '><span><b>' + title + '</b>' + (text ? '<span class="src"> · ' + text + '</span>' : '') + '</span></label>';
+    }
+    sheet('<h2 style="margin:0 0 6px">Is this the house?</h2><p class="muted small" style="margin:0 0 8px">' + esc(intro) + '</p>' +
+      '<div class="addr-list">' + list.map(function (x, i) {
+        return opt('addrPick', String(i), pick === String(i), esc(x.address) + ', ' + esc(pc), esc(x.from.join(' and ')));
+      }).join('') + opt('addrPick', 'typed', pick === 'typed' || !list.length, 'Not listed: use what I typed', esc(typed) + ', ' + esc(pc)) + '</div>' +
+      '<h3 style="margin:14px 0 4px;font-size:15px">The check</h3>' +
+      opt('aiPick', 'ai', useAi, 'With the AI report', hasAi ? 'pros and cons, questions to ask and a written report by ' + esc(aiName()) + ' (a minute or two more)' : 'add a free Google Gemini key in Settings first', !hasAi) +
+      opt('aiPick', 'data', !useAi, 'Public data only', 'every check, no AI: quicker. The AI report can be added later') +
+      '<div class="grid" style="margin-top:12px"><button class="btn" id="addrBack">Cancel</button><button class="btn primary" id="addrOk">Run the check</button></div>');
+    $('#addrBack').addEventListener('click', closeSheet);
+    $('#addrOk').addEventListener('click', function () {
+      var sel = document.querySelector('input[name="addrPick"]:checked');
+      if (!sel) { toast('Tap the house in the list first.'); return; }
+      if (sel.value === 'typed') input.confirmed = { key: ck, address: '', house: Checks.parseHouse(typed), unlisted: true, at: new Date().toISOString() };
+      else {
+        var x = list[+sel.value];
+        input.confirmed = { key: ck, address: x.address + ', ' + pc, house: { flat: x.flat || '', number: x.number || '', name: x.name || '', street: x.street || '' }, from: x.from, at: new Date().toISOString() };
+      }
+      var ai = document.querySelector('input[name="aiPick"]:checked');
+      input.useAi = !!(ai && ai.value === 'ai');
+      closeSheet();
+      showConfirmed();
+      startCheck();
+    });
+  }
+
+  /** Under the form: the address the check will use. */
+  function showConfirmed() {
+    var el = $('#fConfirmed');
+    if (!el || !input) return;
+    var c = input.confirmed, ok = c && c.key === confirmKey();
+    el.innerHTML = ok ? (c.address ? '✓ ' + esc(c.address) : 'Not on public records: the check uses what you typed.') : '';
+    el.hidden = !ok;
+  }
+
+  async function startCheck() {
+    if (input.confirmed && input.confirmed.house) input.house = Object.assign({}, input.house, input.confirmed.house);
+    var key = input.useAi === false ? '' : aiKey();
     var epcKey = getPref('epcKey');
     var searchOpts = advertSearchOpts(), bbKey = getPref('broadbandKey'), mobKey = getPref('mobileKey');
     $('#steps').innerHTML = Object.keys(STEP_LABELS).filter(function (k) {
@@ -470,7 +535,7 @@
       if (key) {
         setStep('ai', 'run', 'Preparing the screenshots…');
         setPct(39, 'Preparing the screenshots…');
-        var ai = { house: data.house || input.house, postcode: input.postcode, advert: input.advert, councilBand: input.councilBand, images: {} };
+        var ai = { house: data.house || input.house, postcode: input.postcode, advert: input.advert, councilBand: input.councilBand, address: input.confirmed && input.confirmed.address, images: {} };
         var total = 0;
         for (var k = 0; k < KINDS.length; k++) {
           ai.images[KINDS[k]] = [];
@@ -891,7 +956,7 @@
       var ovImg = null;
       for (var t = 0; t < 2 && !ovImg; t++) {
         try {
-          var ov = await net({ url: Checks.wmsBox(src, box, w * 2, h * 2), binary: true, timeout: 60 });
+          var ov = await net({ url: Checks.wmsBox(src, box, w, h), binary: true, timeout: 60 });
           if (ov.status === 200 && ov.base64) ovImg = await loadImage('data:' + (ov.type || 'image/png').split(';')[0] + ';base64,' + ov.base64);
         } catch (e) { ovImg = null; }
       }
@@ -1133,6 +1198,7 @@
   async function rewrite(saved) {
     if (!aiKey()) { openSettings(); toast('Add a free Google Gemini key first.'); return; }
     openForm(saved.input, saved.id);
+    input.useAi = true;
     runCheck();
   }
 
@@ -1196,6 +1262,7 @@
     }
     try { await call('freeze', { text: 'Export in progress\nWriting the PDF…' }); } catch (e) { /* not in the app */ }
     if (fl && !pics.flood.length) toast('The flood map could not be put on the Google map in the PDF (' + why + '). The PDF has the flood maps on their own.', 7000);
+    var floodNote = fl && !pics.flood.length ? why : '';
     if (!pics.flood.length && fl) pics.flood = (await Promise.all([fl.rivers, fl.surface].filter(function (f) { return f && f.image; }).map(floodJpeg))).filter(Boolean);
     var meta = {
       address: saved.address, date: niceDate(saved.created), model: saved.model ? 'AI' : '', pictures: pics,
@@ -1206,6 +1273,7 @@
     };
     var b64;
     meta.advert = saved.input && saved.input.advert;
+    pics.floodNote = floodNote;
     meta.input = saved.input || {};
     try { b64 = HousePdf.housePdf(saved.report, meta, saved.data); } catch (e) { toast('Could not make the PDF: ' + e.message); return; }
     var name = 'House check ' + saved.address.replace(/[^A-Za-z0-9 ,-]/g, '').slice(0, 60) + ' ' + saved.created.slice(0, 10) + '.pdf';
