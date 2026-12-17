@@ -141,11 +141,12 @@ def ofsted_grades():
     date_c = col('inspection', 'end', 'date') or col('publication', 'date') or col('inspection', 'date')
     card = [h for h in heads if any(w in h.lower() for w in REPORT_CARD) and 'previous' not in h.lower() and 'oeif' not in h.lower()]
     other_overall = [h for h in heads if 'overall effectiveness' in h.lower() and h != overall_c]
-    print('other overall columns:', other_overall, '| graded/date columns:', [h for h in heads if 'graded' in h.lower() or 'date' in h.lower()][:12])
+    ungraded_c = next((h for h in heads if 'ungraded' in h.lower() and 'outcome' in h.lower()), None)
+    ungraded_date_c = next((h for h in heads if 'ungraded' in h.lower() and 'publication' in h.lower()), None)
     oeif_parts = [(h, n) for w, n in (('quality of education', 'Quality of education'), ('behaviour and attitudes', 'Behaviour'), ('personal development', 'Personal development'), ('leadership and management', 'Leadership'))
                   for h in heads if 'oeif' in h.lower() and w in h.lower()]
     oeif_date_c = next((h for h in heads if 'oeif' in h.lower() and 'publication' in h.lower()), None) or next((h for h in heads if 'oeif' in h.lower() and 'start date' in h.lower()), None)
-    out, empty_examples = {}, []
+    out = {}
     for r in reader:
         urn = num(r.get(urn_c)) if urn_c else None
         if not urn:
@@ -180,11 +181,14 @@ def ofsted_grades():
                         bits.append(name + ' ' + GRADES[v].lower())
                 grade = ('Judgements: ' + ', '.join(bits)) if bits else ''
             when = iso(r.get(oeif_date_c)) if oeif_date_c and grade else ''
-        if not grade and len(empty_examples) < 3:
-            empty_examples.append({h: r.get(h) for h in heads if any(w in h.lower() for w in ('urn', 'inspection type', 'overall', 'quality', 'relate', 'category', 'publication'))})
+            if not grade and ungraded_c:
+                # an ungraded inspection that kept the earlier grade: "School remains Good"
+                v = (r.get(ungraded_c) or '').strip()
+                if v and v.upper() != 'NULL':
+                    grade = v
+                    when = iso(r.get(ungraded_date_c)) if ungraded_date_c else ''
         out[urn] = (grade[:220], when)
     print('Ofsted grades read:', len(out), 'overall column:', overall_c, 'report card columns:', card)
-    print('without a grade, e.g.:', empty_examples)
     from collections import Counter
     print('examples:', [v for v in list(out.values()) if v[0].startswith('Report')][:2], Counter(v[0] for v in out.values() if not v[0].startswith('Report')).most_common(6), 'with a date:', sum(1 for v in out.values() if v[1]))
     return out
