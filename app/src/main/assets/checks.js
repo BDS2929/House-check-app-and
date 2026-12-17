@@ -271,6 +271,8 @@
     return parseSales(parseJson(res, 'Land Registry'));
   }
 
+  function money(n) { return '£' + Math.round(n).toLocaleString('en-GB'); }
+
   function median(a) {
     if (!a.length) return null;
     var s = a.slice().sort(function (x, y) { return x - y; }), m = Math.floor(s.length / 2);
@@ -318,6 +320,17 @@
       url: r.url || '',
       planit: r.link || ''
     };
+  }
+
+  /** The council's planning register (the start of its application pages), for a direct link. */
+  function registerOf(apps) {
+    var counts = {};
+    (apps || []).forEach(function (a) {
+      var m = /^(https?:\/\/[^\/]+)(\/[^?#]*?)?(\/[^\/?#]*)?(\?|#|$)/.exec(a.url || '');
+      if (m) counts[m[1]] = (counts[m[1]] || 0) + 1;
+    });
+    var best = Object.keys(counts).sort(function (a, b) { return counts[b] - counts[a]; })[0];
+    return best ? best + '/' : '';
   }
 
   async function planitSearch(net, params) {
@@ -568,6 +581,8 @@
   }
 
   /** A certificate record in plain fields (and all its simple values, for the AI). */
+  function featDesc(br, name) { var f = br.features.filter(function (x) { return x.name === name; })[0]; return f ? f.description : ''; }
+
   function cleanEpc(r) {
     var flat = {};
     (function walk(o, prefix) {
@@ -586,7 +601,7 @@
     var band = String(pick(flat, ['currentEnergyEfficiencyBand', 'currentEnergyRating', 'currentEnergyBand', 'energyRating', 'currentBand', 'energyBand', 'rating']) || '').toUpperCase().slice(0, 1);
     var pband = String(pick(flat, ['potentialEnergyEfficiencyBand', 'potentialEnergyRating', 'potentialEnergyBand', 'potentialBand']) || '').toUpperCase().slice(0, 1);
     var area = parseFloat(pick(flat, ['totalFloorArea', 'floorArea', 'totalFloorAreaM2']));
-    var details = {};
+    var details = {}, br = epcBreakdown(r);
     Object.keys(flat).forEach(function (k) { var v = String(flat[k]); if (v.length < 220) details[k] = v; });
     return {
       address: line, postcode: String(pick(flat, ['postcode', 'address.postcode']) || ''), certificate: cert,
@@ -596,14 +611,88 @@
       floorArea: isNaN(area) ? null : area,
       propertyType: String(pick(flat, ['propertyType', 'dwellingType']) || ''), builtForm: String(pick(flat, ['builtForm']) || ''),
       ageBand: String(pick(flat, ['constructionAgeBand', 'constructionAge']) || ''),
-      walls: String(pick(flat, ['wallsDescription', 'walls']) || ''), roof: String(pick(flat, ['roofDescription', 'roof']) || ''),
-      floor: String(pick(flat, ['floorDescription']) || ''), windows: String(pick(flat, ['windowsDescription', 'glazedType', 'glazingType']) || ''),
-      heating: String(pick(flat, ['mainheatDescription', 'mainHeatingDescription', 'mainHeating']) || ''), fuel: String(pick(flat, ['mainFuel', 'mainFuelType']) || ''),
-      hotWater: String(pick(flat, ['hotwaterDescription', 'hotWaterDescription']) || ''),
+      walls: String(pick(flat, ['wallsDescription', 'walls']) || featDesc(br, 'Walls')), roof: String(pick(flat, ['roofDescription', 'roof']) || featDesc(br, 'Roof')),
+      floor: String(pick(flat, ['floorDescription']) || featDesc(br, 'Floor')), windows: String(pick(flat, ['windowsDescription', 'glazedType', 'glazingType']) || featDesc(br, 'Windows')),
+      heating: String(pick(flat, ['mainheatDescription', 'mainHeatingDescription', 'mainHeating']) || featDesc(br, 'Main heating')), fuel: String(pick(flat, ['mainFuel', 'mainFuelType']) || ''),
+      hotWater: String(pick(flat, ['hotwaterDescription', 'hotWaterDescription']) || featDesc(br, 'Hot water')),
       rooms: String(pick(flat, ['numberHabitableRooms', 'habitableRooms']) || ''),
       url: cert ? 'https://find-energy-certificate.service.gov.uk/energy-certificate/' + encodeURIComponent(cert) : '',
-      details: details
+      details: details,
+      features: br.features, recommendations: br.recommendations, costs: br.costs, co2: br.co2
     };
+  }
+
+  /* The EPC's breakdown: each part of the house with its description and rating (Very good … Very poor),
+     the running costs and the recommended improvements. The register has used several layouts, so
+     both "walls_description / walls_energy_eff" fields and lists of {name, description, rating} are read. */
+  var FEATURE_NAMES = [
+    ['Walls', /^walls?$|wall/], ['Roof', /roof/], ['Floor', /^floors?$|floor(?!area)/], ['Windows', /window|glaz/],
+    ['Main heating', /^main_?heat(ing)?$|mainheat(?!c)|main_?heating(?!_?cont)/], ['Heating controls', /mainheatc|heating_?cont|controls/],
+    ['Hot water', /hot_?water/], ['Lighting', /lighting/], ['Secondary heating', /second_?heat|secondary/]
+  ];
+  var RATING_WORDS = { 5: 'Very good', 4: 'Good', 3: 'Average', 2: 'Poor', 1: 'Very poor' };
+  function ratingWord(v) {
+    if (v == null || v === '') return '';
+    var n = parseInt(v, 10);
+    if (!isNaN(n) && RATING_WORDS[n]) return RATING_WORDS[n];
+    var t = String(v).toLowerCase().replace(/_/g, ' ');
+    var w = ['very good', 'good', 'average', 'very poor', 'poor'].filter(function (x) { return t.indexOf(x) >= 0; })[0];
+    return w ? w.charAt(0).toUpperCase() + w.slice(1) : '';
+  }
+  function featureName(key) {
+    var k = String(key || '').toLowerCase().replace(/[^a-z_]/g, '');
+    for (var i = 0; i < FEATURE_NAMES.length; i++) if (FEATURE_NAMES[i][1].test(k)) return FEATURE_NAMES[i][0];
+    return '';
+  }
+  function epcBreakdown(raw) {
+    var features = {}, recs = [], costs = {}, misc = {};
+    function addFeature(name, desc, rating) {
+      if (!name || !desc || /^(n\/a|none|not applicable)$/i.test(String(desc).trim())) return;
+      var f = features[name] = features[name] || { name: name, description: '', rating: '' };
+      if (!f.description || String(desc).length > f.description.length && f.description.indexOf(desc) < 0) f.description = f.description ? f.description + '; ' + desc : String(desc);
+      if (!f.rating) f.rating = ratingWord(rating);
+    }
+    (function walk(o, path) {
+      if (o == null) return;
+      if (Array.isArray(o)) {
+        o.forEach(function (x) { walk(x, path); });
+        return;
+      }
+      if (typeof o !== 'object') return;
+      var keys = Object.keys(o), lk = {};
+      keys.forEach(function (k) { lk[k.toLowerCase().replace(/[^a-z0-9]/g, '')] = o[k]; });
+      // a list entry such as {name: "wall", description: "...", energyEfficiencyRating: 4}
+      var label = lk.name || lk.feature || lk.element || lk.type;
+      var desc = lk.description || lk.desc;
+      var rating = lk.energyefficiencyrating != null ? lk.energyefficiencyrating : lk.energyefficiency != null ? lk.energyefficiency : lk.energyeff != null ? lk.energyeff : lk.rating;
+      if (typeof label === 'string' && desc && featureName(label)) addFeature(featureName(label), desc, rating);
+      // a recommendation
+      var title = lk.improvementtitle || lk.improvementsummarytext || lk.improvement || lk.improvementdescription || (/recommend/i.test(path) ? lk.description || lk.text : '');
+      if (title && (lk.indicativecost != null || lk.typicalsaving != null || /recommend|improvement/i.test(path))) {
+        recs.push({ title: String(title).slice(0, 160), cost: String(lk.indicativecost || '').slice(0, 40), saving: String(lk.typicalsaving || lk.typicalsavingperyear || '').slice(0, 40), ratingAfter: String(lk.energyperformancerating || lk.energyperformanceratingimprovement || lk.ratingafter || '').slice(0, 10) });
+      }
+      keys.forEach(function (k) {
+        var v = o[k], kl = k.toLowerCase();
+        // flat fields: walls_description + walls_energy_eff
+        var m = /^(.*?)[_-]?(description|desc)$/.exec(kl);
+        if (m && typeof v === 'string' && featureName(m[1])) {
+          var r = keys.filter(function (k2) {
+            var l2 = k2.toLowerCase();
+            return /energy[_-]?eff|efficiency[_-]?rating/.test(l2) && featureName(l2.replace(/[_-]?(energy[_-]?eff|efficiency[_-]?rating).*$/, '')) === featureName(m[1]);
+          })[0];
+          addFeature(featureName(m[1]), v, r ? o[r] : '');
+        }
+        // running costs: heating_cost_current, hotWaterCostPotential …
+        var c = /(heating|hot[_-]?water|lighting)[_-]?cost[_-]?(current|potential)/.exec(kl.replace(/([a-z])([A-Z])/g, '$1_$2'));
+        if (c && isFinite(parseFloat(v))) { var part = c[1].replace(/[_-]/g, '') === 'hotwater' ? 'Hot water' : c[1].charAt(0).toUpperCase() + c[1].slice(1); (costs[part] = costs[part] || {})[c[2]] = Math.round(parseFloat(v)); }
+        if (/^co2[_-]?emiss(ions)?[_-]?current$|currentcarbonemission|co2emissionscurrent/.test(kl.replace(/[_-]/g, '')) && isFinite(parseFloat(v))) misc.co2 = parseFloat(v);
+        if (typeof v === 'object') walk(v, path + '.' + k);
+      });
+    })(raw, '');
+    var list = FEATURE_NAMES.map(function (f) { return features[f[0]]; }).filter(Boolean);
+    var seen = {};
+    recs = recs.filter(function (r) { var k = r.title.toLowerCase(); if (seen[k]) return false; seen[k] = 1; return true; }).slice(0, 10);
+    return { features: list, recommendations: recs, costs: costs, co2: misc.co2 != null ? misc.co2 : null };
   }
 
   function bandOf(score) {
@@ -643,8 +732,8 @@
     if (all.length && !all.some(function (c) { return c.address; })) return { raw: 'Address not found in: ' + JSON.stringify(epcRecords(j)[0]).slice(0, 1400), house: [], count: all.length };
     var mine = all.filter(function (c) { return matchesHouse(c.address, house); }).sort(function (a, b) { return (b.date || '').localeCompare(a.date || ''); });
     var latest = mine[0] || null;
-    // The full certificate (walls, roof, heating…) when the search gave only a summary
-    if (latest && latest.certificate && !latest.walls && !latest.heating) {
+    // The full certificate (walls, roof, heating… with their ratings) when the search gave only a summary
+    if (latest && latest.certificate && !(latest.features && latest.features.length >= 3)) {
       var tries = ['/certificate?certificate_number=', '/certificate?certificateNumber=', '/certificate/'];
       for (var i = 0; i < tries.length; i++) {
         try {
@@ -652,14 +741,236 @@
           if (r.status !== 200) continue;
           var cj = JSON.parse(r.body), rec = epcRecords(cj)[0] || (cj && (cj.data && !Array.isArray(cj.data) ? cj.data : cj));
           var full = cleanEpc(rec);
-          if (full.walls || full.heating || full.roof) {
-            Object.keys(full).forEach(function (k) { if (full[k] !== '' && full[k] != null && !(k === 'details' && !Object.keys(full[k]).length)) latest[k] = k === 'details' ? Object.assign({}, latest.details, full.details) : full[k]; });
+          if (full.walls || full.heating || full.roof || full.features.length) {
+            Object.keys(full).forEach(function (k) {
+              var v = full[k];
+              if (v === '' || v == null) return;
+              if (k === 'details') { latest.details = Object.assign({}, latest.details, v); return; }
+              if (Array.isArray(v) && !v.length) return;
+              if (k === 'costs' && !Object.keys(v).length) return;
+              latest[k] = v;
+            });
+            if (!latest.features.length) latest.certSample = String(r.body).slice(0, 1500);
             break;
           }
+          latest.certSample = String(r.body).slice(0, 1500);
         } catch (e) { /* the summary is still useful */ }
       }
     }
-    return { house: mine, latest: latest, count: all.length };
+    // recommendations, when the certificate did not include them
+    if (latest && latest.certificate && !(latest.recommendations && latest.recommendations.length)) {
+      try {
+        var rr = await net({ url: EPC_API + '/domestic/recommendations?certificate_number=' + enc(latest.certificate), headers: headers, timeout: 40 });
+        if (rr.status === 200) { var rb = epcBreakdown(JSON.parse(rr.body)); if (rb.recommendations.length) latest.recommendations = rb.recommendations; }
+      } catch (e) { /* optional */ }
+    }
+    return { house: mine, latest: latest, count: all.length, addresses: all.map(function (c) { return c.address; }).filter(Boolean) };
+  }
+
+  /* ------------------------------------------------------------------ the street, from the house number */
+
+  /** "23" or "23a" is a number; anything else is a house name. */
+  function parseHouse(text) {
+    var t = String(text || '').trim().replace(/\s+/g, ' ');
+    if (/^\d+[A-Za-z]?$/.test(t)) return { number: t.toUpperCase(), name: '', street: '' };
+    var m = /^(\d+[A-Za-z]?)[, ]+(.+)$/.exec(t);          // "23 Pheasant Drive"
+    if (m) return { number: m[1].toUpperCase(), name: '', street: m[2] };
+    return { number: '', name: t, street: '' };
+  }
+  /** The street in an address line such as "23, PHEASANT DRIVE, HIGH WYCOMBE" or "Flat 2, 23 Pheasant Drive". */
+  function streetFrom(address, house) {
+    var parts = String(address || '').split(',').map(function (x) { return x.trim(); }).filter(Boolean);
+    for (var i = 0; i < parts.length; i++) {
+      var p = parts[i];
+      if (house.number) {
+        var re = new RegExp('^(?:.*\\s)?' + house.number.replace(/[^0-9A-Z]/gi, '') + '\\s+(.+)$', 'i');
+        var m = re.exec(p);
+        if (m && /[A-Za-z]{3,}/.test(m[1])) return m[1];
+        if (normText(p) === normText(house.number) && parts[i + 1]) return parts[i + 1];
+      } else if (house.name && normText(p).indexOf(normText(house.name).replace(/^THE /, '')) >= 0) {
+        for (var j = i + 1; j < parts.length; j++) {
+          var nxt = parts[j].replace(/^\d+[A-Za-z]?\s*/, '');
+          if (/[A-Za-z]{3,}/.test(nxt)) return nxt;
+        }
+      }
+    }
+    return '';
+  }
+  /** The most common street among the addresses that match the house. */
+  function pickStreet(addresses, house) {
+    var votes = {};
+    addresses.forEach(function (a) {
+      if (!matchesHouse(a, house)) return;
+      var st = streetFrom(a, house);
+      if (st) { var k = titleCase(st); votes[k] = (votes[k] || 0) + 1; }
+    });
+    return Object.keys(votes).sort(function (x, y) { return votes[y] - votes[x]; })[0] || '';
+  }
+
+  /* ------------------------------------------------------------------ broadband and mobile (Ofcom) */
+
+  var OFCOM = 'https://api-proxy.ofcom.org.uk';
+  async function ofcom(net, kind, key, postcode) {
+    var res = await net({ url: OFCOM + '/' + kind + '/coverage/' + enc(normPostcode(postcode).replace(' ', '')), headers: { 'Ocp-Apim-Subscription-Key': key, Accept: 'application/json' }, timeout: 40 });
+    if (res.status === 401 || res.status === 403) throw new Error('Ofcom did not accept the ' + kind + ' key (' + res.status + '). Ofcom approves each key: check it is approved for ' + (kind === 'mobile' ? 'Mobile' : 'Broadband') + ' Coverage.');
+    if (res.status === 404) return [];
+    var j = parseJson(res, 'Ofcom ' + kind);
+    return j.Availability || j.availability || (Array.isArray(j) ? j : []);
+  }
+  function lowerKeys(o) { var r = {}; Object.keys(o || {}).forEach(function (k) { r[k.toLowerCase()] = o[k]; }); return r; }
+  function premisesOf(entries, house) {
+    var mine = (entries || []).filter(function (e) {
+      var l = lowerKeys(e);
+      return matchesHouse(l.addressshortdescription || l.address || '', house);
+    });
+    return mine[0] || null;
+  }
+  function num(v) { var n = parseFloat(v); return isFinite(n) && n > 0 ? n : 0; }
+  function speedsOf(e) {
+    var l = lowerKeys(e);
+    var down = Math.max(num(l.maxpredicteddown), num(l.maxbbpredicteddown), num(l.maxsfbbpredicteddown), num(l.maxufbbpredicteddown));
+    var up = Math.max(num(l.maxpredictedup), num(l.maxbbpredictedup), num(l.maxsfbbpredictedup), num(l.maxufbbpredictedup));
+    return { down: down, up: up, basic: num(l.maxbbpredicteddown), superfast: num(l.maxsfbbpredicteddown), ultrafast: num(l.maxufbbpredicteddown) };
+  }
+  function bbClass(down) { return down >= 1000 ? 'Gigabit' : down >= 300 ? 'Ultrafast' : down >= 30 ? 'Superfast' : down >= 10 ? 'Basic' : down > 0 ? 'Slow' : 'None'; }
+  function broadbandSummary(entries, house) {
+    var mine = premisesOf(entries, house), all = (entries || []).map(speedsOf);
+    var downs = all.map(function (x) { return x.down; }).filter(function (x) { return x > 0; }).sort(function (a, b) { return a - b; });
+    var h = mine ? speedsOf(mine) : null;
+    return {
+      premises: entries.length, matched: !!mine, address: mine ? String(lowerKeys(mine).addressshortdescription || '') : '',
+      house: h && Object.assign(h, { tier: bbClass(h.down) }),
+      postcodeBest: downs.length ? downs[downs.length - 1] : 0, postcodeWorst: downs.length ? downs[0] : 0,
+      tier: bbClass(h ? h.down : downs.length ? downs[downs.length - 1] : 0)
+    };
+  }
+  var OPS = { EE: 'EE', TF: 'O2', VO: 'Vodafone', H3: 'Three' };
+  function signal(v) { var n = parseInt(v, 10); return isNaN(n) ? null : n >= 4 ? 'Likely' : n === 3 ? 'Limited' : n > 0 ? 'Weak' : 'None'; }
+  function mobileSummary(entries, house) {
+    var e = premisesOf(entries, house) || (entries || [])[0];
+    if (!e) return null;
+    var ops = {};
+    Object.keys(e).forEach(function (k) {
+      var m = /^(EE|TF|VO|H3)(.*)$/i.exec(k);
+      if (!m || /no4g/i.test(k)) return;
+      var rest = m[2].toLowerCase(), op = OPS[m[1].toUpperCase()];
+      var where = /indoor/.test(rest) ? 'indoor' : /outdoor/.test(rest) ? 'outdoor' : '';
+      if (!where) return;
+      var what = /5g/.test(rest) ? '5G' : /4g/.test(rest) ? '4G' : /3g/.test(rest) ? '3G' : /voice/.test(rest) ? 'Calls' : /data/.test(rest) ? 'Data' : '';
+      if (!what) return;
+      (ops[op] = ops[op] || {})[what + ' ' + where] = signal(e[k]);
+    });
+    return { matched: !!premisesOf(entries, house), operators: ops };
+  }
+
+  /* ------------------------------------------------------------------ crime (police.uk) */
+
+  var CRIME = {
+    'anti-social-behaviour': 'Anti-social behaviour', 'bicycle-theft': 'Bicycle theft', 'burglary': 'Burglary', 'criminal-damage-arson': 'Criminal damage and arson',
+    'drugs': 'Drugs', 'other-theft': 'Other theft', 'possession-of-weapons': 'Possession of weapons', 'public-order': 'Public order', 'robbery': 'Robbery',
+    'shoplifting': 'Shoplifting', 'theft-from-the-person': 'Theft from the person', 'vehicle-crime': 'Vehicle crime', 'violent-crime': 'Violence and sexual offences', 'other-crime': 'Other crime'
+  };
+  function polygonAround(lat, lng, radiusM, points) {
+    var out = [];
+    for (var i = 0; i < points; i++) {
+      var a = 2 * Math.PI * i / points;
+      out.push((lat + radiusM * Math.cos(a) / 111320).toFixed(5) + ',' + (lng + radiusM * Math.sin(a) / (111320 * Math.cos(lat * Math.PI / 180))).toFixed(5));
+    }
+    return out.join(':');
+  }
+  async function crime(net, lat, lng, pause) {
+    var dates = parseJson(await net({ url: 'https://data.police.uk/api/crimes-street-dates', timeout: 30 }), 'Police data');
+    var months = dates.map(function (d) { return d.date; }).sort().reverse().slice(0, 12);
+    var poly = polygonAround(lat, lng, 500, 12), cats = {}, perMonth = [], streets = {}, total = 0, failed = 0, closest = [];
+    for (var i = 0; i < months.length; i++) {
+      try {
+        var arr = parseJson(await net({ url: 'https://data.police.uk/api/crimes-street/all-crime?poly=' + poly + '&date=' + months[i], timeout: 40 }), 'Police data');
+        perMonth.push({ month: months[i], count: arr.length });
+        arr.forEach(function (c) {
+          total++;
+          cats[c.category] = (cats[c.category] || 0) + 1;
+          var st = c.location && c.location.street && c.location.street.name;
+          if (st) streets[st] = (streets[st] || 0) + 1;
+          if (c.location && (c.category === 'burglary' || c.category === 'vehicle-crime')) {
+            var d = distanceM(lat, lng, parseFloat(c.location.latitude), parseFloat(c.location.longitude));
+            if (d <= 150) closest.push(c.category);
+          }
+        });
+      } catch (e) { failed++; }
+      if (pause) await pause(120);
+    }
+    if (failed === months.length) throw new Error('police.uk did not answer');
+    var byCategory = Object.keys(cats).map(function (k) { return { category: CRIME[k] || k, slug: k, count: cats[k] }; }).sort(function (a, b) { return b.count - a.count; });
+    return {
+      radiusM: 500, from: perMonth[perMonth.length - 1].month, to: perMonth[0].month, months: perMonth.length, total: total, perMonth: perMonth.slice().reverse(),
+      byCategory: byCategory, burglary: cats['burglary'] || 0, vehicle: cats['vehicle-crime'] || 0, near150: closest.length,
+      streets: Object.keys(streets).sort(function (a, b) { return streets[b] - streets[a]; }).slice(0, 5).map(function (k) { return { street: k, count: streets[k] }; }),
+      url: 'https://www.police.uk/pu/your-area/'
+    };
+  }
+
+  /* ------------------------------------------------------------------ schools (Get Information about Schools, built monthly into the app's data branch) */
+
+  var SCHOOLS_URL = 'https://raw.githubusercontent.com/BDS2929/House-check-app-and/data/schools/';
+  var CELL = { lat: 0.2, lng: 0.3 };
+  function schoolCells(lat, lng, km) {
+    var b = boxAround(lat, lng, km * 1000), out = {};
+    for (var y = Math.floor(b.s / CELL.lat); y <= Math.floor(b.n / CELL.lat); y++)
+      for (var x = Math.floor(b.w / CELL.lng); x <= Math.floor(b.e / CELL.lng); x++) out[y + '_' + x] = 1;
+    return Object.keys(out);
+  }
+  async function schools(net, lat, lng) {
+    var rows = [], fields = null, got = 0, built = '';
+    var cells = schoolCells(lat, lng, 5);
+    for (var i = 0; i < cells.length; i++) {
+      var res = await net({ url: SCHOOLS_URL + cells[i] + '.json', timeout: 40 });
+      if (res.status === 404) { got++; continue; }
+      var j = parseJson(res, 'Schools');
+      fields = j.fields; built = j.built || built; got++;
+      rows = rows.concat(j.rows || []);
+    }
+    if (!fields) {
+      // no school in these map cells, or no schools list published yet
+      var idx = await net({ url: SCHOOLS_URL + 'index.json', timeout: 30 });
+      if (idx.status !== 200) throw new Error('the schools list is not available yet');
+      return { built: '', primary: [], secondary: [], other: [], admissionsUrl: 'https://www.gov.uk/schools-admissions/applying-for-a-place' };
+    }
+    var list = rows.map(function (r) { var o = {}; fields.forEach(function (f, k) { o[f] = r[k]; }); return o; })
+      .map(function (o) { o.distanceM = Math.round(distanceM(lat, lng, o.lat, o.lng)); return o; })
+      .filter(function (o) { return o.distanceM <= 5000; })
+      .sort(function (a, b) { return a.distanceM - b.distanceM; });
+    function links(o) {
+      o.ofstedUrl = 'https://reports.ofsted.gov.uk/provider/21/' + o.urn;
+      o.performanceUrl = 'https://www.compare-school-performance.service.gov.uk/school/' + o.urn;
+      o.giasUrl = 'https://get-information-schools.service.gov.uk/Establishments/Establishment/Details/' + o.urn;
+      return o;
+    }
+    var primary = list.filter(function (o) { return /primary|infant|junior|first|all-through/i.test(o.phase) && !o.independent && !o.special; }).slice(0, 5).map(links);
+    var secondary = list.filter(function (o) { return /secondary|all-through|middle|upper|high/i.test(o.phase) && !o.independent && !o.special; }).slice(0, 4).map(links);
+    var other = list.filter(function (o) { return o.independent; }).slice(0, 3).map(links);
+    return { built: built, primary: primary, secondary: secondary, other: other, admissionsUrl: 'https://www.gov.uk/schools-admissions/applying-for-a-place' };
+  }
+
+  /* ------------------------------------------------------------------ insurance: what drives the price (no quote is possible) */
+
+  var INSURANCE_AVERAGE = { combined: 389, buildings: 310, contents: 118, period: 'July to September 2026', source: 'Association of British Insurers, Property Insurance Premium Tracker' };
+  function insuranceFactors(data) {
+    var f = [], epc = data.epc && data.epc.latest, fl = data.flood || {};
+    function band(x) { return x && x.band || ''; }
+    var worst = [band(fl.rivers), band(fl.surface)].filter(Boolean);
+    if (worst.some(function (b) { return /high|medium/i.test(b); })) f.push({ factor: 'Flood risk', effect: 'Raises the price', detail: 'Rivers and sea: ' + (band(fl.rivers) || '?') + '; surface water: ' + (band(fl.surface) || '?') + '.' });
+    else if (worst.length) f.push({ factor: 'Flood risk', effect: 'Neutral', detail: 'Rivers and sea: ' + (band(fl.rivers) || '?') + '; surface water: ' + (band(fl.surface) || '?') + '.' });
+    var age = epc && epc.ageBand || '';
+    var yr = parseInt((/(\d{4})\D*$/.exec(age) || [])[1] || (/(\d{4})/.exec(age) || [])[1], 10);
+    if (/2009|20[1-2]\d/.test(age) || yr >= 2009) f.push({ factor: 'Built from 2009', effect: 'Can raise the price', detail: 'Homes built from 2009 are not covered by Flood Re, the scheme that keeps flood cover affordable.' });
+    if (epc && /thatch/i.test(epc.roof || '')) f.push({ factor: 'Thatched roof', effect: 'Raises the price', detail: 'Needs a specialist insurer.' });
+    if (epc && /timber frame|system built|park home|cob|prefab/i.test((epc.walls || '') + ' ' + (epc.propertyType || ''))) f.push({ factor: 'Non-standard construction', effect: 'Raises the price', detail: 'Walls: ' + epc.walls + '. Some insurers and lenders treat this as non-standard.' });
+    var listed = data.designations && (data.designations.here || []).some(function (d) { return /listed/i.test(d.label); });
+    if (listed) f.push({ factor: 'Listed building', effect: 'Raises the price', detail: 'Rebuilding to listed standards costs more; tell the insurer.' });
+    if (data.crime) f.push({ factor: 'Burglary nearby', effect: data.crime.burglary >= 24 ? 'Can raise the price' : 'Neutral', detail: data.crime.burglary + ' burglaries within 500 m in the last ' + data.crime.months + ' months (police.uk).' });
+    if (data.landfill && data.landfill.length && data.landfill[0].distanceM != null && data.landfill[0].distanceM < 250) f.push({ factor: 'Landfill close by', effect: 'Ask', detail: 'Historic landfill ' + data.landfill[0].distanceM + ' m away.' });
+    f.push({ factor: 'Subsidence', effect: 'Ask', detail: 'Not checked by the app. Clay ground and nearby trees matter; ask the surveyor and the insurer.' });
+    return { average: INSURANCE_AVERAGE, factors: f };
   }
 
   /* ------------------------------------------------------------------ handy links for screenshots */
@@ -668,11 +979,21 @@
     var pc = normPostcode(postcode), slug = pc.toLowerCase().replace(' ', '-');
     return {
       rightmoveSold: 'https://www.rightmove.co.uk/house-prices/' + slug + '.html',
+      zoopla: 'https://www.zoopla.co.uk/for-sale/property/' + slug + '/?q=' + enc(pc),
+      onthemarket: 'https://www.onthemarket.com/for-sale/property/' + slug + '/',
       epc: 'https://find-energy-certificate.service.gov.uk/find-a-certificate/search-by-postcode?postcode=' + enc(pc),
       flood: 'https://check-long-term-flood-risk.service.gov.uk/postcode',
       radon: 'https://www.ukradon.org/information/ukmaps',
-      title: 'https://search-property-information.service.gov.uk/'
+      title: 'https://search-property-information.service.gov.uk/',
+      councilTax: 'https://www.tax.service.gov.uk/check-council-tax-band/search',
+      crime: 'https://www.police.uk/pu/your-area/',
+      broadband: 'https://www.ofcom.org.uk/phones-and-broadband/coverage-and-speeds/ofcom-checker'
     };
+  }
+
+  /** A Google search for the house's advert, for the app's browser. */
+  function googleSearch(address) {
+    return 'https://www.google.com/search?q=' + enc('"' + address + '" for sale rightmove OR zoopla OR onthemarket');
   }
 
   /* ------------------------------------------------------------------ run them all */
@@ -700,8 +1021,19 @@
     var lat = data.location.lat, lng = data.location.lng;
     data.links = links(data.postcode, lat, lng);
 
+    // The house: a number or a name; the street is found from the official records below
+    var house = data.house = Object.assign({ number: '', name: '', street: '' }, input.house);
+    var addressBook = [];
+    function learnStreet(source) {
+      if (house.street) return;
+      var st = pickStreet(addressBook, house);
+      if (st) { house.street = st; data.streetFrom = source; }
+    }
+
     data.sales = await attempt('sales', 'Sale history (HM Land Registry)…', async function () {
       var subject = await landRegistry(net, [data.postcode]);
+      addressBook = addressBook.concat(subject.map(saleAddress));
+      learnStreet('HM Land Registry');
       var near = [], nearError = '', since = iso(yearsAgo(3, now));
       try {
         var pcs = (await nearbyPostcodes(net, lat, lng, 1000)).map(function (p) { return p.postcode; }).filter(function (p) { return normPostcode(p) !== data.postcode; }).slice(0, 40);
@@ -712,7 +1044,7 @@
         }
         near = near.filter(function (x) { return x.date >= since; }).sort(function (x, y) { return y.date.localeCompare(x.date); });
       } catch (e) { nearError = String(e.message || e); }
-      var s = summariseSales(subject, near, input.house);
+      var s = summariseSales(subject, near, house);
       s.nearError = near.length ? '' : nearError;
       if (s.house.length) {
         var last = s.house[0];
@@ -725,27 +1057,74 @@
 
     if (opts.epcKey) {
       data.epc = await attempt('epc', 'EPC from the government register…', async function () {
-        var e = await epcLookup(net, opts.epcKey, data.postcode, input.house);
+        var e = await epcLookup(net, opts.epcKey, data.postcode, house);
+        if (e.addresses) { addressBook = addressBook.concat(e.addresses); learnStreet('EPC register'); }
         if (e.raw) note('epc', 'fail', 'answer not understood (see What the app found)');
-        else note('epc', 'ok', e.latest ? 'Rated ' + (e.latest.band || '?') + (e.latest.score != null ? ' (' + e.latest.score + ')' : '') + (e.latest.date ? ', ' + e.latest.date.slice(0, 4) : '') + (e.latest.floorArea ? ', ' + e.latest.floorArea + ' m²' : '') : 'No certificate matched this house (' + e.count + ' in the postcode)');
+        else note('epc', 'ok', e.latest ? 'Rated ' + (e.latest.band || '?') + (e.latest.score != null ? ' (' + e.latest.score + ')' : '') + (e.latest.date ? ', ' + e.latest.date.slice(0, 4) : '') + (e.latest.floorArea ? ', ' + e.latest.floorArea + ' m²' : '') + (e.latest.features && e.latest.features.length ? ', ' + e.latest.features.length + ' features rated' : '') : 'No certificate matched this house (' + e.count + ' in the postcode)');
         return e;
       });
     }
 
+    if (opts.broadbandKey) {
+      data.broadband = await attempt('broadband', 'Broadband speeds (Ofcom)…', async function () {
+        var entries = await ofcom(net, 'broadband', opts.broadbandKey, data.postcode);
+        addressBook = addressBook.concat(entries.map(function (e) { return lowerKeys(e).addressshortdescription || ''; }));
+        learnStreet('Ofcom');
+        var b = broadbandSummary(entries, house);
+        note('broadband', 'ok', b.house ? b.tier + ', up to ' + b.house.down + ' Mbit/s download' : entries.length ? 'Up to ' + b.postcodeBest + ' Mbit/s in the postcode (house not matched)' : 'No data for this postcode');
+        return b;
+      });
+    }
+    if (opts.mobileKey) {
+      data.mobile = await attempt('mobile', '4G and 5G coverage (Ofcom)…', async function () {
+        var m = mobileSummary(await ofcom(net, 'mobile', opts.mobileKey, data.postcode), house);
+        if (!m) { note('mobile', 'ok', 'No data for this postcode'); return null; }
+        var good5 = Object.keys(m.operators).filter(function (o) { return /Likely/.test(m.operators[o]['5G outdoor'] || ''); });
+        var good4 = Object.keys(m.operators).filter(function (o) { return /Likely/.test(m.operators[o]['4G indoor'] || m.operators[o]['Data indoor'] || ''); });
+        note('mobile', 'ok', '4G indoors: ' + (good4.join(', ') || 'none likely') + '; 5G outdoors: ' + (good5.join(', ') || 'none likely'));
+        return m;
+      });
+    }
+
+    if (!data.address && (house.street || house.name)) {
+      data.address = { line1: [house.name, [house.number, house.street].filter(Boolean).join(' ')].filter(Boolean).join(', '), town: data.location.town || data.location.parish || data.location.district || '' };
+    }
+
+    if (opts.findAdvert) {
+      data.advert = await attempt('advert', 'Searching the web for the advert and council tax…', async function () {
+        var a = await opts.findAdvert(data);
+        var l = (a.listings || [])[0];
+        note('advert', 'ok', (l ? [l.site, l.price ? money(l.price) : l.priceText, l.status].filter(Boolean).join(' · ') + (a.listings.length > 1 ? ' (+' + (a.listings.length - 1) + ' more)' : '') : 'No advert found for this house') +
+          (a.councilTax && a.councilTax.band ? '; council tax band ' + a.councilTax.band : ''));
+        return a;
+      });
+    }
+
     data.planning = await attempt('planning', 'Planning applications…', async function () {
-      var near = await planitSearch(net, { pcode: data.postcode, krad: '0.25', pg_sz: '300', compress: '1' });
-      var g = groupPlanning(near.apps, input.house, data.postcode);
-      g.nearby = g.nearby.slice(0, 60);
+      // Searched by the postcode's coordinates: PlanIt does not know new postcodes (new-build estates)
+      var where = { lat: lat.toFixed(6), lng: lng.toFixed(6) };
+      var near = await planitSearch(net, Object.assign({ krad: '0.35', pg_sz: '500', compress: '1' }, where));
+      var g = groupPlanning(near.apps, house, data.postcode);
+      // this house: its whole history; the rest of the postcode: the last 5 years
+      var since = iso(yearsAgo(5, now));
+      g.postcodeAll = g.postcode.length;
+      g.postcode = g.postcode.filter(function (a) { return (a.received || '') >= since; });
+      g.postcodeSince = since;
+      var nearMajor = g.nearby.filter(isMajor);
+      delete g.nearby;
       await pause(800);
+      var seenRefs = {};
+      g.house.concat(g.postcode).forEach(function (a) { seenRefs[a.ref] = 1; });
       try {
-        var big = await planitSearch(net, { pcode: data.postcode, krad: '2', start_date: iso(yearsAgo(8, now)), not_near: '1', pg_sz: '300', compress: '1' });
-        var seenRefs = {};
-        g.house.concat(g.postcode, g.nearby).forEach(function (a) { seenRefs[a.ref] = 1; });
-        g.major = big.apps.filter(function (a) { return !seenRefs[a.ref] && isMajor(a); }).slice(0, 30);
+        var big = await planitSearch(net, Object.assign({ krad: '2', start_date: iso(yearsAgo(8, now)), pg_sz: '500', compress: '1' }, where));
+        // larger schemes: within 2 km in the last 8 years, and any age close by (a new estate's own permission)
+        g.major = nearMajor.concat(big.apps.filter(isMajor)).filter(function (a) { if (seenRefs[a.ref]) return false; seenRefs[a.ref] = 1; return true; })
+          .sort(function (a, b) { return (a.distanceM || 0) - (b.distanceM || 0); }).slice(0, 30);
         g.majorChecked = big.apps.length;
-      } catch (e) { g.major = []; g.majorError = String(e.message || e); }
+      } catch (e) { g.major = nearMajor.slice(0, 30); g.majorError = String(e.message || e); }
       g.council = (near.apps[0] && near.apps[0].council) || '';
-      note('planning', 'ok', g.house.length + ' for this house, ' + g.postcode.length + ' elsewhere in the postcode, ' + (g.major || []).length + ' larger developments within 2 km');
+      g.register = registerOf(near.apps);
+      note('planning', 'ok', g.house.length + ' for this house, ' + g.postcode.length + ' elsewhere in the postcode since ' + since.slice(0, 4) + ', ' + (g.major || []).length + ' larger developments');
       return g;
     });
 
@@ -773,6 +1152,20 @@
       return l;
     });
 
+    data.crime = await attempt('crime', 'Crime in the last 12 months (police.uk)…', async function () {
+      var c = await crime(net, lat, lng, pause);
+      note('crime', 'ok', c.total + ' crimes within 500 m in ' + c.months + ' months; ' + c.burglary + ' burglaries');
+      return c;
+    });
+
+    data.schools = await attempt('schools', 'Schools nearby (Department for Education)…', async function () {
+      var sc = await schools(net, lat, lng);
+      note('schools', 'ok', sc.primary.length + ' primary and ' + sc.secondary.length + ' secondary schools within 5 km' + (sc.primary[0] ? '; nearest primary ' + sc.primary[0].distanceM + ' m' : ''));
+      return sc;
+    });
+
+    data.insurance = insuranceFactors(data);
+
     return data;
   }
 
@@ -783,7 +1176,10 @@
     cleanApp: cleanApp, groupPlanning: groupPlanning, planitUrl: planitUrl, cleanEntity: cleanEntity, LABELS: LABELS,
     bandFrom: bandFrom, parseFloodInfo: parseFloodInfo, parseLandfill: parseLandfill, wmsUrl: wmsUrl, EA: EA,
     links: links, runAll: runAll, lookupPostcode: lookupPostcode, UA_NOTE: UA_NOTE, titleCase: titleCase, isMajor: isMajor,
-    epcRecords: epcRecords, cleanEpc: cleanEpc, epcLookup: epcLookup, bandOf: bandOf,
+    epcRecords: epcRecords, cleanEpc: cleanEpc, epcLookup: epcLookup, bandOf: bandOf, epcBreakdown: epcBreakdown, ratingWord: ratingWord,
+    googleSearch: googleSearch, registerOf: registerOf,
+    parseHouse: parseHouse, streetFrom: streetFrom, pickStreet: pickStreet, broadbandSummary: broadbandSummary, mobileSummary: mobileSummary,
+    polygonAround: polygonAround, crime: crime, schools: schools, schoolCells: schoolCells, insuranceFactors: insuranceFactors, INSURANCE_AVERAGE: INSURANCE_AVERAGE,
     merc: merc, tileBox: tileBox, staticBox: staticBox, unmerc: unmerc, wmsBox: wmsBox, legendUrl: legendUrl
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

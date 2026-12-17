@@ -30,6 +30,7 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Button;
 import android.widget.FrameLayout;
+import android.widget.Toast;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -159,6 +160,11 @@ public class MainActivity extends Activity {
                 @Override
                 public void closed() {
                     js("window.__browserClosed && window.__browserClosed()");
+                }
+
+                @Override
+                public void advert(String jsonLiteral) {
+                    js("window.__advert && window.__advert(" + jsonLiteral + ")");
                 }
             });
             setContentView(root);
@@ -689,6 +695,47 @@ public class MainActivity extends Activity {
         }
 
         /** Opens a page (listing, agent's site, EPC register) in the in-app browser with capture buttons. */
+        /**
+         * Copies part of the app's own screen (a box in page pixels: {x, y, w, h}) as a JPEG, for
+         * pictures in the PDF that match what the app shows (the Google flood map).
+         * Answers through window.__native(id, ok, dataUrl).
+         */
+        @JavascriptInterface
+        public void snap(final String id, final String specJson) {
+            runOnUiThread(() -> {
+                try {
+                    JSONObject spec = new JSONObject(specJson);
+                    float d = getResources().getDisplayMetrics().density;
+                    int[] loc = new int[2];
+                    web.getLocationInWindow(loc);
+                    int left = Math.max(0, Math.round(loc[0] + (float) spec.getDouble("x") * d));
+                    int top = Math.max(0, Math.round(loc[1] + (float) spec.getDouble("y") * d));
+                    int right = Math.min(getWindow().getDecorView().getWidth(), Math.round(loc[0] + (float) (spec.getDouble("x") + spec.getDouble("w")) * d));
+                    int bottom = Math.min(getWindow().getDecorView().getHeight(), Math.round(loc[1] + (float) (spec.getDouble("y") + spec.getDouble("h")) * d));
+                    if (right - left < 20 || bottom - top < 20) { reply(id, false, "the map is not on screen"); return; }
+                    final android.graphics.Rect rect = new android.graphics.Rect(left, top, right, bottom);
+                    final Bitmap bmp = Bitmap.createBitmap(right - left, bottom - top, Bitmap.Config.ARGB_8888);
+                    android.view.PixelCopy.request(getWindow(), rect, bmp, result -> {
+                        if (result != android.view.PixelCopy.SUCCESS) { reply(id, false, "screen copy failed (" + result + ")"); return; }
+                        new Thread(() -> {
+                            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+                            bmp.compress(Bitmap.CompressFormat.JPEG, 88, out);
+                            bmp.recycle();
+                            reply(id, true, "data:image/jpeg;base64," + android.util.Base64.encodeToString(out.toByteArray(), android.util.Base64.NO_WRAP));
+                        }).start();
+                    }, new Handler(Looper.getMainLooper()));
+                } catch (Exception e) {
+                    reply(id, false, String.valueOf(e.getMessage()));
+                }
+            });
+        }
+
+        /** A short message that shows over the app's browser too. */
+        @JavascriptInterface
+        public void say(final String msg) {
+            runOnUiThread(() -> Toast.makeText(MainActivity.this, msg == null ? "" : msg, Toast.LENGTH_LONG).show());
+        }
+
         @JavascriptInterface
         public void browse(final String url) {
             if (url == null || !(url.startsWith("https://") || url.startsWith("http://"))) return;

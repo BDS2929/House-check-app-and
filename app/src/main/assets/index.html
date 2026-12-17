@@ -151,6 +151,24 @@
   .warn { background: rgba(255,181,71,.12); border: 1px solid rgba(255,181,71,.35); color: #FFD59A; border-radius: 12px; padding: 10px 12px; font-size: 14px; margin-bottom: 12px; }
   .err { background: rgba(255,107,107,.12); border: 1px solid rgba(255,107,107,.4); color: #FFC2C2; border-radius: 12px; padding: 10px 12px; font-size: 14px; margin-bottom: 12px; }
 
+  details.extras > summary { list-style: none; cursor: pointer; }
+  details.extras > summary::-webkit-details-marker { display: none; }
+  details.extras > summary::after { content: ' ▾'; color: var(--muted); }
+  details.extras[open] > summary::after { content: ' ▴'; }
+  .rate { display: inline-block; padding: 1px 8px; border-radius: 9px; font-size: 12px; font-weight: 700; }
+  .rate.vg, .rate.g { background: rgba(52,199,89,.18); color: #34C759; }
+  .rate.a { background: rgba(250,204,21,.18); color: #FACC15; }
+  .rate.p, .rate.vp { background: rgba(255,69,58,.18); color: #FF6B60; }
+  .rate.n { background: rgba(255,255,255,.08); color: var(--muted); }
+
+  /* advert */
+  .adv { border-top: 1px solid var(--line); padding: 10px 0 4px; }
+  .adv:first-of-type { border-top: 0; }
+  .adv .btn { margin-top: 8px; }
+  .adv-p { color: var(--accent); font-weight: 700; }
+  .ok-note { background: rgba(52, 199, 89, .12); border: 1px solid rgba(52, 199, 89, .35); border-radius: 10px; padding: 8px 10px; font-size: 13px; margin: 10px 0 4px; }
+  .gchips { margin-top: 8px; }
+
   /* flood map */
   .fmap { width: 100%; height: 340px; border-radius: 12px; overflow: hidden; background: #0E1525; margin: 10px 0 8px; display: grid; place-items: center; color: var(--muted); font-size: 13px; text-align: center; }
   .seg { display: flex; gap: 6px; margin-top: 8px; }
@@ -230,26 +248,21 @@
   </div>
   <div class="card">
     <h2>The house</h2>
+    <div class="hint">Just the house number (or its name if it has no number) and the postcode. The app finds the street, the records and the advert.</div>
     <div class="two">
-      <div><label class="f" for="fNumber">House number</label><input class="t" id="fNumber" inputmode="text" autocomplete="off" placeholder="e.g. 4"></div>
+      <div><label class="f" for="fNumber">House number or name</label><input class="t" id="fNumber" inputmode="text" autocomplete="off" placeholder="e.g. 4 or The Dell"></div>
       <div><label class="f" for="fPostcode">Postcode</label><input class="t" id="fPostcode" autocomplete="off" autocapitalize="characters" placeholder="e.g. OX5 3FE"></div>
     </div>
-    <label class="f" for="fName">House name (if it has one)</label><input class="t" id="fName" autocomplete="off" placeholder="e.g. The Dell">
-    <label class="f" for="fStreet">Street (helps match records)</label><input class="t" id="fStreet" autocomplete="off" placeholder="e.g. Ingleby Paddocks">
-    <label class="f" for="fLink">Listing link (optional)</label><input class="t" id="fLink" autocomplete="off" placeholder="Paste or share a Rightmove or Zoopla link">
   </div>
+  <div id="formMsg"></div>
+  <button class="btn primary" id="runCheck">Check this house</button>
+  <p class="footer-note" id="runNote"></p>
 
-  <div class="card" id="browseCard">
-    <h2>Get the advert and the EPC</h2>
-    <div class="hint">Open the advert in the app's browser, scroll to the main photo, the floor plan, the description or the EPC, and tap <b>House photo</b>, <b>Floor plan</b>, <b>Listing</b> or <b>EPC</b> at the bottom. Each tap keeps what is on screen, like a screenshot, in the right place below. Pinch to zoom the floor plan first.</div>
-    <button class="btn primary" id="openListing">Open the listing link</button>
-    <div class="links" style="margin-top:10px">
-      <a href="https://www.rightmove.co.uk/" data-browse>Rightmove</a>
-      <a href="https://www.zoopla.co.uk/" data-browse>Zoopla</a>
-      <a href="https://www.onthemarket.com/" data-browse>OnTheMarket</a>
-      <a href="https://find-energy-certificate.service.gov.uk/" data-browse id="epcSearch">EPC register</a>
-    </div>
-  </div>
+  <details class="extras">
+    <summary class="card" style="display:block"><h2 style="display:inline">Optional: find the advert first, or add screenshots</h2></summary>
+    <div class="hint" style="margin-top:10px">Not needed: the check searches for the advert itself. Use this to take the advert's photos and floor plan before the check.</div>
+    <button class="btn" id="findAdvert">Find the advert</button>
+    <div id="advertFound"></div>
 
   <div class="card shot" data-kind="photo">
     <h2>House photo <span class="count" hidden></span></h2>
@@ -284,13 +297,8 @@
     <div class="row"><button class="btn small add">+ Add screenshots</button></div>
     <div class="links" data-links="other"></div>
   </div>
-  <div class="card">
-    <h2>Your notes on this house</h2>
-    <textarea class="t" id="fNotes" placeholder="Optional: asking price, what the agent said, what you noticed at the viewing…"></textarea>
-  </div>
-  <div id="formMsg"></div>
-  <button class="btn primary" id="runCheck">Check this house</button>
-  <p class="footer-note" id="runNote"></p>
+    <button class="btn primary" id="runCheck2">Check this house</button>
+  </details>
   <input type="file" id="filePick" accept="image/*" multiple hidden>
 </section>
 
@@ -356,9 +364,13 @@
     <div class="row" style="margin-top:10px"><button class="btn small" id="sEpcSave">Save key</button><button class="btn small danger" id="sEpcClear">Remove</button></div>
   </div>
   <div class="card">
-    <h2>What you are looking for</h2>
-    <div class="hint">Used to check each house against your brief. Optional.</div>
-    <textarea class="t" id="sCriteria" placeholder="e.g. Detached or semi, 4 bedrooms with an en suite, up to £740k, within 5 miles of Woodstock, good primary school, garden facing south or west."></textarea>
+    <h2>Ofcom keys (free): broadband and 4G/5G</h2>
+    <div class="hint">For broadband speeds and mobile coverage at the house. Open <a href="https://api.ofcom.org.uk/">api.ofcom.org.uk</a>, sign up, then under <b>Products</b> subscribe to <b>Broadband Coverage</b> and to <b>Mobile Coverage</b>. Ofcom approves each one (usually within a few days). Then open your <b>Profile</b> and copy each <b>Primary key</b> here. Each product has its own key.</div>
+    <label class="f" for="sBbKey">Broadband key</label>
+    <div class="row"><input class="t" id="sBbKey" type="password" autocomplete="off" placeholder="Primary key"><button class="btn small" data-show="sBbKey" style="flex:none">Show</button></div>
+    <label class="f" for="sMobKey">Mobile key</label>
+    <div class="row"><input class="t" id="sMobKey" type="password" autocomplete="off" placeholder="Primary key"><button class="btn small" data-show="sMobKey" style="flex:none">Show</button></div>
+    <div class="row" style="margin-top:10px"><button class="btn small" id="sOfcomSave">Save keys</button><button class="btn small danger" id="sOfcomClear">Remove</button></div>
   </div>
   <div class="card">
     <h2>About</h2>
@@ -373,6 +385,7 @@
       <li>EPCs: Get energy performance of buildings data (MHCLG), when you add an EPC key.</li>
       <li>Flood risk, flood warning areas and historic landfill: © Environment Agency copyright and/or database right. All rights reserved.</li>
       <li>Flood map: Environment Agency flood risk layers over Google Maps (Map data © Google).</li>
+      <li>Crime: police.uk (Open Government Licence). Schools: Department for Education, Get Information about Schools (OGL). Broadband and mobile: Ofcom Connected Nations.</li>
       <li>Reports are written by the AI you choose (Google Gemini or Anthropic's Claude) from this data and your screenshots.</li>
     </ul>
     <h3>Privacy</h3>
@@ -384,6 +397,8 @@
 <div id="viewer"><button class="x" aria-label="Close">×</button><img alt=""></div>
 <div id="toast"></div>
 
+<script>window.__houseCheckApp = true;</script>
+<script src="advert-reader.js"></script>
 <script src="checks.js"></script>
 <script src="ai.js"></script>
 <script src="pdf.js"></script>

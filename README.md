@@ -1,9 +1,9 @@
 # My House Check
 
-An Android app for a pre-offer check of a house you might buy. Enter the house number or name and the postcode, add a house photo and screenshots of the listing, floor plan and EPC, and the app:
+An Android app for a pre-offer check of a house you might buy. Enter only the house number (or name) and the postcode. The app finds the street from the official records, searches the web for the advert, reads the estate agent's own page for the photos and floor plan, and:
 
 1. checks free official data about the house and its surroundings, and
-2. sends it with the screenshots to an AI, which writes a report with the **pros and cons first**, then the detail.
+2. sends it to an AI, which writes a report with the **pros and cons first**, then the detail. Facts only: the report gives no valuation or price estimate.
 
 Two AIs can write the report, chosen in Settings:
 
@@ -14,7 +14,7 @@ While a check runs, the app shows a completion percentage (the AI's answer is st
 
 The report (on screen and as a PDF) shows the house photo at the top, the floor plan in the layout section and the EPC in the energy section. The PDF ends with "What the app found": the sales, planning applications, designations, flood and landfill data behind the report.
 
-The method follows the Ingleby Paddocks pre-offer assessment: sale and listing history, layout and floor plan (room table, bedroom sizes against the national space standard), energy and construction, planning at the house and around the postcode, flood risk, ground and environment, designations, value and market, and fit with what you are looking for. It ends with questions for the agent, solicitor and surveyor, and a "still needed from you" list with phone steps.
+The method follows the Ingleby Paddocks pre-offer assessment: sale and listing history, layout and floor plan (room table, bedroom sizes against the national space standard), energy and construction (each EPC element rated good or bad, running costs, improvements), planning at the house (all years), in the postcode (5 years) and larger schemes, restrictions on changes (Article 4, permitted development removed, conditions), flood risk, ground and environment, designations, crime, schools, broadband and 4G/5G, running costs and insurance, and market evidence. It ends with questions for the agent, solicitor and surveyor, and a "still needed" list.
 
 ## Install (test version)
 
@@ -42,13 +42,29 @@ The report can show the Environment Agency flood layers over Google Maps, with t
 
 Without the key the app still checks flood risk and puts the plain EA flood maps in the PDF.
 
+### Ofcom keys (optional, for broadband and 4G/5G)
+
+1. Sign up at [api.ofcom.org.uk](https://api.ofcom.org.uk/).
+2. Under **Products**, subscribe to **Broadband Coverage** and to **Mobile Coverage**. Ofcom approves each subscription.
+3. Copy each product's **Primary key** from your profile into Settings → Ofcom keys (one key per product).
+
+### Schools data
+
+The schools list is built once a month by `.github/workflows/schools.yml` from the Department for Education's Get Information about Schools download, and published on the `data` branch (`schools/<cell>.json`). Run it by hand from the Actions tab (Schools data → Run workflow) to refresh it.
+
 ## Where the data comes from
 
 | Check | Source | Licence |
 |---|---|---|
 | Postcode position, parish, council | postcodes.io (ONS / OS data) | Open Government Licence |
 | Sale history of the house, the postcode and nearby sales (3 years, about 800 m) | HM Land Registry Price Paid Data (SPARQL) | Open Government Licence; attribution required |
-| Planning applications: the house, the postcode, neighbours within 250 m, larger schemes within 2 km | PlanIt (planit.org.uk), from council registers | See planit.org.uk; rate limited |
+| Planning applications: the house (all years), the postcode (5 years), larger schemes (any age close by; 2 km, 8 years). Searched by coordinates, so new postcodes work | PlanIt (planit.org.uk), from council registers | See planit.org.uk; rate limited |
+| Crime within 500 m, last 12 months | police.uk street-level data | Open Government Licence |
+| Schools within 5 km with Ofsted grades | Department for Education, Get Information about Schools | Open Government Licence |
+| Broadband speeds and 4G/5G coverage (with free keys) | Ofcom Connected Nations API | Ofcom API terms of use |
+| The advert, asking price and council tax band | Gemini with Google Search (free allowance on the 2.5 models) | Search results; confirm on the advert and the VOA site |
+| Photos, floor plan, price, description | The estate agent's own advert page (read once during the check), or the advert the buyer opens in the app's browser | The agent's content: for the buyer's own use |
+| Insurance average | Association of British Insurers, Property Insurance Premium Tracker (Q3 2026) | Quoted figure |
 | Conservation areas, listed buildings, Article 4, TPOs, green belt, flood zones and more | planning.data.gov.uk | Open Government Licence |
 | Flood risk from rivers and the sea, and from surface water, at the house and within 150 m | Environment Agency NaFRA maps (WMS) | © Environment Agency |
 | Flood warning and alert areas within 1.5 km | Environment Agency flood monitoring API | Open Government Licence |
@@ -56,7 +72,7 @@ Without the key the app still checks flood risk and puts the plain EA flood maps
 | EPC (with a free key) | Get energy performance of buildings data API (MHCLG) | OGL, except where stated (check address data terms before public use) |
 | Listing, floor plan, EPC, council register pages | The buyer's own screenshots | – |
 
-Rightmove and Zoopla are never contacted by the app automatically: their terms do not allow automated access, and the photos and floor plans belong to the agent. Instead the buyer opens the advert (Rightmove, Zoopla, OnTheMarket, the agent's site) or the EPC register in the app's own browser and taps **House photo**, **Floor plan**, **Listing** or **EPC**: each tap keeps what is on screen, like a screenshot. Screenshots can also be added from the phone or shared into the app.
+Rightmove, Zoopla and the other portals are never contacted by the app automatically: their terms do not allow automated access. The web search finds their adverts from Google's results; the buyer opens one in the app's browser and taps **Take photos, floor plan and price from this advert**. When the search also finds the advert on the estate agent's own website, the check reads that one page itself. Screenshots can still be added from the phone or shared into the app.
 
 With a free key from the government's Get energy performance of buildings data service (GOV.UK One Login, then My account), the app looks up the house's EPC itself: rating, score, potential, floor area, walls, roof, heating, with an EPC chart in the report and the PDF.
 
@@ -66,7 +82,8 @@ With a free key from the government's Get energy performance of buildings data s
 
 - Move the AI keys to a small server, so users don't need their own and each report can be paid for (Google Play Billing).
 - Google's Gemini API terms allow only its paid service for apps offered to users in the UK, the EEA or Switzerland, so the public free version needs paid Gemini (cheap Flash models) or another provider.
-- Check the licences for paid use: Environment Agency conditional licence (historic landfill), PlanIt's terms and rate limits, and the EPC data licence if the EPC API is added.
+- Check the licences for paid use: Environment Agency conditional licence (historic landfill), PlanIt's terms and rate limits, the EPC data licence, Ofcom's API terms, and Google's terms for Grounding with Google Search (its search suggestions must be shown with the results; the app shows them).
+- Reading estate agents' own pages: check each large agent's website terms before going public, and keep it to one page per check.
 - Keep the disclaimer on the welcome screen and in the PDF.
 
 ## Development

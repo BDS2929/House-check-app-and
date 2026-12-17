@@ -81,7 +81,9 @@
   function openLink(url) { if (A && A.open) A.open(url); else window.open(url, '_blank'); }
   function canBrowse() { return !!(A && A.browse); }
   /** Opens a page in the app's browser (with capture buttons), or outside the app if that is not available. */
-  function browse(url) { if (canBrowse()) A.browse(url); else openLink(url); }
+  var browseFor = null;   // where pictures read from an advert go: the form, or a saved report
+  function browse(url, forReport) { browseFor = forReport || null; if (canBrowse()) A.browse(url); else openLink(url); }
+  function say(msg) { if (A && A.say) A.say(msg); else toast(msg, 5000); }
   document.addEventListener('click', function (e) {
     var a = e.target.closest && e.target.closest('a[href^="https://"]');
     if (!a) return;
@@ -102,6 +104,13 @@
   function aiKey() { return provider() === 'claude' ? getPref('apiKey') : getPref('geminiKey'); }
   function aiModel() { return provider() === 'claude' ? (getPref('model') || AI.DEFAULT_MODEL) : (getPref('geminiModel') || AI.DEFAULT_GEMINI); }
   function aiName() { return provider() === 'claude' ? 'Claude' : 'Gemini'; }
+  /** The web search for the advert: Gemini with Google Search (free) when there is a Gemini key, otherwise Claude. */
+  function advertSearchOpts() {
+    var g = getPref('geminiKey'), c = getPref('apiKey');
+    if (g) return { geminiKey: g, geminiModel: getPref('geminiModel') || AI.DEFAULT_GEMINI };
+    if (c && provider() === 'claude') return { claudeKey: c, claudeModel: 'claude-haiku-5-5' };
+    return null;
+  }
 
   /* ------------------------------------------------------------------ screens and back */
 
@@ -161,25 +170,22 @@
     KINDS.forEach(function (k) { input.images[k] = input.images[k] || []; });
     editingId = id || null;
     $('#formTitle').textContent = id ? 'Update this check' : 'Check a house';
-    $('#fNumber').value = input.house.number || '';
-    $('#fName').value = input.house.name || '';
-    $('#fStreet').value = input.house.street || '';
+    $('#fNumber').value = input.house.number || input.house.name || '';
     $('#fPostcode').value = input.postcode || '';
-    $('#fLink').value = input.link || '';
-    $('#fNotes').value = input.notes || '';
     $('#formMsg').innerHTML = '';
     $('#runNote').textContent = !aiKey() ? 'No ' + aiName() + ' key yet: the app will collect the data only. Add a key in Settings for the pros and cons.'
       : provider() === 'claude' ? 'Takes two to four minutes. Each report uses your Claude credit.' : 'Takes two to four minutes. Free with Google Gemini (a limited number of reports a day).';
     renderThumbs();
     renderFormLinks();
+    var af = $('#advertFound'); if (af) af.innerHTML = input.advert ? '<div class="ok-note">Taken from the ' + esc(input.advert.site) + ' advert' + (input.advert.price ? ': ' + esc(input.advert.price) : '') + '.</div>' : '';
     show('form');
   }
 
   function readForm() {
-    input.house = { number: $('#fNumber').value.trim(), name: $('#fName').value.trim(), street: $('#fStreet').value.trim() };
+    var h = Checks.parseHouse($('#fNumber').value);
+    // only the number (or name) and the postcode: the street is found from the records
+    input.house = { number: h.number, name: h.name, street: '' };
     input.postcode = $('#fPostcode').value.trim();
-    input.link = $('#fLink').value.trim();
-    input.notes = $('#fNotes').value.trim();
   }
 
   function renderFormLinks() {
@@ -189,17 +195,10 @@
     set('listing', L ? '<a href="' + L.rightmoveSold + '" data-browse>Rightmove sold prices for ' + esc(pc) + '</a>' : '<span class="small muted">Enter the postcode for quick links.</span>');
     set('epc', L ? '<a href="' + L.epc + '" data-browse>EPC register for ' + esc(pc) + '</a>' : '');
     set('other', '<a href="https://check-long-term-flood-risk.service.gov.uk/postcode" data-browse>EA long term flood risk</a>');
-    if (L) $('#epcSearch').href = L.epc;
-    var link = $('#fLink').value.trim();
-    $('#openListing').disabled = !/^https?:\/\//.test(link);
-    $('#openListing').textContent = /^https?:\/\//.test(link) ? 'Open the listing link' : 'Paste or share the listing link to open it';
+
   }
   $('#fPostcode').addEventListener('input', renderFormLinks);
-  $('#fLink').addEventListener('input', renderFormLinks);
-  $('#openListing').addEventListener('click', function () {
-    var link = ($('#fLink').value.match(/https?:\/\/\S+/) || [])[0];
-    if (link) browse(link);
-  });
+
 
   /* A capture from the app's browser: the photo replaces the old one, the rest are added. */
   window.__captured = function (kind, dataUrl) {
@@ -208,8 +207,17 @@
     else input.images[kind].push({ data: dataUrl });
     renderThumbs();
   };
-  window.__browserClosed = function () { renderThumbs(); };
-  ['#fNumber', '#fName', '#fPostcode'].forEach(function (sel) { $(sel).addEventListener('input', function () { $('#formMsg').innerHTML = ''; }); });
+  window.__browserClosed = function () {
+    var id = pendingRewrite; pendingRewrite = null; browseFor = null;
+    if (!id) { if (input) renderThumbs(); return; }
+    var saved = store.load(id);
+    if (!saved) return;
+    renderReport(saved);
+    sheet('<h2 style="margin:0 0 6px">Rewrite the report with the advert?</h2><p class="muted small" style="margin:0">The photos, floor plan, price and description are now in this check. ' + esc(aiName()) + ' rewrites the report with them, in the background.</p><div class="grid"><button class="btn" id="rwLater">Later</button><button class="btn primary" id="rwNow">Rewrite now</button></div>');
+    $('#rwLater').addEventListener('click', closeSheet);
+    $('#rwNow').addEventListener('click', function () { closeSheet(); rewrite(saved); });
+  };
+  ['#fNumber', '#fPostcode'].forEach(function (sel) { $(sel).addEventListener('input', function () { $('#formMsg').innerHTML = ''; }); });
 
   function renderThumbs() {
     KINDS.forEach(function (k) {
@@ -308,9 +316,8 @@
     if (!imgs.length && !text) return;
     if (!input || !$('#form').classList.contains('on')) openForm(null);
     var url = (/https?:\/\/\S+/.exec(text) || [])[0];
-    if (url) { input.link = url; $('#fLink').value = url; renderFormLinks(); }
-    else if (text && !imgs.length) { $('#fNotes').value = ($('#fNotes').value ? $('#fNotes').value + '\n' : '') + text; }
-    if (!imgs.length) { toast(url ? 'Listing link added.' : 'Text added to your notes.'); return; }
+    if (url) { input.link = url; browse(url); }
+    if (!imgs.length) { if (!url) toast('Only links and screenshots can be shared into the app.'); return; }
     sheet('<h2 style="margin:0">' + imgs.length + ' screenshot' + (imgs.length > 1 ? 's' : '') + ' received</h2><p class="muted small" style="margin:6px 0 0">What do they show?</p>' +
       '<div class="grid">' + KINDS.map(function (k) { return '<button class="btn" data-kind="' + k + '">' + KIND_NAME[k] + '</button>'; }).join('') + '</div>');
     $$('#sheetIn [data-kind]').forEach(function (b) {
@@ -329,8 +336,9 @@
   /* ------------------------------------------------------------------ running a check */
 
   var STEP_LABELS = {
-    postcode: 'Postcode', sales: 'Sale history', epc: 'EPC (government register)', planning: 'Planning applications', designations: 'Designations',
-    flood: 'Flood risk', landfill: 'Historic landfill', ai: 'Writing the report'
+    postcode: 'Postcode', sales: 'Sale history', epc: 'EPC (government register)', broadband: 'Broadband (Ofcom)', mobile: '4G and 5G (Ofcom)',
+    advert: 'The advert and council tax (web search)', agent: 'The estate agent\'s advert (photos, floor plan)', planning: 'Planning applications', designations: 'Designations',
+    flood: 'Flood risk', landfill: 'Historic landfill', crime: 'Crime (police.uk)', schools: 'Schools', ai: 'Writing the report'
   };
 
   function setStep(id, state, text) {
@@ -368,7 +376,10 @@
     msg.innerHTML = '';
     var key = aiKey();
     var epcKey = getPref('epcKey');
-    $('#steps').innerHTML = Object.keys(STEP_LABELS).filter(function (k) { return (k !== 'ai' || key) && (k !== 'epc' || epcKey); }).map(function (k) {
+    var searchOpts = advertSearchOpts(), bbKey = getPref('broadbandKey'), mobKey = getPref('mobileKey');
+    $('#steps').innerHTML = Object.keys(STEP_LABELS).filter(function (k) {
+      return (k !== 'ai' || key) && (k !== 'epc' || epcKey) && (k !== 'advert' && k !== 'agent' || searchOpts) && (k !== 'broadband' || bbKey) && (k !== 'mobile' || mobKey);
+    }).map(function (k) {
       return '<li id="st-' + k + '"><span class="ic"></span><div><div class="lbl">' + STEP_LABELS[k] + '</div><div class="txt"></div></div></li>';
     }).join('');
     $('#runAddr').textContent = addressOf(input);
@@ -379,7 +390,7 @@
     var data = null, result = null, aiError = '';
     // Progress: the data checks take the first 38% (40% before the AI), the AI the rest
     var dataEnd = key ? 38 : 100, pct = 0, lastSent = -1, lastTime = 0, label = 'Starting…';
-    var WEIGHT = { postcode: 4, sales: 12, epc: 16, planning: 24, designations: 29, flood: 35, landfill: 38 };
+    var WEIGHT = { postcode: 2, sales: 7, epc: 10, broadband: 11, mobile: 12, advert: 16, planning: 23, designations: 26, flood: 31, landfill: 32, crime: 36, schools: 38 };
     function setPct(n, text) {
       pct = Math.max(pct, Math.min(100, Math.round(n)));
       if (text) label = text;
@@ -398,12 +409,25 @@
       else if (WEIGHT[id]) setPct(WEIGHT[id] * dataEnd / 38);
     }
     try {
-      data = await Checks.runAll({ house: input.house, postcode: input.postcode }, { net: net, readPixels: readPixels, onStep: onStep, epcKey: epcKey });
+      var findAdvert = null;
+      if (searchOpts) findAdvert = function (d) {
+        var addr = addressOf(input, d);
+        // a search from the last few days for the same address is reused
+        var old = input.advertSearch;
+        if (old && old.address === addr && Date.now() - Date.parse(old.checkedAt) < 3 * 864e5) return Promise.resolve(old);
+        return AI.findAdvert(net, searchOpts, { address: addr }).then(function (a) { input.advertSearch = a; return a; });
+      };
+      data = await Checks.runAll({ house: input.house, postcode: input.postcode }, { net: net, readPixels: readPixels, onStep: onStep, epcKey: epcKey, findAdvert: findAdvert, broadbandKey: bbKey, mobileKey: mobKey });
       if (!data.location) throw new Error((data.steps.postcode && data.steps.postcode.text) || 'The postcode could not be found.');
+      if (searchOpts && data.advert) {
+        setStep('agent', 'run', 'Reading the estate agent\'s page…');
+        try { var got = await agentAdvert(data.advert, input); setStep('agent', 'ok', got); data.steps.agent = { state: 'ok', text: got }; }
+        catch (e) { var why = String(e.message || e); setStep('agent', 'fail', why); data.steps.agent = { state: 'fail', text: why }; }
+      }
       if (key) {
         setStep('ai', 'run', 'Preparing the screenshots…');
         setPct(39, 'Preparing the screenshots…');
-        var ai = { house: input.house, postcode: input.postcode, link: input.link, notes: input.notes, criteria: getPref('criteria'), images: {} };
+        var ai = { house: data.house || input.house, postcode: input.postcode, advert: input.advert, images: {} };
         var total = 0;
         for (var k = 0; k < KINDS.length; k++) {
           ai.images[KINDS[k]] = [];
@@ -467,6 +491,7 @@
     }
   }
   $('#runCheck').addEventListener('click', runCheck);
+  $('#runCheck2').addEventListener('click', runCheck);
   $('#repPdf').addEventListener('click', function () { if (current) savePdf(current); });
   $('#runDone').addEventListener('click', function () { show('form', true); });
 
@@ -493,14 +518,18 @@
     var shotsHtml = function (list, cap) {
       return list.length ? '<div class="shots">' + list.map(function (u, i) { return '<img class="zoom" src="' + u + '" alt=""><div class="cap">' + cap + (list.length > 1 ? ' (' + (i + 1) + ' of ' + list.length + ')' : '') + ' · tap to enlarge</div>'; }).join('') + '</div>' : '';
     };
+    var advertHtml = advertCard(saved);
     if (!r) {
+      html += advertHtml;
       html += '<div class="warn">' + (saved.aiError ? 'The report could not be written: ' + esc(saved.aiError) + '<br><br>' : '') +
         'This check has the data only. ' + (aiKey() ? 'Tap "Write the report" to try again.' : 'Add a free Google Gemini key in Settings, then tap "Write the report".') + '</div>';
       html += '<button class="btn primary" id="writeNow">Write the report</button><div style="height:12px"></div>';
+      html += restrictionsCard(null, d);
       if (pics.floorplan.length || pics.epc.length) html += '<div class="card"><h2>Floor plan and EPC</h2>' + shotsHtml(pics.floorplan, 'Floor plan') + shotsHtml(pics.epc, 'EPC') + '</div>';
     } else {
       html += '<div class="verdict" style="border-left-color:' + (VERDICT_COLOUR[r.verdict] || 'var(--none)') + '"><div class="v" style="color:' + (VERDICT_COLOUR[r.verdict] || 'var(--ink)') + '">' + esc(r.verdict) + '</div>' +
         '<div class="c">Confidence: ' + esc(String(r.confidence).toLowerCase()) + (r.identified_as ? ' · ' + esc(r.identified_as) : '') + '</div><div class="h">' + esc(r.headline) + '</div></div>';
+      html += advertHtml;
       html += '<div class="card"><h2>Pros</h2><ul class="pc pros">' + (r.pros.length ? list(r.pros, function (p) {
         return '<li><div class="ttl"><span class="mk">+</span><span>' + esc(p.title) + '</span></div><div class="det">' + esc(p.detail) + (p.source ? ' <span class="src">(' + esc(p.source) + ')</span>' : '') + '</div></li>';
       }) : '<li class="muted">None identified.</li>') + '</ul></div>';
@@ -517,10 +546,7 @@
           return '<li><div class="d">' + esc(h.date) + (h.source ? ' · ' + esc(h.source) : '') + '</div><div><b>' + esc(h.price || '') + '</b> ' + esc(h.event) + '</div></li>';
         }) + '</ul></div>';
       }
-      if (r.value) {
-        html += '<div class="card"><h2>Indicative value</h2>' + (r.value.low || r.value.high ? '<div style="font-size:18px;font-weight:700">' + money(r.value.low) + ' – ' + money(r.value.high) + '</div>' + (r.value.central ? '<div class="muted small">Central ' + money(r.value.central) + ' · confidence ' + esc(String(r.value.confidence).toLowerCase()) + '</div>' : '') : '') +
-          '<p class="small" style="margin:8px 0 0">' + esc(r.value.basis || 'Not enough evidence for a range.') + '</p><p class="src" style="margin:6px 0 0">Not a valuation. The lender\'s valuer and your surveyor give the formal figure.</p></div>';
-      }
+      html += restrictionsCard(r, d);
       html += list(r.sections, function (s) {
         var rooms = s.title === 'Layout and floor plan' && r.rooms.length ? '<table class="t" style="margin-top:8px"><tr><th>Room</th><th>Size</th><th class="n">m²</th></tr>' + list(r.rooms, function (x) {
           return '<tr><td>' + esc(x.room) + (x.note ? '<div class="src">' + esc(x.note) + '</div>' : '') + '</td><td>' + esc(x.size || '') + '</td><td class="n">' + (x.area_m2 != null ? esc(x.area_m2) : '') + '</td></tr>';
@@ -541,6 +567,7 @@
         }) + '</ul><div style="height:10px"></div><button class="btn small" id="addMore">+ Add screenshots and update</button></div>';
       }
     }
+    html += localCards(saved);
     html += floodCard(d);
     html += dataSection(d);
     html += '<div class="row" style="margin-top:6px"><button class="btn primary" id="pdfSave">Save PDF</button><button class="btn" id="updateCheck">Update</button></div>';
@@ -554,11 +581,153 @@
     $('#updateCheck').addEventListener('click', function () { openForm(saved.input, saved.id); });
     $('#delCheck').addEventListener('click', function () { confirmDelete(saved); });
     startFloodMap(d);
+    wireAdvertCard(saved);
     $$('#repBody img.zoom').forEach(function (im) { im.addEventListener('click', function () { $('#viewer img').src = im.src; $('#viewer').classList.add('on'); $('#viewer').scrollTop = 0; }); });
     $('#pdfSave').addEventListener('click', function () { savePdf(saved); });
   }
 
   function modelName(id) { return AI.modelName(id); }
+
+  /* ------------------------------------------------------------------ the advert and the price */
+
+  function listingRows(a, forReport) {
+    return (a.listings || []).map(function (l, i) {
+      var price = l.price ? money(l.price) : (l.priceText || '');
+      return '<div class="adv"><div class="adv-t"><b>' + esc(l.site) + '</b>' + (price ? ' · <span class="adv-p">' + esc(price) + '</span>' : '') + (l.status ? ' · ' + esc(l.status) : '') + '</div>' +
+        '<div class="small muted">' + esc([l.priceText && l.price ? l.priceText : '', l.agent, l.listed && 'listed ' + l.listed, l.bedrooms && l.bedrooms + ' bed', l.propertyType].filter(Boolean).join(' · ')) + '</div>' +
+        (l.url ? '<button class="btn small primary" data-open-advert="' + esc(l.url) + '">Open the advert' + (forReport ? ' and take the photos' : '') + '</button>' : '<div class="small muted">The search did not give the advert\'s web address.</div>') + '</div>';
+    }).join('');
+  }
+  function otherPages(a) {
+    return (a.pages || []).length ? '<div class="small muted" style="margin-top:8px">Other pages the search found:</div><div class="links">' + a.pages.map(function (p) {
+      return '<a href="' + esc(p.url) + '" data-browse>' + esc(p.site + ': ' + p.title) + '</a>';
+    }).join('') + '</div>' : '';
+  }
+  function searchLinks(address, postcode) {
+    var L = Checks.links(postcode);
+    return '<div class="links"><a href="' + esc(Checks.googleSearch(address)) + '" data-browse>Search Google for the advert</a><a href="' + esc(L.rightmoveSold) + '" data-browse>Rightmove sold prices</a><a href="' + esc(L.zoopla) + '" data-browse>Zoopla</a><a href="' + esc(L.onthemarket) + '" data-browse>OnTheMarket</a></div>';
+  }
+  /** Google asks for its search suggestions to be shown with results from its search. */
+  function showSearchChips(el, htmlText) {
+    if (!el || !htmlText) return;
+    try { var root = el.attachShadow({ mode: 'open' }); root.innerHTML = htmlText; } catch (e) { /* not essential */ }
+  }
+
+  function advertCard(saved) {
+    var d = saved.data || {}, a = d.advert, adv = saved.input && saved.input.advert;
+    var h = '<div class="card" id="advertCard"><h2>Price and advert</h2>';
+    var rows = [];
+    var top = a && a.listings && a.listings[0];
+    if (adv && adv.price) rows.push(['Asking price (advert)', esc(adv.price)]);
+    else if (top && (top.price || top.priceText)) rows.push(['Asking price (web search)', esc(top.price ? money(top.price) : top.priceText) + (top.status ? ' · ' + esc(top.status) : '')]);
+    var last = d.sales && d.sales.house && d.sales.house[0];
+    if (last) rows.push(['Last sold', money(last.price) + ' <span class="small muted">' + esc(niceDate(last.date)) + ' (HM Land Registry)</span>']);
+    var ct = a && a.councilTax;
+    if (ct && ct.band) rows.push(['Council tax', 'Band ' + esc(ct.band) + (ct.annual ? ', about ' + money(ct.annual) + ' a year' : '') + '<div class="small muted">' + esc([ct.year, ct.council].filter(Boolean).join(', ')) + ' · web search: <a href="' + esc((d.links && d.links.councilTax) || '') + '" data-browse>check on the VOA site</a></div>']);
+    if (rows.length) h += '<table class="t">' + rows.map(function (r) { return '<tr><td>' + r[0] + '</td><td>' + r[1] + '</td></tr>'; }).join('') + '</table>';
+    if (adv) h += '<div class="ok-note">Taken ' + (adv.auto ? 'automatically from the estate agent\'s page (' + esc(adv.site) + ')' : 'from the ' + esc(adv.site) + ' advert') + ': ' + [adv.price && 'price', 'house photo', adv.photos > 1 && (adv.photos - 1) + ' more photos', adv.plans ? adv.plans + ' floor plan' + (adv.plans > 1 ? 's' : '') : 'no floor plan found', adv.text && 'description'].filter(Boolean).join(', ') + '.</div>';
+    if (a) {
+      if (a.listings && a.listings.length) h += listingRows(a, true);
+      else h += '<div class="small muted" style="margin:8px 0">The web search found no advert for this house' + (a.notes ? ': ' + esc(a.notes) : '.') + '</div>';
+      h += otherPages(a);
+      h += '<div class="small muted" style="margin-top:8px">Found by ' + esc(a.by) + '. Prices and status from search results: confirm them on the advert.</div><div class="gchips"></div>';
+    } else if (d.steps && d.steps.advert && d.steps.advert.state === 'fail') {
+      h += '<div class="small muted" style="margin:8px 0">The web search for the advert failed: ' + esc(d.steps.advert.text) + '</div>';
+    } else if (!advertSearchOpts()) {
+      h += '<div class="small muted" style="margin:8px 0">Add a free Gemini key in Settings and the check searches the web for the advert.</div>';
+    }
+    if (!adv) h += '<div class="hint" style="margin-top:10px">In the advert, tap <b>Take photos, floor plan and price from this advert</b> at the bottom. They are added to this check and the report is rewritten with them.</div>';
+    h += searchLinks(saved.address, (saved.input && saved.input.postcode) || d.postcode || '');
+    return h + '</div>';
+  }
+  function wireAdvertCard(saved) {
+    $$('#advertCard [data-open-advert]').forEach(function (b) { b.addEventListener('click', function () { browse(b.getAttribute('data-open-advert'), saved.id); }); });
+    $$('#advertCard [data-browse]').forEach(function (b) { b.addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation(); browse(b.getAttribute('href'), saved.id); }, true); });
+    var a = saved.data && saved.data.advert;
+    if (a && a.searchHtml) showSearchChips($('#advertCard .gchips'), a.searchHtml);
+  }
+
+  /** Downloads a picture from the advert as a JPEG data URL (at most 1800 px). */
+  async function fetchPicture(url, referer) {
+    var res = await net({ url: url.replace(/^http:/, 'https:'), binary: true, timeout: 40, headers: { Referer: referer } });
+    if (res.status !== 200 || !res.base64) throw new Error('picture ' + res.status);
+    var type = String(res.type || 'image/jpeg').split(';')[0];
+    if (!/^image\//.test(type)) type = 'image/jpeg';
+    return shrink('data:' + type + ';base64,' + res.base64);
+  }
+
+  /** Adds what advert-reader.js read (photos, floor plans, price, description) to a check's input. */
+  async function addAdvertPictures(a, inp, auto) {
+    KINDS.forEach(function (k) { inp.images[k] = inp.images[k] || []; });
+    var site = a.site || 'advert';
+    var photos = [], plans = [];
+    for (var i = 0; i < a.photos.length && photos.length < 5; i++) { try { photos.push(await fetchPicture(a.photos[i], a.url)); } catch (e) { /* skip */ } }
+    for (var j = 0; j < a.plans.length && plans.length < 3; j++) { try { plans.push(await fetchPicture(a.plans[j], a.url)); } catch (e) { /* skip */ } }
+    // replace anything taken from an earlier advert, keep the buyer's own screenshots
+    ['photo', 'listing', 'floorplan'].forEach(function (k) { inp.images[k] = inp.images[k].filter(function (x) { return !x.fromAdvert; }); });
+    if (photos.length) inp.images.photo = [{ data: photos[0], fromAdvert: true }];
+    photos.slice(1).forEach(function (p) { inp.images.listing.push({ data: p, fromAdvert: true }); });
+    plans.forEach(function (p) { inp.images.floorplan.push({ data: p, fromAdvert: true }); });
+    inp.advert = { url: a.url, site: site, title: a.title, price: a.price, text: a.text, photos: photos.length, plans: plans.length, takenAt: new Date().toISOString(), auto: !!auto };
+    if (!inp.link) inp.link = a.url;
+    return [a.price && 'price ' + a.price, photos.length ? photos.length + ' photo' + (photos.length > 1 ? 's' : '') : 'no photos', plans.length ? plans.length + ' floor plan' + (plans.length > 1 ? 's' : '') : 'no floor plan'].filter(Boolean).join(', ');
+  }
+
+  /** What advert-reader.js read from the advert the buyer opened: the pictures are downloaded and added. */
+  window.__advert = async function (json) {
+    var a; try { a = typeof json === 'string' ? JSON.parse(json) : json; } catch (e) { say('The advert could not be read.'); return; }
+    var target = browseFor ? store.load(browseFor) : null;
+    var inp = target ? target.input : input;
+    if (!inp) return;
+    say('Getting the pictures from ' + (a.site || 'the advert') + '…');
+    var got = await addAdvertPictures(a, inp, false);
+    say('Added from the advert: ' + got + (/no floor plan/.test(got) ? ' (open the floor plan and tap Floor plan below)' : '') + '. Tap Done when finished.');
+    if (target) {
+      store.save(target.id, target);
+      pendingRewrite = target.id;
+    } else renderThumbs();
+  };
+  var pendingRewrite = null;
+
+  /**
+   * The estate agent's own advert, found by the web search, is read during the check: one page,
+   * then its pictures. Rightmove, Zoopla and the other portals are never opened by the app.
+   */
+  async function agentAdvert(search, inp) {
+    if (inp.advert && !inp.advert.auto) return 'Already taken from the advert you opened';
+    // only an advert the search names as this house's listing, on a site that is not a portal
+    var pages = (search.listings || []).filter(function (l) { return l.url && !AI.siteOf(l.url); }).map(function (l) { return l.url; });
+    if (!pages.length) return 'Not on an estate agent\'s own site in the search (Rightmove and Zoopla need your tap: see the report)';
+    var res = await net({ url: pages[0], timeout: 40 });
+    if (res.status !== 200 || !res.body) throw new Error('the agent\'s page did not open (' + res.status + ')');
+    var doc = new DOMParser().parseFromString(res.body, 'text/html');
+    var a = window.readAdvertPage(doc, pages[0], null);
+    if (!a.photos.length && !a.plans.length && !a.price) return 'Nothing could be read from ' + a.site;
+    return 'From ' + a.site + ': ' + await addAdvertPictures(a, inp, true);
+  }
+
+  /** On the form: search for the advert straight away, so its photos can be taken before the check. */
+  async function findAdvertNow() {
+    readForm();
+    var out = $('#advertFound'), opts = advertSearchOpts();
+    if (!opts) { out.innerHTML = '<div class="warn" style="margin:8px 0 0">Add a free Gemini key in Settings first.</div>'; return; }
+    if (!Checks.normPostcode(input.postcode) || (!input.house.number && !input.house.name)) { out.innerHTML = '<div class="err" style="margin:8px 0 0">Enter the house number or name and the postcode first.</div>'; return; }
+    var btn = $('#findAdvert'); btn.disabled = true; btn.textContent = 'Searching the web…';
+    try {
+      var loc = null; try { loc = await Checks.lookupPostcode(net, input.postcode); } catch (e) { /* the address is still usable */ }
+      var addr = addressOf(input, loc ? { location: loc } : null);
+      var a = await AI.findAdvert(net, opts, { address: addr });
+      input.advertSearch = a;
+      out.innerHTML = (a.listings.length ? listingRows(a, false) : '<div class="small muted" style="margin:8px 0">No advert found for this house' + (a.notes ? ': ' + esc(a.notes) : '.') + '</div>') + otherPages(a) + '<div class="small muted" style="margin-top:6px">Found by ' + esc(a.by) + '.</div><div class="gchips"></div>';
+      showSearchChips($('#advertFound .gchips'), a.searchHtml);
+      $$('#advertFound [data-open-advert]').forEach(function (b) { b.addEventListener('click', function () { browse(b.getAttribute('data-open-advert')); }); });
+      var first = a.listings.filter(function (l) { return l.url; })[0];
+      if (first && !input.link) input.link = first.url;
+    } catch (e) {
+      out.innerHTML = '<div class="err" style="margin:8px 0 0">' + esc(e.message || e) + '</div>';
+    } finally { btn.disabled = false; btn.textContent = 'Find the advert'; }
+  }
+  $('#findAdvert').addEventListener('click', findAdvertNow);
 
   /* ------------------------------------------------------------------ flood map on Google Maps */
 
@@ -579,7 +748,9 @@
   function startFloodMap(d) {
     var el = $('#fmMap');
     if (!el || !d.location) return;
+    liveMap = null;
     FloodMap.show(el, getPref('googleKey'), d.location.lat, d.location.lng, 'both').then(function (fm) {
+      liveMap = fm;
       $$('.seg [data-fm]').forEach(function (b) {
         b.addEventListener('click', function () {
           $$('.seg [data-fm]').forEach(function (x) { x.classList.toggle('on', x === b); });
@@ -587,6 +758,35 @@
         });
       });
     }).catch(function (e) { el.textContent = e.message || 'The map could not be shown.'; });
+  }
+
+  var liveMap = null;
+  function wait(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+  /**
+   * For the PDF: the flood map exactly as the app shows it, copied from the screen, one picture per
+   * flood layer (rivers and the sea, surface water).
+   */
+  async function liveFloodPics(saved) {
+    var d = saved.data, el = $('#fmMap');
+    if (!liveMap || !el || !d || !d.flood || !A || !A.snap || !(window.google && google.maps)) return [];
+    var out = [], map = liveMap.map;
+    var srcs = [['rivers', d.flood.rivers], ['surface', d.flood.surface]].filter(function (x) { return x[1]; });
+    for (var i = 0; i < srcs.length; i++) {
+      var f = srcs[i][1];
+      map.setCenter({ lat: d.location.lat, lng: d.location.lng });
+      map.setZoom(17);
+      liveMap.show(srcs[i][0]);
+      $$('.seg [data-fm]').forEach(function (x) { x.classList.toggle('on', x.getAttribute('data-fm') === srcs[i][0]); });
+      el.scrollIntoView({ block: 'center' });
+      await new Promise(function (r) { google.maps.event.addListenerOnce(map, 'idle', r); setTimeout(r, 4000); });
+      await wait(2500);   // the flood layer's own tiles come after the map's
+      var rc = el.getBoundingClientRect();
+      var pic = await call('snap', { x: rc.left, y: rc.top, w: rc.width, h: rc.height });
+      out.push({ wide: true, label: f.source + ': ' + f.band + ' at the house (red dot); nearest mapped flood area ' + (f.map && f.map.nearestM != null ? f.map.nearestM + ' m' : 'not within 150 m') + '. White ring 50 m, yellow ring 150 m. The darker the blue, the higher the chance of flooding.', data: pic });
+    }
+    liveMap.show('both');
+    $$('.seg [data-fm]').forEach(function (x) { x.classList.toggle('on', x.getAttribute('data-fm') === 'both'); });
+    return out;
   }
 
   /** For the PDF: a Google satellite map with each flood layer, the house and the rings, as JPEG. */
@@ -654,10 +854,12 @@
           '<span class="src">' + esc(niceDate(a.received)) + (a.distanceM != null && a.distanceM > 0 ? ' · ' + a.distanceM + ' m' : '') + '</span></div>' +
           '<div class="desc">' + esc(a.description) + '</div><div class="src">' + esc(a.address) + '</div></div>';
       };
-      h += '<h3>Planning: this house</h3>' + (d.planning.house.length ? list(d.planning.house, app) : '<p class="small muted">None matched in PlanIt. Older records may be missing: check the council\'s register.</p>');
-      h += '<h3>Planning: rest of the postcode</h3>' + (d.planning.postcode.length ? list(d.planning.postcode, app) : '<p class="small muted">None.</p>');
-      h += '<h3>Planning: neighbours within 250 m</h3>' + (d.planning.nearby.length ? list(d.planning.nearby.slice(0, 25), app) : '<p class="small muted">None.</p>');
-      h += '<h3>Larger developments within 2 km (8 years)</h3>' + ((d.planning.major || []).length ? list(d.planning.major.slice(0, 25), app) : '<p class="small muted">' + (d.planning.majorError ? 'Not available.' : 'None found.') + '</p>');
+      var pl = d.planning;
+      if (pl.register) h += '<p class="small" style="margin:8px 0 0"><a href="' + esc(pl.register) + '">Open ' + esc(pl.council || 'the council') + '\'s planning register</a> · each reference opens its council page</p>';
+      h += '<h3>Planning: this house (all years)</h3>' + (pl.house.length ? list(pl.house, app) : '<p class="small muted">None matched in PlanIt. Older records may be missing: check the council\'s register.</p>');
+      h += '<h3>Planning: rest of the postcode' + (pl.postcodeSince ? ' since ' + esc(niceDate(pl.postcodeSince)) : '') + '</h3>' + (pl.postcode.length ? list(pl.postcode, app) : '<p class="small muted">None.</p>');
+      if (pl.nearby && pl.nearby.length) h += '<h3>Planning: neighbours within 250 m</h3>' + list(pl.nearby.slice(0, 25), app);
+      h += '<h3>Larger developments (any age close by; 2 km, 8 years)</h3>' + ((pl.major || []).length ? list(pl.major.slice(0, 25), app) : '<p class="small muted">' + (pl.majorError ? 'Not available.' : 'None found.') + '</p>');
     }
 
     if (d.epc) h += epcHtml(d.epc);
@@ -702,11 +904,111 @@
       return '<div class="er"><span class="eb" style="width:' + (34 + i * 9) + '%;background:' + EPC_COLOURS[b] + '">' + b + '</span>' +
         (cur ? '<span class="ea">Now ' + (c.score != null ? c.score : b) + '</span>' : '') + (pot ? '<span class="ea pot">Could be ' + (c.potentialScore != null ? c.potentialScore : b) + '</span>' : '') + '</div>';
     }).join('') + '</div>';
-    var rows = [['Certificate date', c.date && niceDate(c.date)], ['Floor area', c.floorArea && c.floorArea + ' m²'], ['Property', [c.builtForm, c.propertyType].filter(Boolean).join(' ')], ['Built', c.ageBand],
-      ['Walls', c.walls], ['Roof', c.roof], ['Floor', c.floor], ['Windows', c.windows], ['Heating', c.heating], ['Fuel', c.fuel], ['Hot water', c.hotWater], ['Habitable rooms', c.rooms]].filter(function (r) { return r[1]; });
+    var rows = [['Certificate date', c.date && niceDate(c.date)], ['Floor area', c.floorArea && c.floorArea + ' m²'], ['Property', [c.builtForm, c.propertyType].filter(Boolean).join(' ')], ['Built', c.ageBand], ['Fuel', c.fuel], ['Habitable rooms', c.rooms]];
+    if (!(c.features && c.features.length)) rows = rows.concat([['Walls', c.walls], ['Roof', c.roof], ['Floor', c.floor], ['Windows', c.windows], ['Heating', c.heating], ['Hot water', c.hotWater]]);
+    rows = rows.filter(function (r) { return r[1]; });
     h += '<table class="t">' + rows.map(function (r) { return '<tr><td>' + r[0] + '</td><td>' + esc(r[1]) + '</td></tr>'; }).join('') + '</table>';
+    if (c.features && c.features.length) {
+      h += '<h3>What is good and what is not</h3><table class="t">' + c.features.slice().sort(function (x, y) { return rateOrder(x.rating) - rateOrder(y.rating); }).map(function (f) {
+        return '<tr><td>' + esc(f.name) + '</td><td>' + esc(f.description) + '</td><td class="n">' + rateChip(f.rating) + '</td></tr>';
+      }).join('') + '</table>';
+    }
+    if (c.costs && Object.keys(c.costs).length) {
+      h += '<h3>Energy running costs (on the certificate)</h3><table class="t"><tr><th></th><th class="n">Now</th><th class="n">Could be</th></tr>' + Object.keys(c.costs).map(function (k) {
+        return '<tr><td>' + esc(k) + '</td><td class="n">' + (c.costs[k].current != null ? money(c.costs[k].current) : '') + '</td><td class="n">' + (c.costs[k].potential != null ? money(c.costs[k].potential) : '') + '</td></tr>';
+      }).join('') + '</table><p class="src">At energy prices when the certificate was made' + (c.date ? ' (' + esc(niceDate(c.date)) + ')' : '') + '.</p>';
+    }
+    if (c.recommendations && c.recommendations.length) {
+      h += '<h3>Recommended improvements</h3><ul class="find">' + c.recommendations.map(function (r) { return '<li>' + esc(r.title) + (r.cost ? ' <span class="src">cost ' + esc(r.cost) + '</span>' : '') + (r.saving ? ' <span class="src">saves ' + esc(r.saving) + ' a year</span>' : '') + '</li>'; }).join('') + '</ul>';
+    }
+    if (!(c.features && c.features.length) && c.certSample) h += '<p class="small muted">The breakdown could not be read from the certificate. Send this to Claude: </p><pre class="small" style="white-space:pre-wrap;word-break:break-all;background:#0E1525;padding:8px;border-radius:8px">' + esc(c.certSample) + '</pre>';
     if (c.url) h += '<p class="small" style="margin:6px 0 0"><a href="' + esc(c.url) + '">Open the certificate on GOV.UK</a>' + (e.house.length > 1 ? ' · ' + e.house.length + ' certificates for this house' : '') + '</p>';
     return h;
+  }
+
+  var RATE_ORDER = { 'Very poor': 0, 'Poor': 1, 'Average': 2, 'Good': 3, 'Very good': 4 };
+  function rateOrder(r) { return r in RATE_ORDER ? RATE_ORDER[r] : 5; }
+  function rateChip(r) {
+    var c = { 'Very good': 'vg', 'Good': 'g', 'Average': 'a', 'Poor': 'p', 'Very poor': 'vp' }[r] || 'n';
+    return '<span class="rate ' + c + '">' + esc(r || 'Not rated') + '</span>';
+  }
+
+  /** Restrictions on changes: what the AI found, plus designations that restrict changes. */
+  function restrictionsFromData(d) {
+    var out = [];
+    ((d.designations && d.designations.here) || []).forEach(function (x) {
+      if (/article 4|conservation|listed|tree|green belt|national landscape|aonb|national park/i.test(x.label)) out.push({ restriction: x.label + (x.name ? ': ' + x.name : ''), detail: '', source: 'planning.data.gov.uk', certainty: 'Confirmed' });
+    });
+    var re = /permitted development|remov\w* (of )?(pd|permitted)|class [a-e]\b|article 4|open[- ]plan|restrict\w*|no (fence|wall|extension)|condition \d+.*(fence|wall|extension|garage|enclos)/i;
+    ((d.planning && d.planning.house) || []).concat((d.planning && d.planning.postcode) || []).forEach(function (a) {
+      if (re.test(a.description)) out.push({ restriction: 'Planning record mentions a restriction', detail: a.ref + ': ' + a.description, source: 'PlanIt', certainty: 'To check', url: a.url });
+    });
+    return out;
+  }
+  function restrictionsCard(r, d) {
+    var list1 = (r && r.restrictions) || [], list2 = restrictionsFromData(d);
+    var seen = {}, all = list1.concat(list2).filter(function (x) { var k = String(x.restriction).toLowerCase().slice(0, 40) + (x.detail || '').slice(0, 20); if (seen[k]) return false; seen[k] = 1; return true; });
+    var h = '<div class="card"><h2>Restrictions on changes</h2>';
+    if (!all.length) return h + '<p class="small muted" style="margin:0">None found in the records. Ask your solicitor to check the title, covenants and the planning conditions on the house.</p></div>';
+    return h + '<ul class="pc cons">' + all.map(function (x) {
+      var c = { Confirmed: 'High', Likely: 'Medium', 'To check': 'Low' }[x.certainty] || 'Low';
+      return '<li><div class="ttl"><span class="mk">!</span><span style="flex:1">' + esc(x.restriction) + '</span><span class="chip ' + c + '">' + esc(x.certainty || 'To check') + '</span></div>' +
+        (x.detail ? '<div class="det">' + esc(x.detail) + '</div>' : '') + (x.source ? '<div class="src">' + (x.url ? '<a href="' + esc(x.url) + '">' + esc(x.source) + '</a>' : esc(x.source)) + '</div>' : '') + '</li>';
+    }).join('') + '</ul></div>';
+  }
+
+  /** Schools, crime, broadband and mobile, running costs and insurance. */
+  function localCards(saved) {
+    var d = saved.data || {}, h = '';
+    function sec(title, chip, body) { return '<details class="sec"><summary><span class="ttl">' + title + '</span><span class="chip Notchecked">' + chip + '</span></summary><div class="body">' + body + '</div></details>'; }
+    if (d.schools) {
+      var sc = d.schools, row = function (o) {
+        return '<tr><td>' + esc(o.name) + '<div class="src">' + esc([o.type, o.ages, o.gender !== 'Mixed' ? o.gender : '', o.religion, o.admissions === 'Selective' ? 'selective' : '', o.pupils && o.capacity ? o.pupils + '/' + o.capacity + ' pupils' : ''].filter(Boolean).join(' · ')) + '</div>' +
+          '<div class="src"><a href="' + esc(o.ofstedUrl) + '">Ofsted</a> · <a href="' + esc(o.performanceUrl) + '">results</a></div></td><td class="n">' + (o.distanceM >= 1000 ? (o.distanceM / 1000).toFixed(1) + ' km' : o.distanceM + ' m') + '</td><td>' + esc(o.ofsted || 'No grade') + (o.ofstedDate ? '<div class="src">' + esc(niceDate(o.ofstedDate)) + '</div>' : '') + '</td></tr>';
+      };
+      var body = '';
+      [['Primary', sc.primary], ['Secondary', sc.secondary], ['Independent', sc.other]].forEach(function (g) {
+        if (g[1].length) body += '<h3>' + g[0] + '</h3><table class="t"><tr><th>School</th><th class="n">Distance</th><th>Ofsted</th></tr>' + g[1].map(row).join('') + '</table>';
+      });
+      body += '<p class="small">Catchment areas are set by the council and change every year: check the council\'s admissions pages for each school\'s last allocation distance. <a href="' + esc(sc.admissionsUrl) + '">How school places are given</a>.</p><p class="src">Department for Education, Get Information about Schools' + (sc.built ? ' (' + esc(sc.built) + ')' : '') + '. Distances are in a straight line.</p>';
+      h += sec('Schools', (sc.primary.length + sc.secondary.length) + ' nearby', body);
+    } else if (d.steps && d.steps.schools && d.steps.schools.state === 'fail') h += sec('Schools', 'not checked', '<p class="small muted">' + esc(d.steps.schools.text) + '</p>');
+    if (d.crime) {
+      var cr = d.crime;
+      h += sec('Crime', cr.total + ' in a year', '<p class="small">' + cr.total + ' crimes recorded within ' + cr.radiusM + ' m from ' + esc(cr.from) + ' to ' + esc(cr.to) + ' (' + cr.months + ' months). Burglary or vehicle crime within 150 m: ' + cr.near150 + '.</p>' +
+        '<table class="t">' + cr.byCategory.map(function (c) { return '<tr><td>' + esc(c.category) + '</td><td class="n">' + c.count + '</td></tr>'; }).join('') + '</table>' +
+        (cr.streets.length ? '<p class="small">Most often recorded on: ' + esc(cr.streets.map(function (x) { return x.street + ' (' + x.count + ')'; }).join(', ')) + '.</p>' : '') +
+        '<p class="src">police.uk street-level data. Locations are approximate (snapped to nearby points). <a href="' + esc(cr.url) + '">police.uk</a></p>');
+    }
+    if (d.broadband || d.mobile) {
+      var body2 = '';
+      if (d.broadband) {
+        var bb = d.broadband;
+        body2 += '<h3>Broadband</h3><p class="small">' + (bb.house ? '<b>' + esc(bb.house.tier) + '</b>: up to ' + bb.house.down + ' Mbit/s download and ' + bb.house.up + ' Mbit/s upload at the house.' : 'House not matched. In the postcode: up to ' + bb.postcodeBest + ' Mbit/s (slowest ' + bb.postcodeWorst + ').') + '</p>';
+      }
+      if (d.mobile) {
+        var ops = d.mobile.operators, cols = ['4G indoor', '4G outdoor', '5G outdoor', 'Calls indoor'];
+        cols = cols.filter(function (c) { return Object.keys(ops).some(function (o) { return ops[o][c]; }); });
+        body2 += '<h3>Mobile' + (d.mobile.matched ? ' at the house' : ' in the postcode') + '</h3><table class="t"><tr><th></th>' + cols.map(function (c) { return '<th>' + c + '</th>'; }).join('') + '</tr>' +
+          Object.keys(ops).map(function (o) { return '<tr><td>' + esc(o) + '</td>' + cols.map(function (c) { return '<td>' + esc(ops[o][c] || '–') + '</td>'; }).join('') + '</tr>'; }).join('') + '</table>';
+      }
+      body2 += '<p class="src">Ofcom Connected Nations predictions. <a href="' + esc((d.links && d.links.broadband) || '') + '">Ofcom checker</a></p>';
+      h += sec('Broadband and mobile', d.broadband && d.broadband.house ? d.broadband.house.tier : 'Ofcom', body2);
+    }
+    var ct = d.advert && d.advert.councilTax, epc = d.epc && d.epc.latest, ins = d.insurance;
+    if (ct || (epc && epc.costs && Object.keys(epc.costs).length) || ins) {
+      var body3 = '<table class="t">';
+      if (ct && ct.band) body3 += '<tr><td>Council tax</td><td>Band ' + esc(ct.band) + (ct.annual ? ', about ' + money(ct.annual) + ' a year' : '') + '<div class="src">' + esc([ct.year, ct.council].filter(Boolean).join(', ')) + ' (web search) · <a href="' + esc((d.links && d.links.councilTax) || '') + '" data-browse>check on the VOA site</a></div></td></tr>';
+      if (epc && epc.costs && Object.keys(epc.costs).length) {
+        var tot = Object.keys(epc.costs).reduce(function (t, k) { return t + (epc.costs[k].current || 0); }, 0);
+        body3 += '<tr><td>Energy</td><td>About ' + money(tot) + ' a year<div class="src">EPC estimate for heating, hot water and lighting at ' + esc(epc.date ? epc.date.slice(0, 4) : 'its') + ' prices' + (epc.fuel ? ' · ' + esc(epc.fuel) : '') + '</div></td></tr>';
+      }
+      if (ins) body3 += '<tr><td>Home insurance</td><td>No quote possible. UK average ' + money(ins.average.combined) + ' a year for buildings and contents<div class="src">' + esc(ins.average.source + ', ' + ins.average.period) + '</div></td></tr>';
+      body3 += '</table>';
+      if (ins && ins.factors.length) body3 += '<h3>What will affect the insurance price</h3><ul class="find">' + ins.factors.map(function (x) { return '<li><b>' + esc(x.factor) + '</b> (' + esc(x.effect.toLowerCase()) + '): ' + esc(x.detail) + '</li>'; }).join('') + '</ul>';
+      h += sec('Running costs and insurance', ct && ct.band ? 'Band ' + ct.band : 'costs', body3);
+    }
+    return h ? '<div class="card"><h2>The area and running costs</h2>' + h + '</div>' : '';
   }
 
   async function rewrite(saved) {
@@ -747,7 +1049,10 @@
   async function savePdf(saved) {
     var pics = picturesOf(saved), fl = saved.data && saved.data.flood;
     pics.flood = [];
-    try { pics.flood = await googleFloodPics(saved); } catch (e) { toast('The Google map could not be added to the PDF (' + (e.message || e) + '). Using the plain flood maps.', 5000); }
+    try { pics.flood = await liveFloodPics(saved); } catch (e) { pics.flood = []; }
+    if (!pics.flood.length) {
+      try { pics.flood = await googleFloodPics(saved); } catch (e) { toast('The Google map could not be added to the PDF (' + (e.message || e) + '). Using the plain flood maps.', 5000); }
+    }
     if (!pics.flood.length && fl) pics.flood = (await Promise.all([fl.rivers, fl.surface].filter(function (f) { return f && f.image; }).map(floodJpeg))).filter(Boolean);
     var meta = {
       address: saved.address, date: niceDate(saved.created), model: saved.model ? modelName(saved.model) : '', pictures: pics,
@@ -759,6 +1064,7 @@
       ]
     };
     var b64;
+    meta.advert = saved.input && saved.input.advert;
     try { b64 = HousePdf.housePdf(saved.report, meta, saved.data); } catch (e) { toast('Could not make the PDF: ' + e.message); return; }
     var name = 'House check ' + saved.address.replace(/[^A-Za-z0-9 ,-]/g, '').slice(0, 60) + ' ' + saved.created.slice(0, 10) + '.pdf';
     call('savePdf', { name: name, data: b64 }).then(function (uri) {
@@ -799,7 +1105,8 @@
     $('#sKey').value = getPref('apiKey');
     $('#sGemKey').value = getPref('geminiKey');
     $$('[data-show]').forEach(function (b) { $('#' + b.getAttribute('data-show')).type = 'password'; b.textContent = 'Show'; });
-    $('#sCriteria').value = getPref('criteria');
+    $('#sBbKey').value = getPref('broadbandKey');
+    $('#sMobKey').value = getPref('mobileKey');
     $('#sEpcKey').value = getPref('epcKey');
     $('#sGoogleKey').value = getPref('googleKey');
     renderProviders();
@@ -831,7 +1138,11 @@
     toast(k ? 'Gemini key saved.' : 'Key removed.');
   });
   $('#sGemClear').addEventListener('click', function () { $('#sGemKey').value = ''; setPref('geminiKey', ''); toast('Key removed.'); });
-  $('#sCriteria').addEventListener('change', function () { setPref('criteria', $('#sCriteria').value.trim()); toast('Saved.'); });
+  $('#sOfcomSave').addEventListener('click', function () {
+    setPref('broadbandKey', $('#sBbKey').value.trim()); setPref('mobileKey', $('#sMobKey').value.trim());
+    toast('Ofcom keys saved.');
+  });
+  $('#sOfcomClear').addEventListener('click', function () { $('#sBbKey').value = ''; $('#sMobKey').value = ''; setPref('broadbandKey', ''); setPref('mobileKey', ''); toast('Keys removed.'); });
   $('#sGoogleSave').addEventListener('click', function () {
     var k = $('#sGoogleKey').value.trim();
     if (k && !/^(AIza[0-9A-Za-z_-]{20,}|AQ\.[0-9A-Za-z_.-]{20,})$/.test(k)) { toast('That does not look like a Google key (they start with AIza).'); return; }

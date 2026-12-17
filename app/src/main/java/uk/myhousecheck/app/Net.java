@@ -37,7 +37,8 @@ final class Net {
     }
 
     /**
-     * spec: {"url", "method" (GET/POST), "headers": {..}, "body": text, "binary": true/false, "timeout": seconds}.
+     * spec: {"url", "method" (GET/POST), "headers": {..}, "body": text, "binary": true/false, "timeout": seconds,
+     * "follow": false to get a redirect's "location" instead of following it}.
      * Returns {"status", "body"} for text, or {"status", "type", "base64"} for binary answers.
      * Throws only if the request could not be made at all.
      */
@@ -58,6 +59,7 @@ final class Net {
             c.setConnectTimeout(20000);
             c.setReadTimeout(timeout * 1000);
             c.setRequestMethod(method);
+            if (spec.has("follow") && !spec.optBoolean("follow", true)) c.setInstanceFollowRedirects(false);
             c.setRequestProperty("User-Agent", UA);
             c.setRequestProperty("Accept", binary ? "*/*" : stream ? "text/event-stream, application/json" : "application/json");
             JSONObject headers = spec.optJSONObject("headers");
@@ -81,6 +83,8 @@ final class Net {
             byte[] bytes = in == null ? new byte[0] : read(in, code < 400 ? progress : null);
             JSONObject o = new JSONObject();
             o.put("status", code);
+            String location = c.getHeaderField("Location");
+            if (location != null) o.put("location", location);
             if (binary && code < 400) {
                 o.put("type", c.getContentType() == null ? "" : c.getContentType());
                 o.put("base64", android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP));

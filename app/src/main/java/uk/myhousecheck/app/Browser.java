@@ -33,6 +33,9 @@ final class Browser {
     interface Sink {
         void captured(String kind, String dataUrl);
         void closed();
+
+        /** What advert-reader.js read from the page, as a JSON string literal. */
+        void advert(String jsonLiteral);
     }
 
     private static final int BG = 0xFF0D1321, BAR = 0xFF121A2B, YELLOW = 0xFFFACC15, INK = 0xFFF4F6FB, MUTED = 0xFF9AA6BF;
@@ -128,9 +131,15 @@ final class Browser {
         });
         box.addView(view, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        // Bottom bar: what to capture
+        // Bottom bar: take the advert's own pictures, or keep what is on screen
+        LinearLayout advertRow = new LinearLayout(activity);
+        advertRow.setBackgroundColor(BAR);
+        advertRow.setPadding(dp(8), dp(8), dp(8), 0);
+        advertRow.addView(button("Take photos, floor plan and price from this advert", true, v -> readAdvert()),
+                new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        box.addView(advertRow, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         TextView hint = new TextView(activity);
-        hint.setText("Scroll to what you want, then tap where it goes. Each tap keeps what is on screen.");
+        hint.setText("Or keep exactly what is on screen: scroll to it, then tap where it goes.");
         hint.setTextColor(MUTED);
         hint.setTextSize(11.5f);
         hint.setPadding(dp(12), dp(8), dp(12), dp(2));
@@ -145,7 +154,7 @@ final class Browser {
             final String kind = kinds[i][0], label = kinds[i][1];
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
             if (i > 0) lp.setMargins(dp(6), 0, 0, 0);
-            bar.addView(button(label, i < 2, v -> capture(kind, label)), lp);
+            bar.addView(button(label, false, v -> capture(kind, label)), lp);
         }
         box.addView(bar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -171,6 +180,31 @@ final class Browser {
     void back() {
         if (view != null && view.canGoBack()) view.goBack();
         else close();
+    }
+
+    /** Reads the open advert (photos, floor plans, price, description) with advert-reader.js. */
+    private void readAdvert() {
+        final WebView v = view;
+        if (v == null) return;
+        String script;
+        try (java.io.InputStream in = activity.getAssets().open("advert-reader.js")) {
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            script = out.toString("UTF-8");
+        } catch (Exception e) {
+            Toast.makeText(activity, "Could not read the advert", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        Toast.makeText(activity, "Reading the advert…", Toast.LENGTH_SHORT).show();
+        v.evaluateJavascript(script, value -> {
+            if (value == null || "null".equals(value) || value.length() < 4) {
+                Toast.makeText(activity, "Nothing could be read from this page. Use the buttons below to keep what is on screen.", Toast.LENGTH_LONG).show();
+                return;
+            }
+            sink.advert(value);
+        });
     }
 
     /** Keeps exactly what is on screen in the page area, like a screenshot of it. */
