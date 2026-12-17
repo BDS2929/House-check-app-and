@@ -700,7 +700,6 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
         });
         d.y += mw + 22;
         d.para('Each map is 300 m across with the house at the red dot; the dashed ring is 50 m. Coloured areas are mapped flood risk (any band).', { size: 7.8, color: GREY, after: 6 });
-        if (pics && pics.floodNote) d.para('Not on the Google map: ' + pics.floodNote + '.', { size: 7.8, color: GREY, after: 6 });
       }
       d.table([{ title: 'Source', w: 0.3 }, { title: 'At the house', w: 0.3 }, { title: 'Nearest mapped flood area', w: 0.4, align: 'right' }],
         [f.rivers, f.surface].filter(Boolean).map(function (x) { return [x.source, { text: x.band, bold: true }, x.map ? (x.map.nearestM == null ? 'None within 150 m' : x.map.nearestM + ' m') : '-']; }));

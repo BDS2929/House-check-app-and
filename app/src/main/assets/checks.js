@@ -46,7 +46,6 @@
    */
   function matchesHouse(address, house) {
     var a = ' ' + normText(address) + ' ';
-    if (house && house.flat && a.indexOf(' ' + normText(house.flat) + ' ') < 0) return false;
     var number = normText(house && house.number);
     var name = normText(house && house.name);
     var street = normText(house && house.street);
@@ -891,71 +890,6 @@
     return { house: mine, latest: latest, count: all.length, addresses: all.map(function (c) { return c.address; }).filter(Boolean) };
   }
 
-  /* ------------------------------------------------------------------ the full address, to confirm before the checks */
-
-  function addrCase(t) {
-    return String(t || '').toLowerCase().replace(/(^|[\s\-'(])([a-z])/g, function (m, a, b) { return a + b.toUpperCase(); })
-      .replace(/\b(Of|The|And|On|Upon|In|Under|By|Le|La|De)\b/g, function (w, x, i) { return i ? w.toLowerCase() : w; });
-  }
-  /** "Flat 2, 10 High Street, Town" or sale record parts → { flat, number, name, street, town } */
-  function addressParts(text) {
-    var parts = String(text || '').split(',').map(function (x) { return x.trim(); }).filter(Boolean), out = { flat: '', number: '', name: '', street: '', town: '' };
-    if (parts.length && /^(flat|apartment|apt|unit|maisonette)\b/i.test(parts[0])) out.flat = parts.shift();
-    var first = parts.shift() || '', m = /^(\d+[A-Za-z]?)\s+(.+)$/.exec(first);
-    if (m) { out.number = m[1].toUpperCase(); out.street = m[2]; }
-    else if (/^\d+[A-Za-z]?$/.test(first)) { out.number = first.toUpperCase(); out.street = parts.shift() || ''; }
-    else {
-      out.name = first;
-      var m2 = /^(\d+[A-Za-z]?)\s+(.+)$/.exec(parts[0] || '');
-      if (m2) { out.number = m2[1].toUpperCase(); out.street = m2[2]; parts.shift(); }
-      else if (parts.length > 1) out.street = parts.shift();
-    }
-    out.town = parts.pop() || '';
-    return out;
-  }
-  function addressLine(p) {
-    return [p.flat, p.name, [p.number, p.street].filter(Boolean).join(' '), p.town].filter(Boolean).map(titleCase).join(', ');
-  }
-
-  /**
-   * Every address on public records in the postcode (sale records, and the EPC register when there is
-   * a key), the ones matching the number or name first. For the buyer to confirm before the checks.
-   */
-  async function findAddresses(net, postcode, houseText, opts) {
-    opts = opts || {};
-    var pc = normPostcode(postcode), loc = await lookupPostcode(net, pc), found = {}, house = parseHouse(houseText);
-    function add(p, from) {
-      if (!p.number && !p.name) return;
-      // one home, however each record writes it: "4 Orchard Way" and "The Willows, 4 Orchard Way" are the same house
-      var k = normText([p.flat, p.number || p.name, p.street].join('|'));
-      var e = found[k];
-      if (!e) e = found[k] = { flat: addrCase(p.flat), number: p.number, name: '', street: addrCase(p.street), town: addrCase(p.town), from: [] };
-      if (p.name && !e.name) e.name = addrCase(p.name);
-      if (!e.town && p.town) e.town = addrCase(p.town);
-      e.address = addressLine(e);
-      if (e.from.indexOf(from) < 0) e.from.push(from);
-    }
-    var tried = [];
-    try {
-      (await landRegistry(net, [pc])).forEach(function (sl) {
-        var paon = String(sl.paon || ''), flat = '', number = '', name = '', nm = /^(.+?),\s*(\d+[A-Z]?)$/.exec(paon);
-        if (/^\d+[A-Z]?$/.test(paon)) number = paon; else if (/^(\d+[A-Z]?)\s*-\s*\d+/.test(paon)) number = paon; else if (nm) { name = nm[1]; number = nm[2]; } else name = paon;
-        if (sl.saon) { if (/^(FLAT|APARTMENT|UNIT|MAISONETTE)\b/.test(sl.saon) || /^\d+[A-Z]?$/.test(sl.saon)) flat = /^\d/.test(sl.saon) ? 'Flat ' + sl.saon : sl.saon; else name = [sl.saon, name].filter(Boolean).join(', '); }
-        add({ flat: flat, number: number, name: name, street: sl.street || '', town: sl.town || '' }, 'sale records');
-      });
-    } catch (e) { tried.push('sale records: ' + (e.message || e)); }
-    if (opts.epcKey) {
-      try {
-        var res = await net({ url: EPC_API + '/domestic/search?postcode=' + enc(pc), headers: { Authorization: 'Bearer ' + opts.epcKey, Accept: 'application/json' }, timeout: 60 });
-        if (res.status === 200) epcRecords(JSON.parse(res.body)).forEach(function (r) { var a = cleanEpc(r).address; if (a) add(addressParts(a + (/,/.test(a) ? '' : '')), 'energy certificates'); });
-      } catch (e) { tried.push('energy certificates: ' + (e.message || e)); }
-    }
-    var all = Object.keys(found).map(function (k) { return found[k]; })
-      .sort(function (a, b) { return (a.street || '').localeCompare(b.street || '') || String(a.number || a.name).localeCompare(String(b.number || b.name), 'en', { numeric: true }) || (a.flat || '').localeCompare(b.flat || '', 'en', { numeric: true }); });
-    var matches = all.filter(function (x) { return matchesHouse(x.address, house); });
-    return { postcode: pc, place: [loc.parish, loc.district].filter(Boolean).join(', '), location: loc, matches: matches, all: all, problems: tried };
-  }
-
   /* ------------------------------------------------------------------ the street, from the house number */
 
   /** "23" or "23a" is a number; anything else is a house name. */
@@ -1541,7 +1475,7 @@
     links: links, runAll: runAll, lookupPostcode: lookupPostcode, UA_NOTE: UA_NOTE, titleCase: titleCase, isMajor: isMajor,
     epcRecords: epcRecords, cleanEpc: cleanEpc, epcLookup: epcLookup, bandOf: bandOf, epcBreakdown: epcBreakdown, ratingWord: ratingWord,
     googleSearch: googleSearch, registerOf: registerOf,
-    parseHouse: parseHouse, findAddresses: findAddresses, addressParts: addressParts, addressLine: addressLine, streetFrom: streetFrom, pickStreet: pickStreet, broadbandSummary: broadbandSummary, mobileSummary: mobileSummary,
+    parseHouse: parseHouse, streetFrom: streetFrom, pickStreet: pickStreet, broadbandSummary: broadbandSummary, mobileSummary: mobileSummary,
     polygonAround: polygonAround, crime: crime, schools: schools, schoolCells: schoolCells, insuranceFactors: insuranceFactors, INSURANCE_AVERAGE: INSURANCE_AVERAGE,
     NATIONS: NATIONS, ELSEWHERE: ELSEWHERE, nationOf: nationOf, floodSources: floodSources, NRW: NRW, SEPA: SEPA, mapUrl: mapUrl, landfillWales: landfillWales, floodSource: floodSource,
     merc: merc, tileBox: tileBox, staticBox: staticBox, unmerc: unmerc, wmsBox: wmsBox, legendUrl: legendUrl

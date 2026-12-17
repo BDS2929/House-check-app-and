@@ -114,7 +114,6 @@
 
   function compactData(data, input) {
     var out = [], h = input.house || {};
-    if (input.address) out.push('ADDRESS CONFIRMED BY THE BUYER: ' + input.address);
     out.push('HOUSE: ' + [h.name, h.number, h.street].filter(Boolean).join(', ') + ' – postcode ' + (data.postcode || input.postcode) + (data.address ? ' (address in the sale records: ' + data.address.line1 + ', ' + data.address.town + ')' : ''));
     if (data.location) {
       var l = data.location;
