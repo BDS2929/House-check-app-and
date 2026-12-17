@@ -86,8 +86,9 @@
   /**
    * Shows the map in el. which: 'rivers', 'surface' or 'both'. Returns {show(which)} to switch layers.
    */
-  function show(el, key, lat, lng, which) {
+  function show(el, key, lat, lng, which, sources) {
     current = el;
+    var src = sources || Checks.EA;
     return loadMaps(key).then(function () {
       var g = root.google.maps;
       var map = new g.Map(el, {
@@ -95,7 +96,7 @@
         gestureHandling: 'cooperative', streetViewControl: false, rotateControl: false, fullscreenControl: true,
         mapTypeControl: true, mapTypeControlOptions: { mapTypeIds: ['roadmap', 'hybrid'] }
       });
-      var layers = { rivers: layer(Checks.EA.rivers), surface: layer(Checks.EA.surface) };
+      var layers = { rivers: layer(src.rivers), surface: layer(src.surface) };
       new g.Circle({ map: map, center: { lat: lat, lng: lng }, radius: 50, strokeColor: '#FFFFFF', strokeOpacity: 0.95, strokeWeight: 2, fillOpacity: 0, clickable: false });
       new g.Circle({ map: map, center: { lat: lat, lng: lng }, radius: 150, strokeColor: '#FACC15', strokeOpacity: 0.8, strokeWeight: 1.5, fillOpacity: 0, clickable: false });
       houseDot(map, { lat: lat, lng: lng });

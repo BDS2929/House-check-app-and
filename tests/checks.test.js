@@ -695,3 +695,69 @@ test('the full check: street found, planning by coordinates, 5 years for the pos
   assert.doesNotMatch(pdf, /Indicative value/);
   assert.equal((pdf.match(/431\.72 [\d.]+ Td \(COULD BE\)/g) || []).length, 1, 'the EPC chart appears once');
 });
+
+test('the four nations: each uses its own sources, and says where to check when there is no open data', async () => {
+  const common = [
+    [/planit/, ok({ records: [] })], [/raw\.githubusercontent\.com.*index\.json/, ok({ built: '2026-12-17' })], [/raw\.githubusercontent/, { status: 404, body: '' }],
+    [/crimes-street-dates/, ok([{ date: '2026-10' }])], [/all-crime/, ok([])]
+  ];
+  // Scotland: SEPA flood maps; no Land Registry, EPC API, designations, landfill or street crime
+  const scot = stubNet([
+    [/api\.postcodes\.io\/postcodes\/PH1/, ok({ result: { postcode: 'PH1 5AA', latitude: 56.396, longitude: -3.432, country: 'Scotland', admin_district: 'Perth and Kinross' } })],
+    [/map\.sepa\.org\.uk.*MapServer\/1\/query/, ok({ count: 1 })], [/map\.sepa\.org\.uk.*MapServer\/2\/query/, ok({ count: 1 })], [/map\.sepa\.org\.uk.*\/query/, ok({ count: 0 })]
+  ].concat(common));
+  const s = await C.runAll({ house: { number: '12' }, postcode: 'PH1 5AA' }, { net: scot, pause: async () => {}, now: Date.parse('2026-12-14'), epcKey: 'k' });
+  assert.equal(s.nation, 'Scotland');
+  assert.equal(s.flood.rivers.band, 'Medium');
+  assert.equal(s.flood.surface.band, 'Very low or none');
+  assert.equal(s.flood.by, 'SEPA');
+  for (const id of ['sales', 'epc', 'designations', 'landfill', 'crime']) assert.equal(s.steps[id].state, 'na', id);
+  assert.ok(!scot.calls.some((c) => /landregistry|get-energy-performance|planning\.data|environment\.data\.gov\.uk|data\.police\.uk/.test(c.url)), 'no England-only service is asked');
+  assert.ok(s.notAvailable.some((x) => /scottishepcregister/.test(x.url)));
+  assert.match(AI.compactData(s, { house: {}, postcode: 'PH1 5AA' }), /NATION: Scotland[\s\S]*NOT AVAILABLE IN SCOTLAND \(sales\)/);
+  assert.match(C.wmsBox(C.SEPA.rivers, C.tileBox(1, 1, 17), 256, 256), /MapServer\/export\?bbox=.*&bboxSR=3857&imageSR=3857&size=256,256.*layers=show:0,1,2,6,7,8&f=image$/);
+  // Wales: NRW flood maps and landfill; Land Registry and EPC as in England
+  const wales = stubNet([
+    [/api\.postcodes\.io\/postcodes\/LL26/, ok({ result: { postcode: 'LL26 0AA', latitude: 53.1385, longitude: -3.7975, country: 'Wales', admin_district: 'Conwy' } })],
+    [/postcodes\?lon/, ok({ result: [] })], [/landregistry/, ok(SPARQL)],
+    [/datamap\.gov\.wales.*GetFeatureInfo.*FLOOD_RISK_FROM_RIVERS/, ok({ features: [{ properties: { risk: 'High' } }] })],
+    [/datamap\.gov\.wales.*GetFeatureInfo/, ok({ features: [] })],
+    [/datamap\.gov\.wales.*WFS.*Historic_Landfill/, ok({ features: [{ properties: { SITE_NAME: 'Old Tip' }, geometry: { type: 'Point', coordinates: [-3.7975, 53.1395] } }] })]
+  ].concat(common));
+  const w = await C.runAll({ house: { number: '4' }, postcode: 'LL26 0AA' }, { net: wales, pause: async () => {}, now: Date.parse('2026-12-14') });
+  assert.equal(w.nation, 'Wales');
+  assert.equal(w.flood.rivers.band, 'High');
+  assert.equal(w.flood.by, 'Natural Resources Wales');
+  assert.equal(w.landfill[0].name, 'Old Tip');
+  assert.equal(w.steps.designations.state, 'na');
+  assert.ok(wales.calls.some((c) => /landregistry/.test(c.url)));
+  // Northern Ireland: no open flood maps; police.uk does cover it
+  const ni = stubNet([[/api\.postcodes\.io\/postcodes\/BT1/, ok({ result: { postcode: 'BT1 5AA', latitude: 54.597, longitude: -5.93, country: 'Northern Ireland' } })]].concat(common));
+  const n = await C.runAll({ house: { number: '1' }, postcode: 'BT1 5AA' }, { net: ni, pause: async () => {}, now: Date.parse('2026-12-14') });
+  assert.equal(n.steps.flood.state, 'na');
+  assert.equal(n.steps.crime.state, 'ok');
+  assert.ok(n.notAvailable.some((x) => /flood-maps-ni/.test(x.url)));
+  // the PDF says where to check, and gives the web search's sale prices
+  n.advert = { listings: [], pages: [], sales: [{ date: '2019-06', price: 245000, source: 'https://www.propertypal.com/x' }], by: 'x' };
+  const pdf = Buffer.from(P.housePdf(null, { address: '1 X Street, Belfast', date: '17 Dec 2026', pictures: {} }, n), 'base64').toString('latin1');
+  assert.match(pdf, /NOT AVAILABLE AS OPEN DATA IN NORTHERN IRELAND/i);
+  assert.match(pdf, /Past sale prices/);
+  assert.match(pdf, /Not open data/);
+});
+
+test('schools in each nation link to their own inspectorate', async () => {
+  const fields = ['urn', 'name', 'phase', 'type', 'ages', 'gender', 'religion', 'admissions', 'pupils', 'capacity', 'lat', 'lng', 'ofsted', 'ofstedDate', 'postcode', 'la', 'website', 'independent', 'special', 'nation'];
+  const rows = [[5244439, 'Perth Academy', 'Secondary', 'Secondary', '', '', '', '', 1100, null, 56.39, -3.45, '', '', 'PH1 1NJ', 'Perth and Kinross', '', false, false, 'Scotland']];
+  const cell = C.schoolCells(56.396, -3.432, 5)[0];
+  const net = stubNet([[new RegExp('schools/' + cell + '\\.json'), ok({ built: '2026-12-17', fields, rows })], [/schools\//, { status: 404, body: '' }]]);
+  const sc = await C.schools(net, 56.396, -3.432, 'Scotland');
+  assert.equal(sc.secondary[0].inspector, 'Education Scotland');
+  assert.match(sc.secondary[0].inspectUrl, /education\.gov\.scot/);
+  assert.equal(sc.inspector, 'Education Scotland');
+});
+
+test('the web search can give past sale prices, only from pages it found', () => {
+  const out = AI.tidyAdverts({ listings: [], sales: [{ date: '2019-06', price: '£245,000', source: 'https://www.propertypal.com/x' }, { date: '2015', price: 180000, source: 'https://made-up.example/y' }] },
+    [{ url: 'https://www.propertypal.com/x', title: 'propertypal' }]);
+  assert.deepEqual(out.sales, [{ date: '2019-06', price: 245000, source: 'https://www.propertypal.com/x' }]);
+});

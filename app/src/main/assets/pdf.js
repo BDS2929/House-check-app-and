@@ -1,6 +1,6 @@
 /*
  * PDF report: a small PDF writer (A4, Helvetica, JPEG pictures, vector shapes; the same one as
- * My Solar Project) and the house report layout. Everything is drawn in the app.
+ * the app's other projects) and the house report layout. Everything is drawn in the app.
  */
 (function () {
   'use strict';
@@ -466,9 +466,17 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
   /* The six "at a glance" tiles from the data. */
   function glance(data) {
     data = data || {};
-    var out = [], notChecked = function (label) { return { label: label, value: 'Not checked', sub: 'This check failed: see the app', color: NONE }; };
-    var s = data.sales;
-    if (!s) out.push(notChecked('Last sold'));
+    var out = [], notChecked = function (label, step) {
+      var st = data.steps && data.steps[step];
+      if (st && st.state === 'na') return { label: label, value: 'Not open data', sub: 'Not available in ' + data.nation + ': where to check is at the end of the report', color: NONE };
+      return { label: label, value: 'Not checked', sub: 'This check failed: see the app', color: NONE };
+    };
+    var s = data.sales, ws = data.advert && data.advert.sales;
+    if (!s && data.steps && data.steps.sales && data.steps.sales.state === 'na') {
+      out.push(ws && ws.length ? { label: 'Last sold', value: money(ws[0].price), sub: ws[0].date + ' · from a web search (no open price records in ' + data.nation + ')', color: BLUE }
+        : { label: 'Last sold', value: 'Not open data', sub: 'No open sale price records in ' + data.nation, color: NONE });
+    }
+    else if (!s) out.push(notChecked('Last sold', 'sales'));
     else if (s.house.length) {
       var last = s.house[0], first = s.house[s.house.length - 1];
       out.push({ label: 'Last sold', value: money(last.price), sub: day(last.date) + ' · ' + (s.house.length > 1 ? s.house.length + ' sales since ' + first.date.slice(0, 4) + ' (first ' + money(first.price) + ')' : 'the only sale on record'), color: BLUE });
@@ -479,19 +487,19 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
       var c = e.latest, good = 'ABC'.indexOf(c.band) >= 0;
       out.push({ label: 'EPC', value: (c.band || '?') + (c.score != null ? ' (' + c.score + ')' : '') + (c.potentialBand ? ', could be ' + c.potentialBand : ''), sub: [c.date && 'Certificate ' + c.date.slice(0, 4), c.floorArea && c.floorArea + ' m²', cap(c.heating, 40)].filter(Boolean).join(' · '), color: good ? GOOD : 'DE'.indexOf(c.band) >= 0 ? WARN : BAD });
     } else if (e) out.push({ label: 'EPC', value: e.raw ? 'Not read' : 'Not found', sub: e.raw ? 'The register answer could not be read' : 'No certificate matched this house', color: NONE });
-    else if (!s) out.push(notChecked('Prices nearby'));
+    else if (!s) out.push(notChecked('Prices nearby', 'sales'));
     else if (s.byType.length) {
       var t2 = s.byType[0];
       out.push({ label: 'Prices nearby', value: money(t2.median), sub: 'Median of ' + t2.count + ' ' + t2.type.toLowerCase() + ' sale' + (t2.count > 1 ? 's' : '') + ' within about 1 km, last 3 years', color: BLUE });
     } else out.push({ label: 'Prices nearby', value: 'Not available', sub: s.nearError ? cap(s.nearError, 70) : 'No nearby sales found', color: NONE });
     var pl = data.planning;
-    if (!pl) out.push(notChecked('Planning'));
+    if (!pl) out.push(notChecked('Planning', 'planning'));
     else {
       var pending = pl.house.concat(pl.postcode, pl.nearby || []).filter(function (a) { return a.state === 'Undecided'; }).length;
       out.push({ label: 'Planning', value: pl.house.length + ' at the house', sub: pl.postcode.length + ' more in the postcode' + (pl.postcodeSince ? ' since ' + pl.postcodeSince.slice(0, 4) : '') + ' · ' + (pl.major || []).length + ' larger developments' + (pending ? ' · ' + pending + ' undecided' : ''), color: pending ? WARN : BLUE });
     }
     var f = data.flood;
-    if (!f) out.push(notChecked('Flood risk'));
+    if (!f) out.push(notChecked('Flood risk', 'flood'));
     else {
       var srcs = [f.rivers, f.surface].filter(Boolean), worst = 0, near = null, at = false;
       srcs.forEach(function (x) { worst = Math.max(worst, BAND[x.band] != null ? BAND[x.band] : 2); if (x.at) at = true; if (x.map && x.map.nearestM != null) near = near == null ? x.map.nearestM : Math.min(near, x.map.nearestM); });
@@ -499,13 +507,13 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
       out.push({ label: 'Flood risk', value: value, sub: 'Rivers, sea and surface water (EA) · ' + (near == null ? 'no mapped flood area within 150 m' : 'nearest mapped area ' + near + ' m'), color: worst >= 3 ? BAD : worst === 2 || at || (near != null && near < 30) ? WARN : GOOD });
     }
     var d = data.designations;
-    if (!d) out.push(notChecked('Designations'));
+    if (!d) out.push(notChecked('Designations', 'designations'));
     else {
       var labels = function (list) { return list.map(function (e) { return e.label.replace(/ \(.*\)$/, ''); }).filter(function (v, i, a) { return a.indexOf(v) === i; }); };
       out.push({ label: 'Designations', value: d.here.length ? cap(labels(d.here).join(', '), 40) : 'None at the house', sub: d.near.length ? 'Within 250 m: ' + cap(labels(d.near).join(', '), 80) : 'None found within 250 m', color: d.here.length ? WARN : GOOD });
     }
     var l = data.landfill;
-    if (!l) out.push(notChecked('Historic landfill'));
+    if (!l) out.push(notChecked('Historic landfill', 'landfill'));
     else if (!l.length) out.push({ label: 'Historic landfill', value: 'None', sub: 'No historic landfill within 1 km (EA)', color: GOOD });
     else out.push({ label: 'Historic landfill', value: l[0].distanceM != null ? l[0].distanceM + ' m away' : 'Nearby', sub: cap(tc(l[0].name), 40) + (l.length > 1 ? ' · ' + l.length + ' sites within 1 km' : ''), color: l[0].distanceM < 250 ? BAD : l[0].distanceM < 500 ? WARN : GOOD });
     return out;
@@ -535,13 +543,13 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
     if (sc && (sc.primary.length || sc.secondary.length)) {
       d.heading('Schools nearby', BLUE);
       var srow = function (o) {
-        return [{ text: o.name, bold: true, link: o.ofstedUrl }, [o.type, o.ages, o.religion].filter(Boolean).join(', '), o.distanceM >= 1000 ? (o.distanceM / 1000).toFixed(1) + ' km' : o.distanceM + ' m', { text: (o.ofsted || 'No grade') + (o.ofstedDate ? ' (' + o.ofstedDate.slice(0, 4) + ')' : ''), bold: true }];
+        return [{ text: o.name, bold: true, link: o.inspectUrl || o.ofstedUrl }, [o.type, o.ages, o.religion].filter(Boolean).join(', '), o.distanceM >= 1000 ? (o.distanceM / 1000).toFixed(1) + ' km' : o.distanceM + ' m', { text: (o.ofsted || (o.inspector && o.inspector !== 'Ofsted' ? 'See ' + o.inspector : 'No grade')) + (o.ofstedDate ? ' (' + o.ofstedDate.slice(0, 4) + ')' : ''), bold: !!o.ofsted && o.ofsted.length < 30 }];
       };
-      var cols = [{ title: 'School', w: 0.38 }, { title: 'Type and ages', w: 0.3 }, { title: 'Distance', w: 0.12, align: 'right' }, { title: 'Ofsted', w: 0.2, align: 'right' }];
+      var cols = [{ title: 'School', w: 0.3 }, { title: 'Type and ages', w: 0.24 }, { title: 'Distance', w: 0.1, align: 'right' }, { title: 'Inspection', w: 0.36 }];
       if (sc.primary.length) { d.sub('Primary'); d.table(cols, sc.primary.map(srow)); }
       if (sc.secondary.length) { d.sub('Secondary'); d.table(cols, sc.secondary.map(srow)); }
-      if (sc.other.length) { d.sub('Independent'); d.table(cols, sc.other.map(srow)); }
-      d.para('Straight-line distances. Catchment areas are set by the council and change every year: check each school\'s last allocation distance with the council. Names link to the Ofsted reports. Source: Department for Education, Get Information about Schools.', { size: 8, color: GREY });
+      if (sc.other.length) { d.sub('Other schools'); d.table(cols, sc.other.map(srow)); }
+      d.para('Straight-line distances. Catchment areas are set by the council and change every year: check each school\'s last allocation distance with the council. Names link to the ' + (sc.inspector || 'Ofsted') + ' reports.', { size: 8, color: GREY });
     }
     var cr = data.crime;
     if (cr) {
@@ -604,6 +612,15 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
     d.para('The official data behind this report, as collected on ' + day(data.checkedAt) + '. Planning references open the council\'s record.', { size: 9, color: GREY, after: 6 });
     var steps = data.steps || {}, failed = Object.keys(STEP).filter(function (k) { return steps[k] && steps[k].state === 'fail'; });
     if (failed.length) d.para('Not checked: ' + failed.map(function (k) { return STEP[k] + ' (' + steps[k].text + ')'; }).join('; '), { size: 8.5, color: BAD });
+    if ((data.notAvailable || []).length) {
+      d.sub('Not available as open data in ' + data.nation, 'where to check by hand');
+      data.notAvailable.forEach(function (x) { d.para('•  ' + x.text + (x.url ? ' ' + x.url : ''), { indent: 6, size: 8.5, color: GREY, after: 2, link: x.url || undefined }); });
+    }
+    var ws = data.advert && data.advert.sales;
+    if (!data.sales && ws && ws.length) {
+      d.heading('Past sale prices (web search)', BLUE);
+      d.table([{ title: 'Date', w: 0.25 }, { title: 'Price', w: 0.25, align: 'right' }, { title: 'Found on', w: 0.5 }], ws.map(function (x) { return [x.date, { text: money(x.price), bold: true }, { text: x.source.replace(/^https:\/\/(www\.)?/, '').slice(0, 60), link: x.source, color: BLUE }]; }));
+    }
 
     var s = data.sales;
     if (s) {
@@ -649,7 +666,7 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
 
     var f = data.flood;
     if (f) {
-      d.heading('Flood risk (Environment Agency)', BLUE);
+      d.heading('Flood risk (' + (f.by || 'Environment Agency') + ')', BLUE);
       var maps = (pics && pics.flood) || [];
       if (maps.length && maps[0].wide) {
         maps.forEach(function (m) { d.picture(m.data, W - 2 * M, 320, m.label + ' Map data © Google; flood risk © Environment Agency.'); });

@@ -14,7 +14,7 @@
 
   /* ------------------------------------------------------------------ small helpers */
 
-  /** "ox53fe" → "OX5 3FE"; '' if it does not look like a UK postcode. */
+  /** "sw1a1aa" → "SW1A 1AA"; '' if it does not look like a UK postcode. */
   function normPostcode(s) {
     var t = String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
     if (!/^[A-Z]{1,2}[0-9][A-Z0-9]?[0-9][A-Z]{2}$/.test(t)) return '';
@@ -28,7 +28,7 @@
 
   function words(s) { return normText(s).split(' ').filter(Boolean); }
 
-  /** "THE DELL, 4, INGLEBY PADDOCKS" → "The Dell, 4, Ingleby Paddocks" (postcodes stay in capitals). */
+  /** "ROSE COTTAGE, 4, MILL LANE" → "Rose Cottage, 4, Mill Lane" (postcodes stay in capitals). */
   function titleCase(s) {
     return String(s || '').toLowerCase().replace(/(^|[\s,(\-\/'&])([a-z])/g, function (m, a, b) { return a + b.toUpperCase(); })
       .replace(/\b([a-z]{1,2}\d[a-z\d]?\s*\d[a-z]{2})\b/gi, function (m) { return m.toUpperCase(); })
@@ -75,7 +75,7 @@
 
   function streetIn(paddedAddress, street) {
     if (paddedAddress.indexOf(' ' + street + ' ') >= 0) return true;
-    // "Ingleby Paddocks" vs "INGLEBY PADDOCKS"; "Main Road" vs "MAIN RD"
+    // "Mill Lane" vs "MILL LANE"; "Main Road" vs "MAIN RD"
     var sw = street.split(' ');
     var core = sw.filter(function (w) { return !STREET_WORDS[w] && w !== 'THE'; });
     if (!core.length) return false;
@@ -428,9 +428,34 @@
   /* ------------------------------------------------------------------ 5. Environment Agency flood risk */
 
   var EA = {
-    rivers: { base: 'https://environment.data.gov.uk/spatialdata/nafra2-risk-of-flooding-from-rivers-and-sea/wms', layer: 'rofrs_4band', name: 'Rivers and the sea' },
-    surface: { base: 'https://environment.data.gov.uk/spatialdata/nafra2-risk-of-flooding-from-surface-water/wms', layer: 'rofsw', name: 'Surface water' }
+    rivers: { base: 'https://environment.data.gov.uk/spatialdata/nafra2-risk-of-flooding-from-rivers-and-sea/wms', layer: 'rofrs_4band', name: 'Rivers and the sea', by: 'Environment Agency' },
+    surface: { base: 'https://environment.data.gov.uk/spatialdata/nafra2-risk-of-flooding-from-surface-water/wms', layer: 'rofsw', name: 'Surface water', by: 'Environment Agency' }
   };
+  /* Wales: Natural Resources Wales, Flood Risk Assessment Wales (DataMapWales, OGL) */
+  var NRW_WMS = 'https://datamap.gov.wales/geoserver/ows';
+  var NRW = {
+    rivers: { base: NRW_WMS, layer: 'inspire-nrw:NRW_FLOOD_RISK_FROM_RIVERS,inspire-nrw:NRW_FLOOD_RISK_FROM_SEA', name: 'Rivers and the sea', by: 'Natural Resources Wales' },
+    surface: { base: NRW_WMS, layer: 'inspire-nrw:NRW_FLOOD_RISK_FROM_SURFACE_WATER_SMALL_WATERCOURSES', name: 'Surface water', by: 'Natural Resources Wales' }
+  };
+  /* Scotland: SEPA flood maps (ArcGIS, OGL). Layers: river 0-2, surface water 3-5, coastal 6-8 (high, medium, low likelihood) */
+  var SEPA_MAP = 'https://map.sepa.org.uk/server/rest/services/Open/Flood_Maps/MapServer';
+  var SEPA = {
+    rivers: { type: 'arcgis', base: SEPA_MAP, layers: [0, 1, 2, 6, 7, 8], bands: { 0: 'High', 1: 'Medium', 2: 'Low', 6: 'High', 7: 'Medium', 8: 'Low' }, name: 'Rivers and the sea', by: 'SEPA' },
+    surface: { type: 'arcgis', base: SEPA_MAP, layers: [3, 4, 5], bands: { 3: 'High', 4: 'Medium', 5: 'Low' }, name: 'Surface water', by: 'SEPA' }
+  };
+  /** The flood map sources for a nation, or null where there is no open flood data (Northern Ireland). */
+  function floodSources(country) {
+    return country === 'Wales' ? NRW : country === 'Scotland' ? SEPA : country === 'Northern Ireland' ? null : EA;
+  }
+
+  /** A flood map picture (transparent PNG) for a lng/lat box, from a WMS or an ArcGIS map service. */
+  function mapUrl(src, box, size) {
+    if (src.type === 'arcgis') {
+      return src.base + '/export?bbox=' + [box.w, box.s, box.e, box.n].map(function (x) { return x.toFixed(6); }).join(',') +
+        '&bboxSR=4326&imageSR=4326&size=' + size + ',' + size + '&format=png32&transparent=true&layers=show:' + src.layers.join(',') + '&f=image';
+    }
+    return wmsUrl(src, 'GetMap', box, size, '&format=image/png&transparent=true');
+  }
 
   function wmsUrl(src, request, box, size, extra) {
     return src.base + '?service=WMS&version=1.3.0&request=' + request + '&layers=' + src.layer + '&styles=&crs=CRS:84' +
@@ -462,12 +487,17 @@
    * metres the difference from Google's projection is far below a pixel.
    */
   function wmsBox(src, b, w, h) {
+    if (src.type === 'arcgis') {
+      return src.base + '/export?bbox=' + [b.minx, b.miny, b.maxx, b.maxy].map(function (v) { return v.toFixed(2); }).join(',') +
+        '&bboxSR=3857&imageSR=3857&size=' + w + ',' + h + '&format=png32&transparent=true&layers=show:' + src.layers.join(',') + '&f=image';
+    }
     var sw = unmerc(b.minx, b.miny), ne = unmerc(b.maxx, b.maxy);
     return src.base + '?service=WMS&version=1.3.0&request=GetMap&layers=' + src.layer + '&styles=&crs=CRS:84' +
       '&bbox=' + [sw.lng, sw.lat, ne.lng, ne.lat].map(function (v) { return v.toFixed(7); }).join(',') +
       '&width=' + w + '&height=' + h + '&format=image/png&transparent=true';
   }
   function legendUrl(src) {
+    if (src.type === 'arcgis') return '';
     return src.base + '?service=WMS&version=1.3.0&request=GetLegendGraphic&format=image/png&layer=' + src.layer;
   }
 
@@ -498,14 +528,31 @@
   }
 
   /** One flood source at the house (GetFeatureInfo) plus its map picture for the 150 m around it. */
+  /** ArcGIS: the highest likelihood layer that covers the point. */
+  async function arcgisBand(net, src, lat, lng) {
+    var best = '', hits = 0;
+    for (var i = 0; i < src.layers.length; i++) {
+      var id = src.layers[i];
+      var j = parseJson(await net({ url: src.base + '/' + id + '/query?geometry=' + lng.toFixed(6) + ',' + lat.toFixed(6) +
+        '&geometryType=esriGeometryPoint&inSR=4326&spatialRel=esriSpatialRelIntersects&returnCountOnly=true&f=json', timeout: 40 }), src.name + ' flood risk');
+      if (j.error) throw new Error(src.by + ': ' + (j.error.message || 'error'));
+      if (j.count > 0) {
+        hits++;
+        if (!best || (BAND_ORDER[src.bands[id]] || 0) > (BAND_ORDER[best] || 0)) best = src.bands[id];
+      }
+    }
+    return { band: best || 'Very low or none', features: hits, props: null };
+  }
+
   async function floodSource(net, src, lat, lng, readPixels) {
-    var box = boxAround(lat, lng, 60);
-    var info = parseFloodInfo(parseJson(await net({ url: wmsUrl(src, 'GetFeatureInfo', box, 101, '&query_layers=' + src.layer + '&i=50&j=50&info_format=application/json&feature_count=10') }), src.name + ' flood risk'));
-    var out = { source: src.name, band: info.band, at: info.features > 0, props: info.props };
+    var box = boxAround(lat, lng, 60), info;
+    if (src.type === 'arcgis') info = await arcgisBand(net, src, lat, lng);
+    else info = parseFloodInfo(parseJson(await net({ url: wmsUrl(src, 'GetFeatureInfo', box, 101, '&query_layers=' + src.layer + '&i=50&j=50&info_format=application/json&feature_count=10') }), src.name + ' flood risk'));
+    var out = { source: src.name, band: info.band, at: info.features > 0, props: info.props, by: src.by };
     if (readPixels) {
       try {
         var big = boxAround(lat, lng, 150), size = 121;
-        var img = await net({ url: wmsUrl(src, 'GetMap', big, size, '&format=image/png&transparent=true'), binary: true });
+        var img = await net({ url: mapUrl(src, big, size), binary: true });
         if (img && img.status === 200 && img.base64) {
           out.image = 'data:image/png;base64,' + img.base64;
           var px = await readPixels(out.image, size);
@@ -533,6 +580,14 @@
       '&bbox=' + [box.w, box.s, box.e, box.n].map(function (x) { return x.toFixed(6); }).join(',') + '&limit=50';
     var j = parseJson(await net({ url: url, timeout: 60 }), 'Historic landfill');
     return parseLandfill(j, lat, lng);
+  }
+
+  /* Wales: Natural Resources Wales historic landfill (DataMapWales WFS) */
+  async function landfillWales(net, lat, lng) {
+    var box = boxAround(lat, lng, 1000);
+    var url = NRW_WMS + '?service=WFS&version=1.0.0&request=GetFeature&typeName=inspire-nrw:NRW_Historic_Landfill_Sites&outputFormat=application/json&srsName=EPSG:4326&maxFeatures=50' +
+      '&bbox=' + [box.w, box.s, box.e, box.n].map(function (x) { return x.toFixed(6); }).join(',');
+    return parseLandfill(parseJson(await net({ url: url, timeout: 60 }), 'Historic landfill (NRW)'), lat, lng);
   }
 
   function parseLandfill(j, lat, lng) {
@@ -919,7 +974,15 @@
       for (var x = Math.floor(b.w / CELL.lng); x <= Math.floor(b.e / CELL.lng); x++) out[y + '_' + x] = 1;
     return Object.keys(out);
   }
-  async function schools(net, lat, lng) {
+  /* Each nation's school inspectorate and school information service */
+  var SCHOOL_NATION = {
+    England: { inspector: 'Ofsted', inspect: function (o) { return 'https://reports.ofsted.gov.uk/provider/21/' + o.urn; }, info: function (o) { return 'https://www.compare-school-performance.service.gov.uk/school/' + o.urn; }, admissions: 'https://www.gov.uk/schools-admissions/applying-for-a-place' },
+    Wales: { inspector: 'Estyn', inspect: function (o) { return 'https://www.estyn.gov.wales/inspection/search?keywords=' + enc(o.name); }, info: function () { return 'https://mylocalschool.gov.wales/'; }, admissions: 'https://www.gov.wales/school-admissions' },
+    Scotland: { inspector: 'Education Scotland', inspect: function (o) { return 'https://education.gov.scot/inspection-and-review/find-an-inspection-report/?q=' + enc(o.name); }, info: function () { return 'https://education.gov.scot/parentzone/find-a-school/'; }, admissions: 'https://www.mygov.scot/school-admissions' },
+    'Northern Ireland': { inspector: 'ETI', inspect: function (o) { return 'https://www.etini.gov.uk/publications?search_api_fulltext=' + enc(o.name); }, info: function () { return 'https://www.education-ni.gov.uk/services/schools-plus'; }, admissions: 'https://www.eani.org.uk/parents/admissions' }
+  };
+
+  async function schools(net, lat, lng, nation) {
     var rows = [], fields = null, got = 0, built = '';
     var cells = schoolCells(lat, lng, 5);
     for (var i = 0; i < cells.length; i++) {
@@ -933,22 +996,26 @@
       // no school in these map cells, or no schools list published yet
       var idx = await net({ url: SCHOOLS_URL + 'index.json', timeout: 30 });
       if (idx.status !== 200) throw new Error('the schools list is not available yet');
-      return { built: '', primary: [], secondary: [], other: [], admissionsUrl: 'https://www.gov.uk/schools-admissions/applying-for-a-place' };
+      return { built: '', primary: [], secondary: [], other: [], admissionsUrl: (SCHOOL_NATION[nation] || SCHOOL_NATION.England).admissions, inspector: (SCHOOL_NATION[nation] || SCHOOL_NATION.England).inspector };
     }
     var list = rows.map(function (r) { var o = {}; fields.forEach(function (f, k) { o[f] = r[k]; }); return o; })
       .map(function (o) { o.distanceM = Math.round(distanceM(lat, lng, o.lat, o.lng)); return o; })
       .filter(function (o) { return o.distanceM <= 5000; })
       .sort(function (a, b) { return a.distanceM - b.distanceM; });
     function links(o) {
-      o.ofstedUrl = 'https://reports.ofsted.gov.uk/provider/21/' + o.urn;
-      o.performanceUrl = 'https://www.compare-school-performance.service.gov.uk/school/' + o.urn;
-      o.giasUrl = 'https://get-information-schools.service.gov.uk/Establishments/Establishment/Details/' + o.urn;
+      var n = SCHOOL_NATION[o.nation] || SCHOOL_NATION[nation] || SCHOOL_NATION.England;
+      o.inspector = n.inspector;
+      o.inspectUrl = n.inspect(o);
+      o.infoUrl = n.info(o);
+      o.ofstedUrl = o.inspectUrl;   // older saved reports
       return o;
     }
-    var primary = list.filter(function (o) { return /primary|infant|junior|first|all-through/i.test(o.phase) && !o.independent && !o.special; }).slice(0, 5).map(links);
-    var secondary = list.filter(function (o) { return /secondary|all-through|middle|upper|high/i.test(o.phase) && !o.independent && !o.special; }).slice(0, 4).map(links);
-    var other = list.filter(function (o) { return o.independent; }).slice(0, 3).map(links);
-    return { built: built, primary: primary, secondary: secondary, other: other, admissionsUrl: 'https://www.gov.uk/schools-admissions/applying-for-a-place' };
+    var state = function (o) { return !o.independent && !o.special; };
+    var primary = list.filter(function (o) { return /primary|infant|junior|first|all-through/i.test(o.phase) && state(o); }).slice(0, 5).map(links);
+    var secondary = list.filter(function (o) { return /secondary|all-through|middle|upper|high/i.test(o.phase) && state(o); }).slice(0, 4).map(links);
+    var other = list.filter(function (o) { return o.independent || (!o.phase && state(o)); }).slice(0, 4).map(links);
+    var n0 = SCHOOL_NATION[nation] || SCHOOL_NATION.England;
+    return { built: built, primary: primary, secondary: secondary, other: other, admissionsUrl: n0.admissions, inspector: n0.inspector };
   }
 
   /* ------------------------------------------------------------------ insurance: what drives the price (no quote is possible) */
@@ -972,6 +1039,42 @@
     f.push({ factor: 'Subsidence', effect: 'Ask', detail: 'Not checked by the app. Clay ground and nearby trees matter; ask the surveyor and the insurer.' });
     return { average: INSURANCE_AVERAGE, factors: f };
   }
+
+  /* ------------------------------------------------------------------ the four nations */
+
+  /*
+   * Which open data each nation has. Where a nation has none for a check, the step says so and
+   * gives the official place to look, instead of failing or showing another nation's data.
+   */
+  var NATIONS = {
+    England: { sales: true, epc: true, designations: true, warnings: true, landfill: 'ea', crime: true },
+    Wales: { sales: true, epc: true, designations: false, warnings: false, landfill: 'nrw', crime: true },
+    Scotland: { sales: false, epc: false, designations: false, warnings: false, landfill: false, crime: false },
+    'Northern Ireland': { sales: false, epc: false, designations: false, warnings: false, landfill: false, crime: true }
+  };
+  var ELSEWHERE = {
+    Wales: {
+      designations: ['Listed buildings and conservation areas in Wales are not in the national planning data. Check Cadw and the council.', 'https://cadw.gov.wales/advice-support/cof-cymru/search-cadw-records'],
+      warnings: ['Flood warnings in Wales come from Natural Resources Wales.', 'https://naturalresources.wales/flooding/check-flood-warnings/']
+    },
+    Scotland: {
+      sales: ['Sale prices in Scotland are held by Registers of Scotland, which has no free open data per house. The web search looks for past prices instead.', 'https://www.ros.gov.uk/'],
+      epc: ['Scotland has its own EPC register (no open API).', 'https://www.scottishepcregister.org.uk/'],
+      designations: ['Listed buildings and conservation areas in Scotland: Historic Environment Scotland and the council.', 'https://portal.historicenvironment.scot/'],
+      landfill: ['Historic landfill in Scotland: ask the council\'s environmental health team or check SEPA.', 'https://www.sepa.org.uk/environment/land/'],
+      crime: ['Police Scotland does not publish street-level crime data. The Scottish Government publishes figures by council area.', 'https://www.gov.scot/collections/recorded-crime-in-scotland/'],
+      warnings: ['Flood warnings in Scotland come from SEPA.', 'https://floodline.sepa.org.uk/floodupdates/']
+    },
+    'Northern Ireland': {
+      sales: ['Northern Ireland has no free open sale price data per house. The web search looks for past prices instead.', 'https://www.finance-ni.gov.uk/topics/land-property-services-lps'],
+      epc: ['Northern Ireland has its own EPC register (no open API).', 'https://www.epbni.com/'],
+      designations: ['Listed buildings and conservation areas in Northern Ireland: Department for Communities.', 'https://www.communities-ni.gov.uk/services/buildings-database'],
+      flood: ['Flood maps for Northern Ireland are not open data. Check Flood Maps NI (Department for Infrastructure).', 'https://www.infrastructure-ni.gov.uk/topics/rivers-and-flooding/flood-maps-ni'],
+      landfill: ['Historic landfill in Northern Ireland: ask the council or DAERA.', 'https://www.daera-ni.gov.uk/topics/waste'],
+      warnings: ['Flood warnings in Northern Ireland: Department for Infrastructure.', 'https://www.nidirect.gov.uk/articles/flooding']
+    }
+  };
+  function nationOf(loc) { return NATIONS[loc && loc.country] ? loc.country : 'England'; }
 
   /* ------------------------------------------------------------------ handy links for screenshots */
 
@@ -1019,6 +1122,14 @@
     });
     if (!data.location) return data;
     var lat = data.location.lat, lng = data.location.lng;
+    var nation = data.nation = nationOf(data.location), has = NATIONS[nation];
+    /** A check with no open data in this nation: say so, with the official place to look. */
+    function notHere(id, what) {
+      var e = (ELSEWHERE[nation] || {})[what] || ['Not available in ' + nation + '.', ''];
+      note(id, 'na', e[0]);
+      (data.notAvailable = data.notAvailable || []).push({ step: id, text: e[0], url: e[1] });
+      return null;
+    }
     data.links = links(data.postcode, lat, lng);
 
     // The house: a number or a name; the street is found from the official records below
@@ -1030,7 +1141,8 @@
       if (st) { house.street = st; data.streetFrom = source; }
     }
 
-    data.sales = await attempt('sales', 'Sale history (HM Land Registry)…', async function () {
+    if (!has.sales) data.sales = notHere('sales', 'sales');
+    else data.sales = await attempt('sales', 'Sale history (HM Land Registry)…', async function () {
       var subject = await landRegistry(net, [data.postcode]);
       addressBook = addressBook.concat(subject.map(saleAddress));
       learnStreet('HM Land Registry');
@@ -1055,7 +1167,8 @@
       return s;
     });
 
-    if (opts.epcKey) {
+    if (opts.epcKey && !has.epc) data.epc = notHere('epc', 'epc');
+    else if (opts.epcKey) {
       data.epc = await attempt('epc', 'EPC from the government register…', async function () {
         var e = await epcLookup(net, opts.epcKey, data.postcode, house);
         if (e.addresses) { addressBook = addressBook.concat(e.addresses); learnStreet('EPC register'); }
@@ -1128,38 +1241,44 @@
       return g;
     });
 
-    data.designations = await attempt('designations', 'Conservation area, listed buildings, green belt…', async function () {
+    if (!has.designations) data.designations = notHere('designations', 'designations');
+    else data.designations = await attempt('designations', 'Conservation area, listed buildings, green belt…', async function () {
       var d = await designations(net, lat, lng);
       note('designations', 'ok', d.here.length ? d.here.map(function (x) { return x.label; }).filter(function (v, i, a) { return a.indexOf(v) === i; }).join(', ') : 'None at the house; ' + d.near.length + ' within 250 m');
       return d;
     });
 
-    data.flood = await attempt('flood', 'Flood risk (Environment Agency)…', async function () {
-      var f = { rivers: null, surface: null, areas: [] };
+    var fsrc = floodSources(nation);
+    if (!fsrc) data.flood = notHere('flood', 'flood');
+    else data.flood = await attempt('flood', 'Flood risk (' + fsrc.rivers.by + ')…', async function () {
+      var f = { rivers: null, surface: null, areas: [], by: fsrc.rivers.by, nation: nation };
       var errs = [];
-      try { f.rivers = await floodSource(net, EA.rivers, lat, lng, opts.readPixels); } catch (e) { errs.push(String(e.message || e)); }
-      try { f.surface = await floodSource(net, EA.surface, lat, lng, opts.readPixels); } catch (e) { errs.push(String(e.message || e)); }
-      try { f.areas = await floodWarningAreas(net, lat, lng); } catch (e) { errs.push(String(e.message || e)); }
+      try { f.rivers = await floodSource(net, fsrc.rivers, lat, lng, opts.readPixels); } catch (e) { errs.push(String(e.message || e)); }
+      try { f.surface = await floodSource(net, fsrc.surface, lat, lng, opts.readPixels); } catch (e) { errs.push(String(e.message || e)); }
+      if (has.warnings) { try { f.areas = await floodWarningAreas(net, lat, lng); } catch (e) { errs.push(String(e.message || e)); } }
+      else { var w = (ELSEWHERE[nation] || {}).warnings; if (w) f.warningsLink = { text: w[0], url: w[1] }; }
       if (!f.rivers && !f.surface) throw new Error(errs.join('; ') || 'no answer');
       f.errors = errs;
       note('flood', 'ok', 'Rivers and sea: ' + (f.rivers ? f.rivers.band : '?') + '; surface water: ' + (f.surface ? f.surface.band : '?'));
       return f;
     });
 
-    data.landfill = await attempt('landfill', 'Historic landfill within 1 km…', async function () {
-      var l = await landfill(net, lat, lng);
+    if (!has.landfill) data.landfill = notHere('landfill', 'landfill');
+    else data.landfill = await attempt('landfill', 'Historic landfill within 1 km…', async function () {
+      var l = has.landfill === 'nrw' ? await landfillWales(net, lat, lng) : await landfill(net, lat, lng);
       note('landfill', 'ok', l.length ? l.length + ' site' + (l.length > 1 ? 's' : '') + ', nearest ' + (l[0].distanceM != null ? l[0].distanceM + ' m' : 'nearby') : 'None found within 1 km');
       return l;
     });
 
-    data.crime = await attempt('crime', 'Crime in the last 12 months (police.uk)…', async function () {
+    if (!has.crime) data.crime = notHere('crime', 'crime');
+    else data.crime = await attempt('crime', 'Crime in the last 12 months (police.uk)…', async function () {
       var c = await crime(net, lat, lng, pause);
       note('crime', 'ok', c.total + ' crimes within 500 m in ' + c.months + ' months; ' + c.burglary + ' burglaries');
       return c;
     });
 
-    data.schools = await attempt('schools', 'Schools nearby (Department for Education)…', async function () {
-      var sc = await schools(net, lat, lng);
+    data.schools = await attempt('schools', 'Schools nearby…', async function () {
+      var sc = await schools(net, lat, lng, nation);
       note('schools', 'ok', sc.primary.length + ' primary and ' + sc.secondary.length + ' secondary schools within 5 km' + (sc.primary[0] ? '; nearest primary ' + sc.primary[0].distanceM + ' m' : ''));
       return sc;
     });
@@ -1180,6 +1299,7 @@
     googleSearch: googleSearch, registerOf: registerOf,
     parseHouse: parseHouse, streetFrom: streetFrom, pickStreet: pickStreet, broadbandSummary: broadbandSummary, mobileSummary: mobileSummary,
     polygonAround: polygonAround, crime: crime, schools: schools, schoolCells: schoolCells, insuranceFactors: insuranceFactors, INSURANCE_AVERAGE: INSURANCE_AVERAGE,
+    NATIONS: NATIONS, ELSEWHERE: ELSEWHERE, nationOf: nationOf, floodSources: floodSources, NRW: NRW, SEPA: SEPA, mapUrl: mapUrl, landfillWales: landfillWales, floodSource: floodSource,
     merc: merc, tileBox: tileBox, staticBox: staticBox, unmerc: unmerc, wmsBox: wmsBox, legendUrl: legendUrl
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

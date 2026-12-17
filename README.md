@@ -14,7 +14,7 @@ While a check runs, the app shows a completion percentage (the AI's answer is st
 
 The report (on screen and as a PDF) shows the house photo at the top, the floor plan in the layout section and the EPC in the energy section. The PDF ends with "What the app found": the sales, planning applications, designations, flood and landfill data behind the report.
 
-The method follows the Ingleby Paddocks pre-offer assessment: sale and listing history, layout and floor plan (room table, bedroom sizes against the national space standard), energy and construction (each EPC element rated good or bad, running costs, improvements), planning at the house (all years), in the postcode (5 years) and larger schemes, restrictions on changes (Article 4, permitted development removed, conditions), flood risk, ground and environment, designations, crime, schools, broadband and 4G/5G, running costs and insurance, and market evidence. It ends with questions for the agent, solicitor and surveyor, and a "still needed" list.
+The report follows a structured pre-offer assessment: sale and listing history, layout and floor plan (room table, bedroom sizes against the national space standard), energy and construction (each EPC element rated good or bad, running costs, improvements), planning at the house (all years), in the postcode (5 years) and larger schemes, restrictions on changes (Article 4, permitted development removed, conditions), flood risk, ground and environment, designations, crime, schools, broadband and 4G/5G, running costs and insurance, and market evidence. It ends with questions for the agent, solicitor and surveyor, and a "still needed" list.
 
 ## Install (test version)
 
@@ -33,9 +33,9 @@ The test version is called **My House dev** on the phone. Each time it opens it 
 
 ### Google Maps key (optional, for the flood map)
 
-The report can show the Environment Agency flood layers over Google Maps, with the house and 50 m and 150 m rings, and the PDF gets the same map as a picture.
+The report can show the official flood layers (Environment Agency, Natural Resources Wales or SEPA) over Google Maps, with the house and 50 m and 150 m rings, and the PDF gets the same map as a picture.
 
-1. Use the key from My Solar Project or create one at [Credentials](https://console.cloud.google.com/apis/credentials).
+1. Create a key at [Credentials](https://console.cloud.google.com/apis/credentials) in Google Cloud.
 2. Turn on [Maps JavaScript API](https://console.cloud.google.com/apis/library/maps-backend.googleapis.com) (the map on screen) and [Maps Static API](https://console.cloud.google.com/apis/library/static-maps-backend.googleapis.com) (the map in the PDF).
 3. If the key has API restrictions, tick both. If it has a website restriction, include `https://appassets.androidplatform.net/*`. A key restricted to Android apps will not work.
 4. Paste it in the app: Settings → Google Maps key.
@@ -50,7 +50,24 @@ Without the key the app still checks flood risk and puts the plain EA flood maps
 
 ### Schools data
 
-The schools list is built once a month by `.github/workflows/schools.yml` from the Department for Education's Get Information about Schools download, and published on the `data` branch (`schools/<cell>.json`). Run it by hand from the Actions tab (Schools data → Run workflow) to refresh it.
+The schools list for the whole UK is built once a month by `.github/workflows/schools.yml` and published on the `data` branch (`schools/<cell>.json`): England and Wales from the Department for Education's Get Information about Schools, with Ofsted grades from Ofsted's monthly management information; Scotland from the Scottish Government's School Roll and Locations; Northern Ireland from the Department of Education's School Locations (OpenDataNI). Run it by hand from the Actions tab (Schools data → Run workflow) to refresh it.
+
+## Across the UK
+
+The app works for any UK postcode. It reads the nation from the postcode and uses that nation's own official data. Where a nation has no open data for a check, the report says so and links to the official place to look, rather than showing nothing or another nation's data.
+
+| Check | England | Wales | Scotland | Northern Ireland |
+|---|---|---|---|---|
+| Sale history | HM Land Registry | HM Land Registry | No open data: web search for past prices; Registers of Scotland | No open data: web search for past prices |
+| EPC | EPC API | EPC API | Link to the Scottish EPC register | Link to the NI EPC register |
+| Planning applications | PlanIt | PlanIt | PlanIt | PlanIt |
+| Designations | planning.data.gov.uk | Link to Cadw | Link to Historic Environment Scotland | Link to the Department for Communities |
+| Flood risk and map | Environment Agency | Natural Resources Wales (FRAW) | SEPA flood maps | Not open data: link to Flood Maps NI |
+| Historic landfill | Environment Agency | Natural Resources Wales | Link | Link |
+| Crime | police.uk | police.uk | Not published by street: link | police.uk |
+| Schools | GIAS, Ofsted grades | GIAS (Estyn links) | Scottish Government school list | Department of Education school list |
+| Broadband, 4G/5G | Ofcom | Ofcom | Ofcom | Ofcom |
+| Advert, council tax | Web search | Web search | Web search | Web search (domestic rates) |
 
 ## Where the data comes from
 

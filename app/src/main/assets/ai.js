@@ -1,6 +1,6 @@
 /*
  * The AI step: everything the checks found, plus the screenshots, goes to the AI with the
- * assessment method (based on the Ingleby Paddocks pre-offer assessment). The AI answers by
+ * assessment method (a structured pre-offer desk assessment). The AI answers by
  * filling in a fixed report form, so the app always gets the same structure back.
  * Two providers: Google Gemini (free tier, for testing and the free version) and Claude
  * (paid, for the paid version). Both get the same method, data, screenshots and form.
@@ -40,7 +40,8 @@
   ];
 
   var SYSTEM = [
-    'You are a careful UK property analyst writing a pre-offer desk assessment of one house for a home buyer in England or Wales.',
+    'You are a careful UK property analyst writing a pre-offer desk assessment of one house for a home buyer anywhere in the UK.',
+    'The data says which nation the house is in. Use that nation\'s rules and words: England (stamp duty, Ofsted, council tax bands A to H); Wales (Land Transaction Tax, Estyn, council tax bands A to I); Scotland (offers over and closing dates, the seller\'s Home Report with its survey and EPC, missives, LBTT, Education Scotland, council tax bands A to H); Northern Ireland (domestic rates on the capital value instead of council tax, ETI, LPS). Where the data says a check is not available in that nation, say where to check instead; never apply another nation\'s data or rules.',
     'The buyer is intelligent but not a surveyor or lawyer. Write in British English, plain words, short sentences. No jargon without a few words of explanation.',
     '',
     'WHAT YOU RECEIVE',
@@ -130,10 +131,15 @@
       out.push('ADVERT OPENED BY THE BUYER (' + adv.site + ', ' + adv.url + '): price ' + (adv.price || 'not shown') + '. The house photo, ' + (adv.photos || 0) + ' advert photos and ' + (adv.plans || 0) + ' floor plan(s) from it are attached.');
       if (adv.text) out.push('ADVERT TEXT (from the agent): ' + cut(adv.text, 6000));
     }
+    if (ad && ad.sales && ad.sales.length) {
+      out.push('PAST SALE PRICES FOUND BY THE WEB SEARCH (no official open price data in ' + (data.nation || 'this nation') + '; confirm them): ' + ad.sales.map(function (x) { return x.date + ' ' + money(x.price) + ' (' + x.source + ')'; }).join('; '));
+    }
     if (ad && ad.councilTax && (ad.councilTax.band || ad.councilTax.annual)) {
       var ct = ad.councilTax;
       out.push('COUNCIL TAX (web search; check on the VOA site): band ' + (ct.band || '?') + (ct.annual ? ', about ' + money(ct.annual) + ' a year' : '') + (ct.year ? ' (' + ct.year + ')' : '') + (ct.council ? ', ' + ct.council : '') + (ct.source ? ' – ' + ct.source : ''));
     }
+    out.push('NATION: ' + (data.nation || 'England'));
+    (data.notAvailable || []).forEach(function (x) { out.push('NOT AVAILABLE IN ' + String(data.nation).toUpperCase() + ' (' + x.step + '): ' + x.text + (x.url ? ' Check: ' + x.url : '')); });
     out.push('CHECKED ON: ' + (data.checkedAt || '').slice(0, 10));
 
     var s = data.sales;
@@ -202,13 +208,13 @@
       if (cr.streets.length) out.push('STREETS WITH MOST CRIMES: ' + cr.streets.map(function (x) { return x.street + ' ' + x.count; }).join('; '));
     }
     if (data.schools) {
-      var sc = data.schools, sl = function (o) { return line([o.name, o.distanceM + ' m', o.phase, o.type, o.ages, o.gender !== 'Mixed' ? o.gender : '', o.religion, o.admissions === 'Selective' ? 'selective' : '', o.pupils && o.capacity ? o.pupils + ' pupils / ' + o.capacity + ' places' : '', 'Ofsted: ' + (o.ofsted || 'no grade') + (o.ofstedDate ? ' (' + o.ofstedDate + ')' : '')]); };
+      var sc = data.schools, sl = function (o) { return line([o.name, o.distanceM + ' m', o.phase, o.type, o.ages, o.gender !== 'Mixed' ? o.gender : '', o.religion, o.admissions === 'Selective' ? 'selective' : '', o.pupils && o.capacity ? o.pupils + ' pupils / ' + o.capacity + ' places' : '', (o.inspector || 'Ofsted') + ': ' + (o.ofsted || 'no grade in the data') + (o.ofstedDate ? ' (' + o.ofstedDate + ')' : '')]); };
       out.push('');
-      out.push('NEAREST STATE PRIMARY SCHOOLS (Department for Education, distance in a straight line):');
+      out.push('NEAREST STATE PRIMARY SCHOOLS (official school list, distance in a straight line; inspections by ' + (sc.inspector || 'Ofsted') + '):');
       sc.primary.forEach(function (o) { out.push(sl(o)); });
       out.push('NEAREST STATE SECONDARY SCHOOLS:');
       sc.secondary.forEach(function (o) { out.push(sl(o)); });
-      if (sc.other.length) { out.push('INDEPENDENT SCHOOLS NEARBY:'); sc.other.forEach(function (o) { out.push(sl(o)); }); }
+      if (sc.other.length) { out.push('OTHER SCHOOLS NEARBY (independent, or type not given):'); sc.other.forEach(function (o) { out.push(sl(o)); }); }
     }
     if (data.broadband) {
       var bb = data.broadband;
@@ -226,7 +232,7 @@
     var f = data.flood;
     out.push('');
     if (f) {
-      out.push('FLOOD RISK (Environment Agency National Flood Risk Assessment maps):');
+      out.push('FLOOD RISK (' + (f.by || 'Environment Agency') + ' flood maps):');
       [f.rivers, f.surface].forEach(function (r) {
         if (!r) return;
         var m = r.map ? ('house spot inside a mapped flood area (any band, including very low): ' + (r.map.atHouse ? 'yes' : 'no') + '; nearest mapped flood area: ' + (r.map.nearestM == null ? 'none within 150 m' : r.map.nearestM + ' m') + '; share of the 50 m around the house that is mapped: ' + r.map.within50mPct + '%') : 'map picture not read';
@@ -533,15 +539,16 @@
 
   function advertPrompt(ctx) {
     return [
-      'Find the estate agent advert for this exact house in England: ' + ctx.address + '.',
+      'Find the estate agent advert for this exact house in the UK' + (ctx.nation ? ' (' + ctx.nation + ')' : '') + ': ' + ctx.address + '.',
       'Search Rightmove, Zoopla, OnTheMarket and local estate agents\' websites. I want the current advert if the house is on the market (for sale, under offer or sold subject to contract); otherwise the most recent past advert, with what happened to it.',
       'Only include adverts for this exact house: the house number or name and the street must match. Ignore other houses in the same road or development.',
       'Reply with JSON only, no other text, in this form:',
       'Look for the same house on the estate agent\'s own website too, and include it as a separate listing with the agent\'s web address.',
-      'Also find the council tax band of this exact house and the annual council tax for that band this year from the council (including any parish charge if shown).',
-      '{"listings":[{"site":"Rightmove","url":"the exact address of the advert from the search results","price":650000,"priceText":"Guide price £650,000","status":"For sale","agent":"agent name and branch","listed":"2026-10","bedrooms":4,"propertyType":"Detached house","summary":"one line about the advert"}],"councilTax":{"band":"F","annual":3250,"year":"2026/27","council":"Cherwell District Council","source":"web address where you found it"},"notes":"anything useful, e.g. reduced, withdrawn, sold"}',
+      ctx.nation === 'Northern Ireland' ? 'Also find the domestic rates for this exact house (capital value and the annual rates bill) from Land & Property Services or the advert; put them in councilTax with band "Rates".' : 'Also find the council tax band of this exact house and the annual council tax for that band this year from the council (including any parish charge if shown).',
+      ctx.nation === 'Scotland' || ctx.nation === 'Northern Ireland' ? 'Also list every past sale price of this exact house that the search results show (sold price pages), with the date and the web address.' : '',
+      '{"listings":[{"site":"Rightmove","url":"the exact address of the advert from the search results","price":650000,"priceText":"Guide price £650,000","status":"For sale","agent":"agent name and branch","listed":"2026-10","bedrooms":4,"propertyType":"Detached house","summary":"one line about the advert"}],"councilTax":{"band":"F","annual":3250,"year":"2026/27","council":"the council","source":"web address where you found it"},"sales":[{"date":"2019-06","price":245000,"source":"web address"}],"notes":"anything useful, e.g. reduced, withdrawn, sold"}',
       'If nothing is found reply {"listings":[],"councilTax":null,"notes":"what you searched"}. Never make up a web address, a price, a band or an agent.'
-    ].join('\n');
+    ].filter(Boolean).join('\n');
   }
   function jsonIn(text) {
     var t = String(text || '').replace(/```(?:json)?/gi, '');
@@ -581,7 +588,13 @@
       councilTax = { band: String(ct.band).trim().toUpperCase(), annual: (function (n) { return n >= 200 && n <= 20000 ? Math.round(n) : null; })(typeof ct.annual === 'number' ? ct.annual : parseFloat(String(ct.annual || '').replace(/[^\d.]/g, ''))),
         year: String(ct.year || '').slice(0, 12), council: String(ct.council || '').slice(0, 60), source: /^https:\/\//.test(ct.source || '') ? String(ct.source).slice(0, 200) : '' };
     }
-    return { listings: listings, pages: pages, councilTax: councilTax, notes: String((j && j.notes) || '').slice(0, 400) };
+    if (ct && /^rates$/i.test(String(ct.band || '').trim())) councilTax = { band: 'Rates', annual: priceOf(ct.annual) && priceOf(ct.annual) < 20000 ? priceOf(ct.annual) : (parseFloat(String(ct.annual || '').replace(/[^\d.]/g, '')) || null), year: String(ct.year || '').slice(0, 12), council: String(ct.council || '').slice(0, 60), source: '' };
+    // past sale prices found by the search (Scotland and Northern Ireland have no open price data)
+    var sales = ((j && j.sales) || []).map(function (x) {
+      var hit = srcs.filter(function (y) { return bareUrl(y.url) === bareUrl(x.source) || hostOf(y.url) === hostOf(x.source); })[0];
+      return { date: String(x.date || '').slice(0, 10), price: priceOf(x.price), source: hit ? hit.url : '' };
+    }).filter(function (x) { return x.price && /^\d{4}/.test(x.date) && x.source; }).slice(0, 10);
+    return { listings: listings, pages: pages, councilTax: councilTax, sales: sales, notes: String((j && j.notes) || '').slice(0, 400) };
   }
 
   /** Gemini with Google Search. Free with the 2.5 models (a daily allowance); the 3.x models need billing for search. */

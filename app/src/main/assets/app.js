@@ -345,7 +345,7 @@
     var li = $('#st-' + id);
     if (!li) return;
     li.className = state;
-    $('.ic', li).textContent = state === 'ok' ? '✓' : state === 'fail' ? '!' : '';
+    $('.ic', li).textContent = state === 'ok' ? '✓' : state === 'fail' ? '!' : state === 'na' ? '–' : '';
     $('.txt', li).textContent = text || '';
   }
 
@@ -371,7 +371,7 @@
   async function runCheck() {
     readForm();
     var msg = $('#formMsg');
-    if (!Checks.normPostcode(input.postcode)) { msg.innerHTML = '<div class="err">Enter a full postcode, like OX5 3FE.</div>'; return; }
+    if (!Checks.normPostcode(input.postcode)) { msg.innerHTML = '<div class="err">Enter a full postcode, like SW1A 1AA.</div>'; return; }
     if (!input.house.number && !input.house.name) { msg.innerHTML = '<div class="err">Enter the house number or its name.</div>'; return; }
     msg.innerHTML = '';
     var key = aiKey();
@@ -415,7 +415,7 @@
         // a search from the last few days for the same address is reused
         var old = input.advertSearch;
         if (old && old.address === addr && Date.now() - Date.parse(old.checkedAt) < 3 * 864e5) return Promise.resolve(old);
-        return AI.findAdvert(net, searchOpts, { address: addr }).then(function (a) { input.advertSearch = a; return a; });
+        return AI.findAdvert(net, searchOpts, { address: addr, nation: d.nation }).then(function (a) { input.advertSearch = a; return a; });
       };
       data = await Checks.runAll({ house: input.house, postcode: input.postcode }, { net: net, readPixels: readPixels, onStep: onStep, epcKey: epcKey, findAdvert: findAdvert, broadbandKey: bbKey, mobileKey: mobKey });
       if (!data.location) throw new Error((data.steps.postcode && data.steps.postcode.text) || 'The postcode could not be found.');
@@ -716,7 +716,7 @@
     try {
       var loc = null; try { loc = await Checks.lookupPostcode(net, input.postcode); } catch (e) { /* the address is still usable */ }
       var addr = addressOf(input, loc ? { location: loc } : null);
-      var a = await AI.findAdvert(net, opts, { address: addr });
+      var a = await AI.findAdvert(net, opts, { address: addr, nation: loc ? Checks.nationOf(loc) : '' });
       input.advertSearch = a;
       out.innerHTML = (a.listings.length ? listingRows(a, false) : '<div class="small muted" style="margin:8px 0">No advert found for this house' + (a.notes ? ': ' + esc(a.notes) : '.') + '</div>') + otherPages(a) + '<div class="small muted" style="margin-top:6px">Found by ' + esc(a.by) + '.</div><div class="gchips"></div>';
       showSearchChips($('#advertFound .gchips'), a.searchHtml);
@@ -736,12 +736,13 @@
     var near = [d.flood.rivers, d.flood.surface].filter(Boolean).map(function (f) {
       return (f.source === 'Surface water' ? 'surface water ' : 'rivers and sea ') + (f.map && f.map.nearestM != null ? f.map.nearestM + ' m' : 'none within 150 m');
     }).join(' · ');
-    var h = '<div class="card"><h2>Flood map</h2><div class="hint">Environment Agency flood risk over Google Maps. Red dot: the house. White ring: 50 m. Yellow ring: 150 m. Coloured areas are where the maps show a chance of flooding; the key is below the map.</div>';
+    var fsrc = Checks.floodSources(d.nation || 'England');
+    var h = '<div class="card"><h2>Flood map</h2><div class="hint">' + esc((d.flood && d.flood.by) || 'Environment Agency') + ' flood risk over Google Maps. Red dot: the house. White ring: 50 m. Yellow ring: 150 m. Coloured areas are where the maps show a chance of flooding; the key is below the map.</div>';
     if (!getPref('googleKey')) return h + '<div class="warn" style="margin:0">Add your Google Maps key in Settings to see the flood map on Google Maps.</div></div>';
     h += '<div class="seg"><button data-fm="both" class="on">Both</button><button data-fm="rivers">Rivers and sea</button><button data-fm="surface">Surface water</button></div>';
     h += '<div class="fmap" id="fmMap">Loading the map…</div>';
     h += '<div class="small">Nearest mapped flood area: ' + esc(near) + '</div>';
-    h += '<div class="legend"><img alt="" onerror="this.remove()" src="' + Checks.legendUrl(Checks.EA.rivers) + '"><img alt="" onerror="this.remove()" src="' + Checks.legendUrl(Checks.EA.surface) + '"></div>';
+    if (fsrc.rivers.type !== 'arcgis') h += '<div class="legend"><img alt="" onerror="this.remove()" src="' + Checks.legendUrl(fsrc.rivers) + '"><img alt="" onerror="this.remove()" src="' + Checks.legendUrl(fsrc.surface) + '"></div>';
     return h + '</div>';
   }
 
@@ -749,7 +750,7 @@
     var el = $('#fmMap');
     if (!el || !d.location) return;
     liveMap = null;
-    FloodMap.show(el, getPref('googleKey'), d.location.lat, d.location.lng, 'both').then(function (fm) {
+    FloodMap.show(el, getPref('googleKey'), d.location.lat, d.location.lng, 'both', Checks.floodSources(d.nation || 'England')).then(function (fm) {
       liveMap = fm;
       $$('.seg [data-fm]').forEach(function (b) {
         b.addEventListener('click', function () {
@@ -800,7 +801,7 @@
     var box = Checks.staticBox(lat, lng, z, w, h), mPerPx = box.res * Math.cos(lat * Math.PI / 180) / 2;
     var out = [];
     for (var i = 0; i < 2; i++) {
-      var f = i === 0 ? d.flood.rivers : d.flood.surface, src = i === 0 ? Checks.EA.rivers : Checks.EA.surface;
+      var fs = Checks.floodSources(d.nation || 'England'), f = i === 0 ? d.flood.rivers : d.flood.surface, src = i === 0 ? fs.rivers : fs.surface;
       if (!f) continue;
       var c = document.createElement('canvas'), g = c.getContext('2d');
       c.width = w * 2; c.height = h * 2;
@@ -830,8 +831,11 @@
     var h = '<details class="sec"><summary><span class="ttl">What the app found</span><span class="chip Notchecked">data</span></summary><div class="body">';
     var steps = d.steps || {};
     h += '<table class="t">' + Object.keys(STEP_LABELS).filter(function (k) { return steps[k]; }).map(function (k) {
-      return '<tr><td>' + STEP_LABELS[k] + '</td><td>' + (steps[k].state === 'fail' ? '<span style="color:var(--bad)">Failed: </span>' : '') + esc(steps[k].text) + '</td></tr>';
+      return '<tr><td>' + STEP_LABELS[k] + '</td><td>' + (steps[k].state === 'fail' ? '<span style="color:var(--bad)">Failed: </span>' : steps[k].state === 'na' ? '<span class="muted">Not available in ' + esc(d.nation || '') + ': </span>' : '') + esc(steps[k].text) + '</td></tr>';
     }).join('') + '</table>';
+    if ((d.notAvailable || []).length) {
+      h += '<h3>Where to check by hand (' + esc(d.nation) + ')</h3><ul class="find">' + d.notAvailable.map(function (x) { return '<li>' + esc(x.text) + (x.url ? ' <a href="' + esc(x.url) + '" data-browse>Open</a>' : '') + '</li>'; }).join('') + '</ul>';
+    }
 
     if (d.sales) {
       h += '<h3>Sales of this house (HM Land Registry)</h3>' + (d.sales.house.length ? '<table class="t">' + list(d.sales.house, function (s) {
@@ -957,6 +961,13 @@
     }).join('') + '</ul></div>';
   }
 
+  var SCHOOL_SOURCE = {
+    England: 'Department for Education, Get Information about Schools; Ofsted',
+    Wales: 'Get Information about Schools (Welsh schools)',
+    Scotland: 'Scottish Government, School Roll and Locations',
+    'Northern Ireland': 'Department of Education (NI), School Locations'
+  };
+
   /** Schools, crime, broadband and mobile, running costs and insurance. */
   function localCards(saved) {
     var d = saved.data || {}, h = '';
@@ -964,13 +975,13 @@
     if (d.schools) {
       var sc = d.schools, row = function (o) {
         return '<tr><td>' + esc(o.name) + '<div class="src">' + esc([o.type, o.ages, o.gender !== 'Mixed' ? o.gender : '', o.religion, o.admissions === 'Selective' ? 'selective' : '', o.pupils && o.capacity ? o.pupils + '/' + o.capacity + ' pupils' : ''].filter(Boolean).join(' · ')) + '</div>' +
-          '<div class="src"><a href="' + esc(o.ofstedUrl) + '">Ofsted</a> · <a href="' + esc(o.performanceUrl) + '">results</a></div></td><td class="n">' + (o.distanceM >= 1000 ? (o.distanceM / 1000).toFixed(1) + ' km' : o.distanceM + ' m') + '</td><td>' + esc(o.ofsted || 'No grade') + (o.ofstedDate ? '<div class="src">' + esc(niceDate(o.ofstedDate)) + '</div>' : '') + '</td></tr>';
+          '<div class="src"><a href="' + esc(o.inspectUrl || o.ofstedUrl) + '">' + esc(o.inspector || 'Ofsted') + '</a>' + (o.infoUrl || o.performanceUrl ? ' · <a href="' + esc(o.infoUrl || o.performanceUrl) + '">school information</a>' : '') + '</div></td><td class="n">' + (o.distanceM >= 1000 ? (o.distanceM / 1000).toFixed(1) + ' km' : o.distanceM + ' m') + '</td><td>' + esc(o.ofsted || (o.inspector && o.inspector !== 'Ofsted' ? 'See ' + o.inspector : 'No grade')) + (o.ofstedDate ? '<div class="src">' + esc(niceDate(o.ofstedDate)) + '</div>' : '') + '</td></tr>';
       };
       var body = '';
-      [['Primary', sc.primary], ['Secondary', sc.secondary], ['Independent', sc.other]].forEach(function (g) {
-        if (g[1].length) body += '<h3>' + g[0] + '</h3><table class="t"><tr><th>School</th><th class="n">Distance</th><th>Ofsted</th></tr>' + g[1].map(row).join('') + '</table>';
+      [['Primary', sc.primary], ['Secondary', sc.secondary], ['Other schools', sc.other]].forEach(function (g) {
+        if (g[1].length) body += '<h3>' + g[0] + '</h3><table class="t"><tr><th>School</th><th class="n">Distance</th><th>Inspection</th></tr>' + g[1].map(row).join('') + '</table>';
       });
-      body += '<p class="small">Catchment areas are set by the council and change every year: check the council\'s admissions pages for each school\'s last allocation distance. <a href="' + esc(sc.admissionsUrl) + '">How school places are given</a>.</p><p class="src">Department for Education, Get Information about Schools' + (sc.built ? ' (' + esc(sc.built) + ')' : '') + '. Distances are in a straight line.</p>';
+      body += '<p class="small">Catchment areas are set by the council and change every year: check the council\'s admissions pages for each school\'s last allocation distance. <a href="' + esc(sc.admissionsUrl) + '">How school places are given</a>.</p><p class="src">' + esc(SCHOOL_SOURCE[d.nation] || SCHOOL_SOURCE.England) + (sc.built ? ' (' + esc(sc.built) + ')' : '') + '. Distances are in a straight line.</p>';
       h += sec('Schools', (sc.primary.length + sc.secondary.length) + ' nearby', body);
     } else if (d.steps && d.steps.schools && d.steps.schools.state === 'fail') h += sec('Schools', 'not checked', '<p class="small muted">' + esc(d.steps.schools.text) + '</p>');
     if (d.crime) {
