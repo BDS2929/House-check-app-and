@@ -954,37 +954,3 @@ test('advert search: without an AI the street decides; a used-up or wrong key sa
   await assert.rejects(AI.findAdvert(refused, { geminiKey: 'AQ.test', geminiModel: 'gemini-3.5-flash' }, { address: 'x' }), /Add a free web search key in Settings/);
   assert.ok(AI.isSearchKey('tvly-dev-abcdefghijk1234')); assert.ok(!AI.isSearchKey('AQ.abc'));
 });
-
-test('ChatGPT (OpenAI): the report form as a schema, screenshots as pictures, the streamed answer put back together', async () => {
-  const req = AI.buildOpenAIRequest(GEM_DATA, GEM_INPUT, 'gpt-6-luna', 'schema');
-  assert.equal(req.model, 'gpt-6-luna'); assert.equal(req.stream, true);
-  assert.equal(req.response_format.type, 'json_schema'); assert.equal(req.response_format.json_schema.strict, false);
-  assert.equal(req.messages[0].role, 'system'); assert.match(req.messages[0].content, /JSON/);
-  const parts = req.messages[1].content;
-  assert.ok(parts.some((p) => p.type === 'image_url' && /^data:image\/jpeg;base64,AAAA/.test(p.image_url.url)), 'the screenshot is sent as a picture');
-  assert.match(parts[parts.length - 1].text, /as JSON that follows the report form/);
-  assert.equal(AI.buildOpenAIRequest(GEM_DATA, GEM_INPUT, 'gpt-6-luna', 'json').response_format.type, 'json_object');
-  const report = JSON.stringify({ verdict: 'Proceed with caution', headline: 'Check the roof', pros: [{ title: 'Garden', detail: 'Big' }] });
-  const sse = ['data: {"model":"gpt-6-luna","choices":[{"delta":{"role":"assistant","content":""}}]}', 'data: {"choices":[{"delta":{"content":' + JSON.stringify(report.slice(0, 40)) + '}}]}',
-    'data: {"choices":[{"delta":{"content":' + JSON.stringify(report.slice(40)) + '},"finish_reason":"stop"}]}', 'data: {"choices":[],"usage":{"prompt_tokens":5000,"completion_tokens":900}}', 'data: [DONE]'].join('\n\n');
-  const seen = [];
-  const net = async (spec) => {
-    const body = JSON.parse(spec.body); seen.push(body.response_format.type);
-    assert.equal(spec.url, 'https://api.openai.com/v1/chat/completions'); assert.equal(spec.headers.Authorization, 'Bearer sk-test');
-    if (body.response_format.type === 'json_schema') return { status: 400, body: '{"error":{"message":"Invalid schema for response_format \'house_report\'","code":"invalid_json_schema"}}' };
-    return { status: 200, body: sse };
-  };
-  const r = await AI.writeReportWith(net, { provider: 'openai', key: 'sk-test', model: 'gpt-6-luna' }, GEM_DATA, GEM_INPUT, async () => {});
-  assert.deepEqual(seen, ['json_schema', 'json_object'], 'a refused schema is sent in the message instead');
-  assert.equal(r.report.verdict, 'Proceed with caution'); assert.equal(r.usage.input_tokens, 5000); assert.equal(r.model, 'gpt-6-luna');
-});
-
-test('used-up allowances are marked, so the app can hand the report to the other AI', async () => {
-  const quota = async () => ({ status: 429, body: '{"error":{"message":"You exceeded your current quota","type":"insufficient_quota","code":"insufficient_quota"}}' });
-  await assert.rejects(AI.writeReportWith(quota, { provider: 'openai', key: 'sk-test' }, GEM_DATA, GEM_INPUT, async () => {}), (e) => e.limit === true && /no credit left/.test(e.message));
-  const gem = async () => ({ status: 429, body: '{"error":{"status":"RESOURCE_EXHAUSTED","message":"quota"}}' });
-  await assert.rejects(AI.writeReportWith(gem, { provider: 'gemini', key: 'AQ.test' }, GEM_DATA, GEM_INPUT, async () => {}), (e) => e.limit === true && /free Gemini limit/.test(e.message));
-  const bad = async () => ({ status: 401, body: '{"error":{"message":"Incorrect API key","code":"invalid_api_key"}}' });
-  await assert.rejects(AI.writeReportWith(bad, { provider: 'openai', key: 'sk-x' }, GEM_DATA, GEM_INPUT, async () => {}), (e) => !e.limit && /key was not accepted/.test(e.message));
-  assert.equal(AI.modelName('gpt-6-luna'), 'GPT-6 Luna');
-});

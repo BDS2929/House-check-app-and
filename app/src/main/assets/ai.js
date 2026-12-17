@@ -22,13 +22,7 @@
     { id: 'gemini-3.5-flash-lite', name: 'Gemini 3.5 Flash-Lite', note: 'Free tier, quicker, less detail' }
   ];
   var DEFAULT_GEMINI = GEMINI_MODELS[0].id;
-
-  var OPENAI_MODELS = [
-    { id: 'gpt-6-luna', name: 'GPT-6 Luna', note: 'Recommended: about 1p a report, reads screenshots' },
-    { id: 'gpt-6.2-sol', name: 'GPT-6.2 Sol', note: 'More thorough, about 15p a report' }
-  ];
-  var DEFAULT_OPENAI = OPENAI_MODELS[0].id;
-  var PROVIDERS = { gemini: 'Google Gemini (free)', openai: 'ChatGPT (OpenAI, paid)', claude: 'Claude (paid)' };
+  var PROVIDERS = { gemini: 'Google Gemini (free)', claude: 'Claude (paid)' };
 
   var SECTIONS = [
     'Listing and sale history',
@@ -442,7 +436,7 @@
       }, onProgress);
       if (res.status === 200) return parseResponse(claudeFromStream(res.body));
       if ((res.status === 529 || res.status === 503 || res.status === 500) && attempt === 0) { await wait(15000); continue; }
-      throw aiFail(apiError(res.status, res.body), res.status === 429 || /credit balance/i.test(String(res.body || '')));
+      throw new Error(apiError(res.status, res.body));
     }
   }
 
@@ -490,9 +484,6 @@
     return { report: tidyReport(report), usage: { input_tokens: u.promptTokenCount || 0, output_tokens: (u.candidatesTokenCount || 0) + (u.thoughtsTokenCount || 0) }, model: j.modelVersion || '' };
   }
 
-  /** An error whose message is shown; limit: the AI's allowance is used up, so another AI can be tried. */
-  function aiFail(msg, limit) { var e = new Error(msg); e.limit = !!limit; return e; }
-
   function geminiError(status, body) {
     var msg = '', reason = '';
     try { var e = JSON.parse(body).error || {}; msg = e.message || ''; reason = e.status || ''; } catch (x) { msg = String(body || '').slice(0, 200); }
@@ -530,111 +521,19 @@
       }
       if (shapeProblem(res.status, res.body) && i < variants.length - 1) continue;
       if ((res.status === 503 || res.status === 500) && !busyRetried) { busyRetried = true; await wait(15000); i--; continue; }
-      throw aiFail(geminiError(res.status, res.body), res.status === 429 || /RESOURCE_EXHAUSTED/.test(String(res.body || '')));
+      throw new Error(geminiError(res.status, res.body));
     }
     throw new Error('Gemini did not accept the request.');
   }
 
-  /* ------------------------------------------------------------------ ChatGPT (OpenAI) */
-
-  /** The same request in OpenAI's Chat Completions shape. variant: 'schema' (the report form as a JSON schema) or 'json'. */
-  function buildOpenAIRequest(data, input, model, variant) {
-    var claude = buildRequest(data, input, 'x');
-    var content = [];
-    claude.messages[0].content.forEach(function (c) {
-      if (c.type === 'text') content.push({ type: 'text', text: c.text });
-      else if (c.type === 'image') content.push({ type: 'image_url', image_url: { url: 'data:' + c.source.media_type + ';base64,' + c.source.data, detail: 'high' } });
-    });
-    var last = content[content.length - 1];
-    last.text = 'Now write the assessment as JSON that follows the report form exactly. Pros and cons first, most important first.';
-    if (variant === 'json') last.text += '\n\nThe report form (JSON Schema):\n' + JSON.stringify(REPORT_TOOL.input_schema);
-    return {
-      model: model || DEFAULT_OPENAI,
-      messages: [
-        { role: 'system', content: SYSTEM.replace('- Fill in the report form completely by calling submit_report once.', '- Answer only with the completed report form as JSON.') },
-        { role: 'user', content: content }
-      ],
-      response_format: variant === 'json' ? { type: 'json_object' } : { type: 'json_schema', json_schema: { name: 'house_report', schema: REPORT_TOOL.input_schema, strict: false } },
-      max_completion_tokens: 32000,
-      stream: true,
-      stream_options: { include_usage: true }
-    };
-  }
-
-  /** A streamed OpenAI answer put back together: {text, finish, usage, model, refusal}. */
-  function openaiFromStream(body) {
-    var events = parseSSE(body), out = { text: '', finish: '', usage: null, model: '', refusal: '' };
-    if (!events.length) {
-      var j = JSON.parse(body), c0 = j.choices && j.choices[0];
-      return { text: (c0 && c0.message && c0.message.content) || '', finish: (c0 && c0.finish_reason) || '', usage: j.usage || null, model: j.model || '', refusal: (c0 && c0.message && c0.message.refusal) || '' };
-    }
-    events.forEach(function (e) {
-      if (e.error) throw aiFail(openaiError(500, JSON.stringify(e)));
-      var c = e.choices && e.choices[0];
-      if (c && c.delta && c.delta.content) out.text += c.delta.content;
-      if (c && c.delta && c.delta.refusal) out.refusal += c.delta.refusal;
-      if (c && c.finish_reason) out.finish = c.finish_reason;
-      if (e.usage) out.usage = e.usage;
-      if (e.model) out.model = e.model;
-    });
-    return out;
-  }
-
-  function parseOpenAIResponse(o) {
-    if (o.refusal && !o.text) throw new Error('ChatGPT refused to write the report (' + o.refusal.slice(0, 120) + ').');
-    if (o.finish === 'length') throw new Error('The report was cut off before the end. Try again.');
-    var report = jsonIn(o.text);
-    if (!report) throw new Error(o.text ? 'ChatGPT returned an unreadable report. Try again.' : 'ChatGPT did not return a report. Try again.');
-    var u = o.usage || {};
-    return { report: tidyReport(report), usage: { input_tokens: u.prompt_tokens || 0, output_tokens: u.completion_tokens || 0 }, model: o.model || '' };
-  }
-
-  function openaiError(status, body) {
-    var msg = '', code = '', type = '';
-    try { var e = JSON.parse(body).error || {}; msg = e.message || ''; code = e.code || ''; type = e.type || ''; } catch (x) { msg = String(body || '').slice(0, 200); }
-    if (status === 401 || code === 'invalid_api_key') return 'Your ChatGPT (OpenAI) key was not accepted. Check it in Settings.';
-    if (/insufficient_quota|credit_balance_exhausted|billing/i.test(code + ' ' + type + ' ' + msg)) return 'Your OpenAI account has no credit left. Add credit at platform.openai.com (Settings, Billing).';
-    if (status === 429) return 'Too many requests to ChatGPT just now. Wait a minute and try again.';
-    if (status === 404 || code === 'model_not_found') return 'This ChatGPT model is not available to your key (' + msg + '). Pick another in Settings.';
-    if (status === 413 || /context_length|too large/i.test(code + ' ' + msg)) return 'The screenshots are too large together. Remove a few and try again.';
-    if (status === 403) return 'Your OpenAI key is not allowed to do this (' + msg + ').';
-    if (status >= 500) return 'ChatGPT is busy just now. Try again in a minute.';
-    return 'ChatGPT answered with an error ' + status + (msg ? ': ' + msg : '');
-  }
-
-  async function writeReportOpenAI(net, apiKey, data, input, model, wait, onProgress) {
-    if (!apiKey) throw new Error('Add your ChatGPT (OpenAI) key in Settings first.');
-    wait = wait || function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
-    var variants = ['schema', 'json'], busyRetried = false;
-    for (var i = 0; i < variants.length; i++) {
-      var res = await net({
-        url: 'https://api.openai.com/v1/chat/completions', method: 'POST', timeout: 600, stream: true,
-        headers: { Authorization: 'Bearer ' + apiKey, 'content-type': 'application/json' },
-        body: JSON.stringify(buildOpenAIRequest(data, input, model, variants[i]))
-      }, onProgress);
-      if (res.status === 200) {
-        var out = parseOpenAIResponse(openaiFromStream(res.body));
-        out.model = model || DEFAULT_OPENAI;
-        return out;
-      }
-      // a model that does not take the report form as a schema gets it in the message instead
-      if (res.status === 400 && /response_format|json_schema|schema/i.test(String(res.body || '')) && i < variants.length - 1) continue;
-      if (res.status >= 500 && !busyRetried) { busyRetried = true; await wait(15000); i--; continue; }
-      var body = String(res.body || '');
-      throw aiFail(openaiError(res.status, body), res.status === 429 || /insufficient_quota|credit_balance_exhausted/.test(body));
-    }
-    throw new Error('ChatGPT did not accept the request.');
-  }
-
-  /** One entry point for every provider. opts: {provider, key, model} */
+  /** One entry point for both providers. opts: {provider, key, model} */
   async function writeReportWith(net, opts, data, input, wait, onProgress) {
     if (opts.provider === 'claude') return writeReport(net, opts.key, buildRequest(data, input, opts.model || DEFAULT_MODEL), wait, onProgress);
-    if (opts.provider === 'openai') return writeReportOpenAI(net, opts.key, data, input, opts.model || DEFAULT_OPENAI, wait, onProgress);
     return writeReportGemini(net, opts.key, data, input, opts.model || DEFAULT_GEMINI, wait, onProgress);
   }
 
   /** Roughly how many bytes a finished streamed report takes, to turn bytes received into a share. */
-  var EXPECTED_BYTES = { gemini: 26000, claude: 52000, openai: 60000 };
+  var EXPECTED_BYTES = { gemini: 26000, claude: 52000 };
 
   /**
    * Share (0 to 0.99) of the AI step done. Before the report starts: a slow creep with time that
@@ -933,7 +832,7 @@
   }
 
   function modelName(id) {
-    var m = MODELS.concat(GEMINI_MODELS, OPENAI_MODELS).filter(function (x) { return x.id === id; })[0];
+    var m = MODELS.concat(GEMINI_MODELS).filter(function (x) { return x.id === id; })[0];
     if (m) return m.name;
     var g = /^gemini-([\d.]+)-(flash|pro)(-lite)?$/.exec(id || '');
     return g ? 'Gemini ' + g[1] + ' ' + (g[2] === 'pro' ? 'Pro' : 'Flash') + (g[3] ? '-Lite' : '') : id;
@@ -941,7 +840,6 @@
 
   var api = {
     GEMINI_MODELS: GEMINI_MODELS, DEFAULT_GEMINI: DEFAULT_GEMINI, PROVIDERS: PROVIDERS, buildGeminiRequest: buildGeminiRequest,
-    OPENAI_MODELS: OPENAI_MODELS, DEFAULT_OPENAI: DEFAULT_OPENAI, buildOpenAIRequest: buildOpenAIRequest, openaiFromStream: openaiFromStream, parseOpenAIResponse: parseOpenAIResponse, openaiError: openaiError, writeReportOpenAI: writeReportOpenAI,
     parseGeminiResponse: parseGeminiResponse, geminiError: geminiError, writeReportGemini: writeReportGemini, writeReportWith: writeReportWith, modelName: modelName,
     parseSSE: parseSSE, claudeFromStream: claudeFromStream, geminiFromStream: geminiFromStream, writingShare: writingShare,
     MODELS: MODELS, DEFAULT_MODEL: DEFAULT_MODEL, SECTIONS: SECTIONS, SYSTEM: SYSTEM, REPORT_TOOL: REPORT_TOOL,

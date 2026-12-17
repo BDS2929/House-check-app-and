@@ -129,19 +129,10 @@
 
   /* ------------------------------------------------------------------ which AI */
 
-  var AI_ORDER = ['gemini', 'openai', 'claude'];
-  var AI_NAMES = { gemini: 'Gemini', openai: 'ChatGPT', claude: 'Claude' };
-  function keyOf(p) { return getPref(p === 'claude' ? 'apiKey' : p === 'openai' ? 'openaiKey' : 'geminiKey'); }
-  function modelOf(p) { return p === 'claude' ? (getPref('model') || AI.DEFAULT_MODEL) : p === 'openai' ? (getPref('openaiModel') || AI.DEFAULT_OPENAI) : (getPref('geminiModel') || AI.DEFAULT_GEMINI); }
-  /** The AI chosen in Settings. */
-  function chosen() { var p = getPref('provider'); return p === 'claude' || p === 'openai' ? p : 'gemini'; }
-  /** The AI that writes the report: the chosen one, or the first other one with a key. */
-  function provider() { var c = chosen(); return keyOf(c) ? c : AI_ORDER.filter(keyOf)[0] || c; }
-  /** Every AI with a key, the one that writes first; the others take over when its allowance is used up. */
-  function aiChain() { var p = provider(); return [p].concat(AI_ORDER.filter(function (x) { return x !== p; })).filter(keyOf); }
-  function aiKey() { return keyOf(provider()); }
-  function aiModel() { return modelOf(provider()); }
-  function aiName() { return AI_NAMES[provider()]; }
+  function provider() { return getPref('provider') === 'claude' ? 'claude' : 'gemini'; }
+  function aiKey() { return provider() === 'claude' ? getPref('apiKey') : getPref('geminiKey'); }
+  function aiModel() { return provider() === 'claude' ? (getPref('model') || AI.DEFAULT_MODEL) : (getPref('geminiModel') || AI.DEFAULT_GEMINI); }
+  function aiName() { return provider() === 'claude' ? 'Claude' : 'Gemini'; }
   /** The free web search key, plus the AI that reads its results (or searches itself when there is no search key). */
   function advertSearchOpts() {
     var t = getPref('searchKey'), g = getPref('geminiKey'), c = getPref('apiKey'), o = t ? { searchKey: t } : {};
@@ -213,7 +204,7 @@
     $('#fBand').value = input.councilBand || '';
     $('#formMsg').innerHTML = '';
     $('#runNote').textContent = (!aiKey() ? 'No ' + aiName() + ' key yet: add one in Settings for the AI report (pros and cons, questions to ask). '
-      : 'With the AI report: two to four minutes, by ' + aiName() + (aiChain().length > 1 ? ' (then ' + aiChain().slice(1).map(function (p) { return AI_NAMES[p]; }).join(' or ') + ' if its limit is reached). ' : '. ')) +
+      : provider() === 'claude' ? 'With the AI report: two to four minutes, using your Claude credit. ' : 'With the AI report: two to four minutes, free with Google Gemini (a limited number a day). ') +
       'Without AI: every check on public data, quicker; the AI report can be added later.';
     renderThumbs();
     renderFormLinks();
@@ -495,10 +486,7 @@
             });
           }
         }
-        // the chosen AI first; when its allowance is used up (or it fails), the next AI with a key
-        var chain = aiChain(), tried = [];
-        for (var ci = 0; ci < chain.length && !result; ci++) {
-        var prov = chain[ci], model = modelOf(prov), who = AI_NAMES[prov], aiStart = Date.now();
+        var model = aiModel(), who = aiName(), prov = provider(), aiStart = Date.now();
         var bytes = 0, thinking = false, thinkBytes = 0, writeFrom = -1;
         var writing = function () {
           var writeBytes = writeFrom >= 0 ? bytes - writeFrom : 0;
@@ -510,27 +498,23 @@
         writing();
         var tick = setInterval(writing, 700);
         try {
-          result = await AI.writeReportWith(net, { provider: prov, key: keyOf(prov), model: model }, data, ai, null, function (b, th) {
+          result = await AI.writeReportWith(net, { provider: prov, key: key, model: model }, data, ai, null, function (b, th) {
             if (th) thinkBytes = b;                       // still thinking
             else if (writeFrom < 0) writeFrom = thinkBytes; // the report has started
             bytes = b;
           });
-          result.by = who;
-          setStep('ai', 'ok', 'Report written by ' + who + (tried.length ? ' (' + tried.join('; ') + ')' : ''));
+          setStep('ai', 'ok', 'Report written');
         } catch (e) {
-          tried.push(who + ': ' + String(e.message || e));
-          log('AI ' + who + ' failed: ' + String(e.message || e));
-          if (ci < chain.length - 1) { setStep('ai', 'run', tried[tried.length - 1] + ' Trying ' + AI_NAMES[chain[ci + 1]] + '…'); toast(who + ' could not write the report: trying ' + AI_NAMES[chain[ci + 1]] + '.', 5000); }
+          aiError = String(e.message || e);
+          setStep('ai', 'fail', aiError);
         } finally { clearInterval(tick); }
-        }
-        if (!result) { aiError = tried.join(' · '); setStep('ai', 'fail', aiError); }
       }
       // Flood map pictures are kept for the report screen; the big raw answers are not
       var id = editingId || ('r' + Date.now());
       var saved = {
         id: id, version: 1, created: new Date().toISOString(), address: addressOf(input, data),
         input: input, data: data, report: result ? result.report : null, usage: result ? result.usage : null,
-        model: result ? (result.model || aiModel()) : null, aiBy: result ? result.by : null, aiError: aiError, log: LOG.slice()
+        model: result ? (result.model || aiModel()) : null, aiError: aiError, log: LOG.slice()
       };
       store.save(id, saved);
       var list = index().filter(function (r) { return r.id !== id; });
@@ -1245,7 +1229,7 @@
   window.__isGeminiKey = isGeminiKey;
 
   function renderModels() {
-    var p = chosen(), list = p === 'claude' ? AI.MODELS : p === 'openai' ? AI.OPENAI_MODELS : AI.GEMINI_MODELS, cur = modelOf(p), pref = p === 'claude' ? 'model' : p === 'openai' ? 'openaiModel' : 'geminiModel';
+    var list = provider() === 'claude' ? AI.MODELS : AI.GEMINI_MODELS, cur = aiModel(), pref = provider() === 'claude' ? 'model' : 'geminiModel';
     $('#sModels').innerHTML = list.map(function (m) {
       return '<label class="radio"><input type="radio" name="model" value="' + m.id + '"' + (m.id === cur ? ' checked' : '') + '><span><b>' + esc(m.name) + '</b><br><span class="small muted">' + esc(m.note) + '</span></span></label>';
     }).join('');
@@ -1253,22 +1237,21 @@
   }
 
   function renderProviders() {
-    var cur = chosen();
-    var notes = { gemini: 'Free, with a daily limit.', openai: 'Paid from your OpenAI credit: about 1p a report.', claude: 'Paid from your Claude credit.' };
+    var cur = provider();
+    var notes = { gemini: 'Free tier, for testing and the free version.', claude: 'Paid per report, for the paid version.' };
     $('#sProviders').innerHTML = Object.keys(AI.PROVIDERS).map(function (k) {
       return '<label class="radio"><input type="radio" name="provider" value="' + k + '"' + (k === cur ? ' checked' : '') + '><span><b>' + esc(AI.PROVIDERS[k]) + '</b><br><span class="small muted">' + notes[k] + '</span></span></label>';
     }).join('');
     $$('#sProviders input').forEach(function (r) {
-      r.addEventListener('change', function () { setPref('provider', r.value); renderProviders(); renderModels(); toast('Reports will be written by ' + AI_NAMES[chosen()] + ' first.'); });
+      r.addEventListener('change', function () { setPref('provider', r.value); renderProviders(); renderModels(); toast('Reports will be written by ' + aiName() + '.'); });
     });
-    $('#sProviders').insertAdjacentHTML('beforeend', '<div class="hint" style="margin-top:8px">If its limit is reached or it cannot write the report, the app uses the other AI that has a key, by itself. Add both keys below so a report is always written.</div>');
-    $('#claudeCard').hidden = cur !== 'claude' && !getPref('apiKey');
+    $('#geminiCard').hidden = cur !== 'gemini';
+    $('#claudeCard').hidden = cur !== 'claude';
   }
 
   function openSettings() {
     $('#sKey').value = getPref('apiKey');
     $('#sGemKey').value = getPref('geminiKey');
-    $('#sOaKey').value = getPref('openaiKey');
     $('#sSearchKey').value = getPref('searchKey');
     $$('[data-show]').forEach(function (b) { $('#' + b.getAttribute('data-show')).type = 'password'; b.textContent = 'Show'; });
     $('#sBbKey').value = getPref('broadbandKey');
@@ -1304,13 +1287,6 @@
     toast(k ? 'Gemini key saved.' : 'Key removed.');
   });
   $('#sGemClear').addEventListener('click', function () { $('#sGemKey').value = ''; setPref('geminiKey', ''); toast('Key removed.'); });
-  $('#sOaSave').addEventListener('click', function () {
-    var k = $('#sOaKey').value.trim();
-    if (k && !/^sk-[A-Za-z0-9_-]{20,}$/.test(k)) { toast('That does not look like an OpenAI key (they start with sk-).'); return; }
-    setPref('openaiKey', k);
-    toast(k ? 'ChatGPT key saved.' : 'Key removed.');
-  });
-  $('#sOaClear').addEventListener('click', function () { $('#sOaKey').value = ''; setPref('openaiKey', ''); toast('Key removed.'); });
   $('#sSearchSave').addEventListener('click', function () {
     var k = $('#sSearchKey').value.trim();
     if (k && !AI.isSearchKey(k)) { toast('That does not look like a Tavily key (they start with tvly-).'); return; }
