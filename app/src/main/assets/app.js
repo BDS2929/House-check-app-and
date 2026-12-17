@@ -1015,12 +1015,12 @@
       return '<div class="er"><span class="eb" style="width:' + (34 + i * 9) + '%;background:' + EPC_COLOURS[b] + '">' + b + '</span>' +
         (cur ? '<span class="ea">Now ' + (c.score != null ? c.score : b) + '</span>' : '') + (pot ? '<span class="ea pot">Could be ' + (c.potentialScore != null ? c.potentialScore : b) + '</span>' : '') + '</div>';
     }).join('') + '</div>';
-    var rows = [['Certificate date', c.date && niceDate(c.date)], ['Floor area', c.floorArea && c.floorArea + ' m²'], ['Property', [c.builtForm, c.propertyType].filter(Boolean).join(' ')], ['Built', c.ageBand], ['Fuel', c.fuelName || c.fuel], ['Habitable rooms', c.rooms]];
+    var rows = [['Certificate date', c.date && niceDate(c.date)], ['Floor area', c.floorArea && c.floorArea + ' m²'], ['Property', [c.builtForm, c.propertyType].filter(Boolean).join(' ')], ['Built', c.ageBand], ['Fuel', c.fuelName || c.fuel], ['Habitable rooms', c.rooms], ['Heated rooms', c.heatedRooms], ['Storeys', c.storeys], ['Extensions', c.extensions], ['Open fireplaces', c.fireplaces], ['Floor of the flat', c.flatLevel], ['Floors measured', Checks.floorsText(c)]];
     if (!(c.features && c.features.length)) rows = rows.concat([['Walls', c.walls], ['Roof', c.roof], ['Floor', c.floor], ['Windows', c.windows], ['Heating', c.heating], ['Hot water', c.hotWater]]);
     rows = rows.filter(function (r) { return r[1]; });
     h += '<table class="t">' + rows.map(function (r) { return '<tr><td>' + r[0] + '</td><td>' + esc(r[1]) + '</td></tr>'; }).join('') + '</table>';
     if (c.features && c.features.length) {
-      h += '<h3>What is good and what is not</h3><table class="t">' + c.features.slice().sort(function (x, y) { return rateOrder(x.rating) - rateOrder(y.rating); }).map(function (f) {
+      h += '<h3>Breakdown of the property\'s energy performance</h3><table class="t"><tr><th>Feature</th><th>Description</th><th class="n">Rating</th></tr>' + c.features.map(function (f) {
         return '<tr><td>' + esc(f.name) + '</td><td>' + esc(f.description) + '</td><td class="n">' + rateChip(f.rating) + '</td></tr>';
       }).join('') + '</table>';
     }

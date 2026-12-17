@@ -702,7 +702,7 @@ test('the full check: street found, planning by coordinates, 5 years for the pos
   const pdf = Buffer.from(P.housePdf(AI.tidyReport ? AI.tidyReport(report) : report, { address: '4 Orchard Way', date: '14 Dec 2026', pictures: {} }, data), 'base64').toString('latin1');
   assert.match(pdf, /Restrictions on changes/);
   assert.match(pdf, /Permitted development rights removed/);
-  assert.match(pdf, /What is good and what is not/i);
+  assert.match(pdf, /Breakdown of the property/i);
   assert.match(pdf, /\(8\. Crime\)/);
   assert.match(pdf, /\(10\. Broadband and mobile\)/);
   assert.match(pdf, /\(11\. Running costs\)/);
@@ -1008,3 +1008,30 @@ test('radon, clay subsidence, coal mining and past floods from public maps', asy
   const pdf = Buffer.from(P.housePdf(null, { address: '4 Orchard Way', date: '17 Dec 2026' }, { checkedAt: '2026-12-17', steps: {}, flood: { rivers: { source: 'Rivers and the sea', band: 'Very low' }, surface: null, areas: [] }, landfill: [], hazards: { radon: r, clay: { class: 'Possible', meaning: 'm' }, coal: coal, pastFlood: pf, errors: [] } }), 'base64').toString('latin1');
   for (const t of ['(Band 4 of 6)', '(Possible)', '(Coal mining area)', '(PAST FLOODING WITHIN 250 M)', '(At the house)', '(Radon 4/6, Clay possible)']) assert.ok(pdf.includes(t), t);
 });
+
+test('EPC in the register\'s newer format: parts by name, improvements by number, floors measured, codes in words', () => {
+  const doc = {
+    uprn: 1, address_line_1: '4 Orchard Way', post_town: 'Middleton', current_energy_efficiency_band: 'E', energy_rating_current: 50, energy_rating_potential: 72,
+    dwelling_type: 'Mid-terrace house', property_type: 0, built_form: 4, total_floor_area: 91.6, habitable_room_count: 5, extensions_count: 1, registration_date: '2024-05-04',
+    roofs: [{ description: 'Pitched, 25 mm loft insulation', energy_efficiency_rating: 2 }], walls: [{ description: 'Solid brick, as built, no insulation (assumed)', energy_efficiency_rating: 1 }],
+    floors: [{ description: 'Suspended, no insulation (assumed)', energy_efficiency_rating: 0 }], window: { description: 'Fully double glazed', energy_efficiency_rating: 3 },
+    main_heating: [{ description: 'Boiler and radiators, mains gas', energy_efficiency_rating: 4 }], main_heating_controls: [{ description: 'Programmer, room thermostat and TRVs', energy_efficiency_rating: 4 }],
+    hot_water: { description: 'From main system', energy_efficiency_rating: 4 }, lighting: { description: 'Low energy lighting in all fixed outlets', energy_efficiency_rating: 5 },
+    sap_windows: [{ orientation: 1, window_area: 2 }], heating_cost_current: 900, heating_cost_potential: 600,
+    renewable_heat_incentive: { impact_of_loft_insulation: -2114, impact_of_solid_wall_insulation: -3560 },
+    suggested_improvements: [{ sequence: 1, typical_saving: 360, indicative_cost: '£100 - £350', improvement_details: { improvement_number: 5 }, energy_performance_rating: 56 },
+      { sequence: 2, typical_saving: 210, indicative_cost: 9000, improvement_details: { improvement_number: 65 }, energy_performance_rating: 70 }],
+    sap_building_parts: [{ identifier: 'Main Dwelling', construction_age_band: 'B', sap_floor_dimensions: [{ floor: 0, total_floor_area: { value: 45.82 }, room_height: { value: 2.45 } }, { floor: 1, total_floor_area: { value: 45.82 }, room_height: { value: 2.6 } }] }]
+  };
+  const c = C.cleanEpc(doc);
+  assert.deepEqual([c.band, c.score, c.potentialBand, c.potentialScore], ['E', 50, 'C', 72]);
+  assert.equal(c.propertyType, 'Mid-terrace house'); assert.equal(c.ageBand, '1900-1929'); assert.equal(c.address, '4 Orchard Way, Middleton');
+  assert.deepEqual(c.features.map((f) => f.name), ['Walls', 'Roof', 'Floor', 'Windows', 'Main heating', 'Heating controls', 'Hot water', 'Lighting']);
+  assert.equal(c.features[0].rating, 'Very poor');
+  assert.deepEqual(c.recommendations.map((r) => [r.title, r.cost, r.saving, r.ratingAfter]), [['Increase loft insulation to 270 mm', '£100 - £350', '£360', 'D 56'], ['External wall insulation', '£9,000', '£210', 'C 70']]);
+  assert.equal(c.insulation.find((x) => x.part === 'Roof').status, 'Little insulation (25 mm in the loft)');
+  assert.deepEqual(c.insulationSavings.map((x) => x.what), ['loft insulation', 'solid wall insulation']);
+  assert.equal(C.floorsText(c), 'Ground floor 45.8 m² (ceiling 2.45 m), First floor 45.8 m² (ceiling 2.6 m)');
+  assert.equal(c.rooms, '5'); assert.equal(c.extensions, '1');
+});
+

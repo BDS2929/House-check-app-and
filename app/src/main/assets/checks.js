@@ -759,7 +759,7 @@
     var keys = Object.keys(rec || {}), want = names.map(nk);
     for (var i = 0; i < want.length; i++) {
       for (var j = 0; j < keys.length; j++) {
-        if (nk(keys[j]) === want[i]) { var v = rec[keys[j]]; if (v !== null && v !== '' && typeof v !== 'object') return v; }
+        if (nk(keys[j]) === want[i] || nk(keys[j].split('.').pop()) === want[i]) { var v = rec[keys[j]]; if (v !== null && v !== '' && typeof v !== 'object') return v; }
       }
     }
     return '';
@@ -793,10 +793,10 @@
         else flat[prefix + k] = v;
       });
     })(r, '');
-    var line = [pick(flat, ['address', 'addressLine1', 'address1', 'address.addressLine1']), pick(flat, ['addressLine2', 'address2', 'address.addressLine2']), pick(flat, ['addressLine3', 'address3', 'address.addressLine3'])].filter(Boolean).join(', ');
+    var line = [pick(flat, ['address', 'addressLine1', 'address1', 'address.addressLine1']), pick(flat, ['addressLine2', 'address2', 'address.addressLine2']), pick(flat, ['addressLine3', 'address3', 'address.addressLine3']), pick(flat, ['postTown', 'town'])].filter(Boolean).join(', ');
     var cert = String(pick(flat, ['certificateNumber', 'rrn', 'lmkKey', 'certificateId', 'reportReferenceNumber', 'assessmentId']) || '');
-    var score = parseInt(pick(flat, ['currentEnergyEfficiency', 'currentEnergyEfficiencyRating', 'currentEnergyEfficiencyScore', 'energyEfficiencyRating', 'currentSapScore', 'sapScore']), 10);
-    var pscore = parseInt(pick(flat, ['potentialEnergyEfficiency', 'potentialEnergyEfficiencyRating', 'potentialEnergyEfficiencyScore', 'potentialSapScore']), 10);
+    var score = parseInt(pick(flat, ['currentEnergyEfficiency', 'currentEnergyEfficiencyRating', 'currentEnergyEfficiencyScore', 'energyRatingCurrent', 'energyEfficiencyRating', 'currentSapScore', 'sapScore']), 10);
+    var pscore = parseInt(pick(flat, ['potentialEnergyEfficiency', 'potentialEnergyEfficiencyRating', 'potentialEnergyEfficiencyScore', 'energyRatingPotential', 'potentialSapScore']), 10);
     var band = String(pick(flat, ['currentEnergyEfficiencyBand', 'currentEnergyRating', 'currentEnergyBand', 'energyRating', 'currentBand', 'energyBand', 'rating']) || '').toUpperCase().slice(0, 1);
     var pband = String(pick(flat, ['potentialEnergyEfficiencyBand', 'potentialEnergyRating', 'potentialEnergyBand', 'potentialBand']) || '').toUpperCase().slice(0, 1);
     var area = parseFloat(pick(flat, ['totalFloorArea', 'floorArea', 'totalFloorAreaM2']));
@@ -808,13 +808,19 @@
       potentialBand: /^[A-G]$/.test(pband) ? pband : bandOf(pscore), potentialScore: isNaN(pscore) ? null : pscore,
       date: String(pick(flat, ['registrationDate', 'lodgementDate', 'lodgementDateTime', 'inspectionDate', 'dateOfAssessment', 'dateOfRegistration']) || '').slice(0, 10),
       floorArea: isNaN(area) ? null : area,
-      propertyType: String(pick(flat, ['dwellingType', 'propertyType', 'propertyTypeDescription']) || ''), builtForm: String(pick(flat, ['builtForm', 'builtFormDescription']) || ''),
-      ageBand: String(pick(flat, ['constructionAgeBandDescription', 'constructionAgeBand', 'constructionAge']) || '').replace(/^England and Wales:\s*/i, ''),
+      propertyType: codeText(pick(flat, ['dwellingType', 'propertyTypeDescription', 'propertyType']), PROPERTY_TYPES), builtForm: /terrace|detached|semi/i.test(String(pick(flat, ['dwellingType']) || '')) ? '' : codeText(pick(flat, ['builtFormDescription', 'builtForm']), BUILT_FORMS),
+      ageBand: codeText(pick(flat, ['constructionAgeBandDescription', 'constructionAgeBand', 'constructionAge']) || br.ageBand, AGE_BANDS).replace(/^England and Wales:\s*/i, ''),
       walls: String(pick(flat, ['wallsDescription', 'walls']) || featDesc(br, 'Walls')), roof: String(pick(flat, ['roofDescription', 'roof']) || featDesc(br, 'Roof')),
       floor: String(pick(flat, ['floorDescription']) || featDesc(br, 'Floor')), windows: String(pick(flat, ['windowsDescription', 'glazedType', 'glazingType']) || featDesc(br, 'Windows')),
       heating: String(pick(flat, ['mainheatDescription', 'mainHeatingDescription', 'mainHeating']) || featDesc(br, 'Main heating')), fuel: br.fuel || String(pick(flat, ['mainFuel', 'mainFuelType']) || '').replace(/^\d+$/, ''),
       hotWater: String(pick(flat, ['hotwaterDescription', 'hotWaterDescription']) || featDesc(br, 'Hot water')),
       rooms: String(pick(flat, ['numberHabitableRooms', 'habitableRooms', 'habitableRoomCount']) || ''),
+      heatedRooms: String(pick(flat, ['numberHeatedRooms', 'heatedRoomCount']) || ''),
+      storeys: String(pick(flat, ['storeyCount', 'numberOfStoreys', 'storeys']) || ''),
+      extensions: String(pick(flat, ['extensionsCount', 'extensionCount']) || ''),
+      fireplaces: String(pick(flat, ['openFireplacesCount', 'numberOpenFireplaces']) || ''),
+      flatLevel: String(pick(flat, ['floorLevel', 'level']) || ''),
+      floors: br.floors, roomInRoof: br.roomInRoof,
       url: cert ? 'https://find-energy-certificate.service.gov.uk/energy-certificate/' + encodeURIComponent(cert) : '',
       details: details,
       features: br.features, recommendations: br.recommendations, costs: br.costs, co2: br.co2,
@@ -831,6 +837,15 @@
     ['Hot water', /hot_?water/], ['Lighting', /lighting/], ['Secondary heating', /second_?heat|secondary/]
   ];
   var RATING_WORDS = { 5: 'Very good', 4: 'Good', 3: 'Average', 2: 'Poor', 1: 'Very poor' };
+  /* The register's codes for the type, the form and the age of the home (from its own look-up data). */
+  var PROPERTY_TYPES = { 0: 'House', 1: 'Bungalow', 2: 'Flat', 3: 'Maisonette', 4: 'Park home' };
+  var BUILT_FORMS = { 1: 'Detached', 2: 'Semi-Detached', 3: 'End-Terrace', 4: 'Mid-Terrace', 5: 'Enclosed End-Terrace', 6: 'Enclosed Mid-Terrace' };
+  var AGE_BANDS = { A: 'before 1900', B: '1900-1929', C: '1930-1949', D: '1950-1966', E: '1967-1975', F: '1976-1982', G: '1983-1990', H: '1991-1995', I: '1996-2002', J: '2003-2006', K: '2007-2011', L: '2012-2021', M: '2022 onwards' };
+  function codeText(v, table) {
+    var t = String(v == null ? '' : v).trim();
+    return table[t] != null ? table[t] : /^(NR|0)$/.test(t) && table === AGE_BANDS ? '' : t;
+  }
+  var FLOOR_NAMES = ['Ground floor', 'First floor', 'Second floor', 'Third floor', 'Fourth floor'];
   /* The register's improvement codes and fuel codes, in words (from the register's own look-up data). */
   var IMPROVEMENTS = {"1":"Insulate hot water cylinder with 80 mm jacket","2":"Increase hot water cylinder insulation","3":"Add additional 80 mm jacket to hot water cylinder","4":"Hot water cylinder thermostat","5":"Increase loft insulation to 270 mm","6":"Cavity wall insulation","7":"50 mm internal or external wall insulation","8":"Replace single glazed windows with low-E double glazed windows","9":"Secondary glazing to single glazed windows","10":"Draught proof single-glazed windows","11":"Upgrade heating controls","12":"Upgrade heating controls","13":"Upgrade heating controls","14":"Upgrade heating controls","15":"Upgrade heating controls","16":"Time and temperature zone control","17":"Upgrade heating controls","18":"Upgrade heating controls","19":"Solar water heating","20":"Replace boiler with new condensing boiler","21":"Replace boiler with new condensing boiler","22":"Replace boiler with biomass boiler","23":"Wood pellet stove with boiler and radiators","24":"Fan assisted storage heaters and dual immersion cylinder","25":"Fan-assisted storage heaters","26":"Replacement warm air unit","27":"Change heating to gas condensing boiler","28":"Condensing oil boiler with radiators","29":"Change heating to gas condensing boiler","30":"Fan assisted storage heaters and dual immersion cylinder","31":"Fan-assisted storage heaters","32":"Change heating to gas condensing boiler","34":"Solar photovoltaic panels, 2.5 kWp","35":"Low energy lighting for all fixed outlets","36":"Replace heating unit with condensing unit","37":"Install condensing boiler","38":"Install condensing boiler","39":"Wood pellet stove with boiler and radiators","40":"Change room heaters to condensing boiler","41":"Change room heaters to condensing boiler","42":"Replace heating unit with mains gas condensing unit","43":"Condensing oil boiler with radiators","44":"Wind turbine","45":"Flat roof or sloping ceiling insulation","46":"Room-in-roof insulation","47":"Floor insulation","48":"High performance external doors","49":"Heat recovery system for mixer showers","50":"Flue gas heat recovery in conjunction with boiler","51":"Air or ground source heat pump","52":"Air or ground source heat pump with underfloor heating","53":"Micro CHP","54":"Biomass boiler (Exempted Appliance if in Smoke Control Area)","55":"External insulation with cavity wall insulation","56":"Replacement glazing units","57":"Floor insulation (suspended floor)","58":"Floor insulation (solid floor)","59":"High heat retention storage heaters and dual immersion cylinder","60":"High heat retention storage heaters","61":"High heat retention storage heaters and dual immersion cylinder","62":"High heat retention storage heaters","63":"Party wall insulation","65":"External wall insulation","66":"Internal insulation with cavity wall insulation","70":"Water heating controls","72":"Add PV battery","73":"Add PV diverter","75":"Air or ground source heat pump","76":"Air or ground source heat pump with underfloor heating"};
   var FUELS = {"0":"To be used only when there is no heating/hot-water system or data is from a community network","1":"Mains gas","2":"LPG","3":"Bottled LPG","4":"Oil","5":"Anthracite","6":"Wood logs","7":"Bulk wood pellets","8":"Wood chips","9":"Dual fuel - mineral + wood","10":"Electricity","11":"Waste combustion","12":"Biomass","13":"Biogas - landfill","14":"House coal","15":"Smokeless coal","16":"Wood pellets in bags for secondary heating","17":"LPG special condition","18":"B30K (not community)","19":"Bioethanol","20":"Mains gas (community)","21":"LPG (community)","22":"Oil (community)","23":"B30D (community)","24":"Coal (community)","25":"Electricity (community)","26":"Mains gas (not community)","27":"LPG (not community)","28":"Oil (not community)","29":"Electricity (not community)","30":"Waste combustion (community)","31":"Biomass (community)","32":"Biogas (community)","33":"House coal (not community)","34":"Biodiesel from any biomass source","35":"Biodiesel from used cooking oil only","36":"Biodiesel from vegetable oil only (not community)","37":"Appliances able to use mineral oil or liquid biofuel","38":"Gas: bottled LPG (for secondary heating)","39":"Electricity: electricity, unspecified tariff","41":"Community heating schemes: heat from electric heat pump","42":"Community heating schemes: heat from boilers - waste combustion","43":"Community heating schemes: heat from boilers - biomass","44":"Community heating schemes: heat from boilers - biogas","45":"Community heating schemes: waste heat from power stations","46":"Community heating schemes: geothermal heat source","47":"Community heating schemes: high grade heat recovered from process","48":"Community heating schemes: heat from CHP","49":"Community heating schemes: low grade heat recovered from process","50":"Community heating schemes: electricity for pumping in distribution network","51":"Biogas (not community)","52":"Community heating schemes: heat from LPG","53":"Community heating schemes: heat from oil","54":"Community heating schemes: heat from coal","55":"Community heating schemes: heat from B30D","56":"Heat from boilers that can use mineral oil or biodiesel (community)","57":"Heat from boilers using biodiesel from any biomass source (community)","58":"Biodiesel from vegetable oil only (community)","71":"Biodiesel from any biomass source","72":"Biodiesel from used cooking oil only","73":"Biodiesel from vegetable oil only","74":"Appliances able to use mineral oil or liquid biofuel","75":"B30K","76":"Bioethanol from any biomass source","99":"From heat network data (community)"};
@@ -900,10 +915,15 @@
       if (typeof label === 'string' && typeof desc === 'string' && featureName(label)) addFeature(featureName(label), desc, rating);
       // a recommended improvement: its title, or the register's text for its code
       if (/recommend|improvement/i.test(path) && (lk.improvementcode != null || lk.improvementtitle || lk.improvementsummarytext || lk.indicativecost != null)) {
-        var title = [lk.improvementtitle, lk.improvementsummarytext, IMPROVEMENTS[String(lk.improvementcode)], lk.improvementdescription]
+        var det = lk.improvementdetails && typeof lk.improvementdetails === 'object' ? lk.improvementdetails : {};
+        var texts = det.improvement_texts || det.improvementTexts || {};
+        var code = lk.improvementcode != null ? lk.improvementcode : det.improvement_number != null ? det.improvement_number : det.improvementNumber;
+        var title = [lk.improvementtitle, lk.improvementsummarytext, texts.improvement_summary, IMPROVEMENTS[String(code)], lk.improvementdescription, texts.improvement_description]
           .filter(function (x) { return x && !/^(none|null)$/i.test(String(x).trim()); })[0];
+        var after = lk.energyperformanceratingimprovement != null ? lk.energyperformanceratingimprovement : lk.energyperformancerating;
+        var afterBand = String(lk.energyperformancebandimprovement || '').toUpperCase() || (after != null && !isNaN(parseInt(after, 10)) ? bandOf(parseInt(after, 10)) : '');
         if (title) recs.push({ title: String(title).slice(0, 160), cost: pounds(lk.indicativecost).slice(0, 40), saving: pounds(lk.typicalsaving).slice(0, 40),
-          ratingAfter: [String(lk.energyperformancebandimprovement || '').toUpperCase(), lk.energyperformanceratingimprovement].filter(Boolean).join(' '), step: parseInt(lk.sequence, 10) || null });
+          ratingAfter: [afterBand, after].filter(function (x) { return x != null && x !== ''; }).join(' '), step: parseInt(lk.sequence, 10) || null });
       }
       keys.forEach(function (k) {
         var v = o[k], kl = k.toLowerCase();
@@ -915,6 +935,12 @@
             return /energy[_-]?eff|efficiency[_-]?rating/.test(l2) && !/environment/.test(l2) && featureName(l2.replace(/[_-]?(energy[_-]?eff|efficiency[_-]?rating).*$/, '')) === featureName(m[1]);
           })[0];
           addFeature(featureName(m[1]), v, r ? o[r] : '');
+        }
+        // keyed parts: roofs: [{description, energy_efficiency_rating}], window: {description, ...}
+        if (featureName(kl) && !/cost|count|area|description|_?type$|transmission|^sap/.test(kl) && typeof v === 'object' && v) {
+          (Array.isArray(v) ? v : [v]).forEach(function (x) {
+            if (x && typeof x === 'object' && typeof x.description === 'string') addFeature(featureName(kl), x.description, x.energy_efficiency_rating != null ? x.energy_efficiency_rating : x.energyEfficiencyRating);
+          });
         }
         // lists of descriptions: main_heating_descriptions, main_heating_controls_descriptions
         if (/descriptions$/.test(kl) && Array.isArray(v) && featureName(kl.replace(/_?descriptions$/, ''))) v.forEach(function (x) { if (typeof x === 'string') addFeature(featureName(kl.replace(/_?descriptions$/, '')), x, ''); });
@@ -937,8 +963,24 @@
     var rs = {};
     recs = recs.filter(function (r) { var k = r.title.toLowerCase(); if (rs[k]) return false; rs[k] = 1; return true; })
       .sort(function (a, b) { return (a.step || 99) - (b.step || 99); }).slice(0, 10);
+    // the floors the assessor measured, part by part (main house, extensions), and any room in the roof
+    var floors = [], roomInRoof = null, ageBand = '';
+    var parts = root && (root.sap_building_parts || root.sapBuildingParts);
+    (Array.isArray(parts) ? parts : []).forEach(function (pt, pi) {
+      if (!pt || typeof pt !== 'object') return;
+      var name = String(pt.identifier || (pi ? 'Extension ' + pi : 'Main house')).replace(/^Main Dwelling$/i, 'Main house');
+      if (!ageBand && pt.construction_age_band) ageBand = String(pt.construction_age_band);
+      (pt.sap_floor_dimensions || pt.sapFloorDimensions || []).forEach(function (fd) {
+        var area = fd.total_floor_area && typeof fd.total_floor_area === 'object' ? fd.total_floor_area.value : fd.total_floor_area;
+        var h = fd.room_height && typeof fd.room_height === 'object' ? fd.room_height.value : fd.room_height;
+        var n = parseInt(fd.floor, 10);
+        if (area) floors.push({ part: name, floor: isNaN(n) ? String(fd.floor || '') : (FLOOR_NAMES[n] || 'Floor ' + n), area: Math.round(parseFloat(area) * 10) / 10, height: h ? Math.round(parseFloat(h) * 100) / 100 : null });
+      });
+      var rr = pt.sap_room_in_roof || pt.sapRoomInRoof;
+      if (rr && rr.floor_area) roomInRoof = { part: name, area: Math.round(parseFloat(rr.floor_area) * 10) / 10 };
+    });
     return { features: ordered, recommendations: recs, costs: costs, co2: misc.co2 != null ? misc.co2 : null, fuel: misc.fuel || '',
-      insulation: insulationOf(ordered, misc), insulationSavings: misc.savings || [] };
+      insulation: insulationOf(ordered, misc), insulationSavings: misc.savings || [], floors: floors, roomInRoof: roomInRoof, ageBand: ageBand };
   }
 
   function bandOf(score) {
@@ -979,34 +1021,66 @@
     var mine = all.filter(function (c) { return matchesHouse(c.address, house); }).sort(function (a, b) { return (b.date || '').localeCompare(a.date || ''); });
     var latest = mine[0] || null;
     // The full certificate (walls, roof, heating… with their ratings) when the search gave only a summary
-    if (latest && latest.certificate && !(latest.features && latest.features.length >= 3)) {
-      var tries = ['/certificate?certificate_number=', '/certificate?certificateNumber=', '/certificate/'];
-      for (var i = 0; i < tries.length; i++) {
-        try {
-          var r = await net({ url: EPC_API + tries[i] + enc(latest.certificate), headers: headers, timeout: 60 });
-          if (r.status !== 200) continue;
-          // the certificate is one document under "data" (its lists are parts of it, not results)
-          var cj = JSON.parse(r.body), rec = cj && cj.data && !Array.isArray(cj.data) ? cj.data : (epcRecords(cj)[0] || cj);
-          var full = cleanEpc(rec);
-          if (full.walls || full.heating || full.roof || full.features.length) {
-            Object.keys(full).forEach(function (k) {
-              var v = full[k];
-              if (v === '' || v == null) return;
-              if (k === 'details') { latest.details = Object.assign({}, latest.details, v); return; }
-              if (Array.isArray(v) && !v.length) return;
-              if (k === 'costs' && !Object.keys(v).length) return;
-              latest[k] = v;
-            });
-            if (!latest.features.length) latest.certSample = String(r.body).slice(0, 1500);
-            break;
-          }
-          latest.certSample = String(r.body).slice(0, 1500);
-        } catch (e) { /* the summary is still useful */ }
-      }
-    }
-    return { house: mine, latest: latest, count: all.length, addresses: all.map(function (c) { return c.address; }).filter(Boolean) };
+    if (latest && latest.certificate && !(latest.features && latest.features.length >= 3)) await completeEpc(net, key, latest);
+    // Several homes answer to this number or name (flats, "4" and "4A"...): the buyer can pick the right certificate in the report
+    var homes = {};
+    mine.forEach(function (c) { homes[String(c.address || '').toLowerCase()] = 1; });
+    var seen = {};
+    var choices = all.filter(function (c) { if (!c.certificate || seen[c.certificate]) return false; seen[c.certificate] = 1; return true; })
+      .sort(function (a, b) { return String(a.address).localeCompare(String(b.address), 'en', { numeric: true }) || (b.date || '').localeCompare(a.date || ''); })
+      .slice(0, 80).map(function (c) { return { address: c.address, certificate: c.certificate, band: c.band, date: c.date }; });
+    return { house: mine, latest: latest, count: all.length, ambiguous: Object.keys(homes).length > 1 ? Object.keys(homes).length : 0, choices: choices,
+      addresses: all.map(function (c) { return c.address; }).filter(Boolean) };
   }
 
+  /** Adds the full certificate (parts, insulation, improvements, costs) to a certificate from the search. */
+  async function completeEpc(net, key, latest) {
+    var headers = { Authorization: 'Bearer ' + key, Accept: 'application/json' };
+    var tries = ['/certificate?certificate_number=', '/certificate?certificateNumber=', '/certificate/'];
+    for (var i = 0; i < tries.length; i++) {
+      try {
+        var r = await net({ url: EPC_API + tries[i] + enc(latest.certificate), headers: headers, timeout: 60 });
+        if (r.status !== 200) continue;
+        // the certificate is one document under "data" (its lists are parts of it, not results)
+        var cj = JSON.parse(r.body), rec = cj && cj.data && !Array.isArray(cj.data) ? cj.data : (epcRecords(cj)[0] || cj);
+        var full = cleanEpc(rec);
+        if (full.walls || full.heating || full.roof || full.features.length) {
+          Object.keys(full).forEach(function (k) {
+            var v = full[k];
+            if (v === '' || v == null) return;
+            if (k === 'details') { latest.details = Object.assign({}, latest.details, v); return; }
+            if (Array.isArray(v) && !v.length) return;
+            if (k === 'costs' && !Object.keys(v).length) return;
+            latest[k] = v;
+          });
+          if (!latest.features.length) latest.certSample = String(r.body).slice(0, 1500);
+          return latest;
+        }
+        latest.certSample = String(r.body).slice(0, 1500);
+      } catch (e) { /* the summary is still useful */ }
+    }
+    return latest;
+  }
+
+  /** The buyer picked another certificate in the report: it becomes the house's EPC. */
+  async function chooseEpc(net, key, epc, certificate) {
+    var pick = (epc.choices || []).filter(function (c) { return c.certificate === certificate; })[0];
+    if (!pick) throw new Error('That certificate is not in the list.');
+    var latest = cleanEpc({ certificate_number: pick.certificate, address: pick.address, current_energy_efficiency_band: pick.band, registration_date: pick.date });
+    latest.address = pick.address; latest.certificate = pick.certificate; latest.date = pick.date; latest.band = String(pick.band || '').toUpperCase();
+    await completeEpc(net, key, latest);
+    latest.chosen = true;
+    return Object.assign({}, epc, { latest: latest, house: [latest], ambiguous: 0 });
+  }
+
+  /** "Ground floor 45.8 m² (ceiling 2.45 m), First floor ..." from the certificate's measurements. */
+  function floorsText(c) {
+    if (!c || !c.floors || !c.floors.length) return '';
+    var parts = {};
+    c.floors.forEach(function (f) { (parts[f.part] = parts[f.part] || []).push(f.floor + ' ' + f.area + ' m²' + (f.height ? ' (ceiling ' + f.height + ' m)' : '')); });
+    var names = Object.keys(parts);
+    return names.map(function (n) { return (names.length > 1 ? n + ': ' : '') + parts[n].join(', '); }).join('; ') + (c.roomInRoof ? '; room in the roof ' + c.roomInRoof.area + ' m²' : '');
+  }
   /* ------------------------------------------------------------------ the street, from the house number */
 
   /** "23" or "23a" is a number; anything else is a house name. */
@@ -1627,7 +1701,7 @@
     links: links, runAll: runAll, lookupPostcode: lookupPostcode, UA_NOTE: UA_NOTE, titleCase: titleCase, isMajor: isMajor,
     epcRecords: epcRecords, cleanEpc: cleanEpc, epcLookup: epcLookup, bandOf: bandOf, epcBreakdown: epcBreakdown, ratingWord: ratingWord,
     googleSearch: googleSearch, registerOf: registerOf,
-    parseHouse: parseHouse, pdSignals: pdSignals, radonAt: radonAt, clayAt: clayAt, coalAt: coalAt, pastFloods: pastFloods, streetFrom: streetFrom, pickStreet: pickStreet, broadbandSummary: broadbandSummary, mobileSummary: mobileSummary,
+    parseHouse: parseHouse, floorsText: floorsText, completeEpc: completeEpc, pdSignals: pdSignals, radonAt: radonAt, clayAt: clayAt, coalAt: coalAt, pastFloods: pastFloods, streetFrom: streetFrom, pickStreet: pickStreet, broadbandSummary: broadbandSummary, mobileSummary: mobileSummary,
     polygonAround: polygonAround, crime: crime, schools: schools, schoolCells: schoolCells, insuranceFactors: insuranceFactors, INSURANCE_AVERAGE: INSURANCE_AVERAGE,
     NATIONS: NATIONS, ELSEWHERE: ELSEWHERE, nationOf: nationOf, floodSources: floodSources, NRW: NRW, SEPA: SEPA, mapUrl: mapUrl, landfillWales: landfillWales, floodSource: floodSource,
     merc: merc, tileBox: tileBox, staticBox: staticBox, unmerc: unmerc, wmsBox: wmsBox, legendUrl: legendUrl

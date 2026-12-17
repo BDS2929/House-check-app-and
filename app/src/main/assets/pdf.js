@@ -444,9 +444,9 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
   /* The certificate's breakdown: each part with its rating, worst first; running costs; improvements. */
   Doc.prototype.epcDetails = function (c) {
     if (c.features && c.features.length) {
-      this.sub('What is good and what is not', 'from the EPC breakdown');
-      this.table([{ title: 'Part', w: 0.2 }, { title: 'Description', w: 0.58 }, { title: 'Rating', w: 0.22, align: 'right' }],
-        c.features.slice().sort(function (a, b) { return (a.rating in RATE_ORDER ? RATE_ORDER[a.rating] : 5) - (b.rating in RATE_ORDER ? RATE_ORDER[b.rating] : 5); }).map(function (f) {
+      this.sub('Breakdown of the property\'s energy performance', 'as on the EPC register');
+      this.table([{ title: 'Feature', w: 0.2 }, { title: 'Description', w: 0.58 }, { title: 'Rating', w: 0.22, align: 'right' }],
+        c.features.map(function (f) {
           return [{ text: f.name, bold: true }, f.description, { text: f.rating || 'Not rated', bold: true, color: RATE_COL[f.rating] || GREY }];
         }));
     }
@@ -468,7 +468,7 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
       this.table([{ title: 'Improvement', w: 0.44 }, { title: 'Cost', w: 0.22 }, { title: 'Saving a year', w: 0.17, align: 'right' }, { title: 'Rating after', w: 0.17, align: 'right' }],
         c.recommendations.map(function (x, i) { return [(i + 1) + '. ' + x.title, x.cost || '', x.saving || '', { text: x.ratingAfter || '', bold: true }]; }));
     } else if (c.features && c.features.length) this.para('The certificate lists no recommended improvements.', { size: 9, color: GREY });
-    var rows = [['Certificate date', c.date && day(c.date)], ['Total floor area', c.floorArea && c.floorArea + ' m²'], ['Property', [c.builtForm, c.propertyType].filter(Boolean).join(' ')], ['Built', c.ageBand], ['Main fuel', c.fuelName || c.fuel]];
+    var rows = [['Certificate date', c.date && day(c.date)], ['Total floor area', c.floorArea && c.floorArea + ' m²'], ['Property', [c.builtForm, c.propertyType].filter(Boolean).join(' ')], ['Built', c.ageBand], ['Main fuel', c.fuelName || c.fuel], ['Habitable rooms', c.rooms], ['Heated rooms', c.heatedRooms], ['Storeys', c.storeys], ['Extensions', c.extensions], ['Open fireplaces', c.fireplaces], ['Floor of the flat', c.flatLevel], ['Floors measured', Checks.floorsText(c)]];
     if (!(c.features && c.features.length)) rows = rows.concat([['Walls', c.walls], ['Roof', c.roof], ['Floor', c.floor], ['Windows', c.windows], ['Heating', c.heating], ['Hot water', c.hotWater]]);
     rows = rows.filter(function (r) { return r[1]; }).map(function (r) { return [{ text: r[0], color: GREY }, r[1]]; });
     if (c.url) rows.push([{ text: 'Certificate', color: GREY }, { text: c.certificate + ' (open it on the government register)', link: c.url, color: BLUE }]);
