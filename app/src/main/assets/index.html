@@ -79,6 +79,12 @@
   .steps li:last-child { border-bottom: 0; }
   .steps .ic { width: 24px; height: 24px; flex: none; border-radius: 50%; display: grid; place-items: center; font-size: 14px; font-weight: 700;
     border: 2px solid var(--line); color: var(--muted); }
+  #exportCover { position: fixed; inset: 0; z-index: 9999; }
+  #exportCover .ec-block { position: absolute; inset: 0; background: transparent; }
+  #exportCover .ec-p { position: absolute; background: rgba(11, 18, 32, .9); }
+  #exportCover .ec-msg { position: absolute; left: 50%; transform: translateX(-50%); background: #1B2436; color: #fff; border-radius: 16px; padding: 14px 22px; font-weight: 700; text-align: center; white-space: pre-line; max-width: 80%; box-shadow: 0 6px 24px rgba(0,0,0,.4); }
+  #exportCover .ec-spin { display: block; width: 26px; height: 26px; margin: 0 auto 10px; border: 3px solid rgba(255,255,255,.25); border-top-color: #fff; border-radius: 50%; animation: ecspin .9s linear infinite; }
+  @keyframes ecspin { to { transform: rotate(360deg); } }
   .addr-list { max-height: 48vh; overflow-y: auto; margin: 0 -4px; }
   .addr { display: flex; gap: 10px; align-items: flex-start; padding: 10px 6px; border-bottom: 1px solid var(--line, rgba(127,127,127,.2)); }
   .addr input { margin-top: 3px; }

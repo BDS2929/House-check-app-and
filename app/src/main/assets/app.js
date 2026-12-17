@@ -893,13 +893,14 @@
     try {
     for (var i = 0; i < srcs.length; i++) {
       var f = srcs[i][1];
-      try { await call('freeze', { text: 'Export in progress\nFlood map ' + (i + 1) + ' of ' + srcs.length + '…' }); } catch (e) { /* not in the app */ }
       map.setCenter({ lat: d.location.lat, lng: d.location.lng });
       map.setZoom(17);
       liveMap.show(srcs[i][0]);
       $$('.seg [data-fm]').forEach(function (x) { x.classList.toggle('on', x.getAttribute('data-fm') === srcs[i][0]); });
       el.scrollIntoView({ block: 'center' });
       await new Promise(function (r) { google.maps.event.addListenerOnce(map, 'idle', r); setTimeout(r, 4000); });
+      var rc0 = el.getBoundingClientRect();
+      exportCover('Export in progress\nCopying flood map ' + (i + 1) + ' of ' + srcs.length + '…', rc0);
       await wait(2500);   // the flood layer's own tiles come after the map's
       var rc = el.getBoundingClientRect();
       var pic = await call('snap', { x: rc.left, y: rc.top, w: rc.width, h: rc.height });
@@ -1341,27 +1342,38 @@
   }
 
   /**
-   * The PDF. The screen is covered first ("Export in progress", over a still picture of it), so the
-   * flood map moving and changing layers for its copies is not seen.
+   * "Export in progress", drawn in the page: everything is dimmed and still except the flood map's
+   * own box, which is copied for the PDF (the copy reads only that box, so the cover is not in it).
    */
+  function exportCover(text, hole) {
+    var c = $('#exportCover');
+    if (!c) { c = document.createElement('div'); c.id = 'exportCover'; document.body.appendChild(c); }
+    var W = window.innerWidth, H = window.innerHeight, panel = function (x, y, w, h) { return w > 0 && h > 0 ? '<div class="ec-p" style="left:' + x + 'px;top:' + y + 'px;width:' + w + 'px;height:' + h + 'px"></div>' : ''; };
+    var panels, at;
+    if (hole) {
+      var t = Math.max(0, Math.floor(hole.top) - 1), b = Math.min(H, Math.ceil(hole.bottom) + 1), l = Math.max(0, Math.floor(hole.left) - 1), r = Math.min(W, Math.ceil(hole.right) + 1);
+      panels = panel(0, 0, W, t) + panel(0, b, W, H - b) + panel(0, t, l, b - t) + panel(r, t, W - r, b - t);
+      // the message sits clear of the map: above it when there is room, else below
+      at = t > 150 ? 'bottom:' + (H - t + 14) + 'px' : 'top:' + (b + 14) + 'px';
+    } else { panels = panel(0, 0, W, H); at = 'top:40%'; }
+    c.innerHTML = '<div class="ec-block"></div>' + panels + '<div class="ec-msg" style="' + at + '"><span class="ec-spin"></span>' + esc(text) + '</div>';
+  }
+  function exportUncover() { var c = $('#exportCover'); if (c) c.remove(); }
+
   var exporting = false;
   async function savePdf(saved) {
     if (exporting) return;
     exporting = true;
-    var covered = false;
-    try { await call('freeze', { text: 'Export in progress…' }); covered = true; } catch (e) { /* not in the app */ }
+    exportCover('Export in progress…');
     try { await buildPdf(saved); }
-    finally {
-      exporting = false;
-      if (covered) call('unfreeze', {}).catch(function () {});
-    }
+    finally { exporting = false; exportUncover(); }
   }
 
   async function buildPdf(saved) {
     var pics = picturesOf(saved), fl = saved.data && saved.data.flood;
     pics.flood = [];
     try { pics.flood = await liveFloodPics(saved); } catch (e) { pics.flood = []; }
-    try { await call('freeze', { text: 'Export in progress\nWriting the PDF…' }); } catch (e) { /* not in the app */ }
+    exportCover('Export in progress\nWriting the PDF…');
     if (!pics.flood.length) {
       try { pics.flood = await googleFloodPics(saved); } catch (e) { toast('The Google map could not be added to the PDF (' + (e.message || e) + '). Using the plain flood maps.', 5000); }
     }
@@ -1379,7 +1391,7 @@
     try { b64 = HousePdf.housePdf(saved.report, meta, saved.data); } catch (e) { toast('Could not make the PDF: ' + e.message); return; }
     var name = 'House check ' + saved.address.replace(/[^A-Za-z0-9 ,-]/g, '').slice(0, 60) + ' ' + saved.created.slice(0, 10) + '.pdf';
     return call('savePdf', { name: name, data: b64 }).then(function (uri) {
-      call('unfreeze', {}).catch(function () {});
+      exportUncover();
       sheet('<h2 style="margin:0 0 6px">PDF saved</h2><p class="muted small" style="margin:0">In Downloads › My House Check</p><div class="grid"><button class="btn primary" id="pdfOpen">Open</button><button class="btn" id="pdfShare">Share</button></div>');
       $('#pdfOpen').addEventListener('click', function () { A.openFile(uri); closeSheet(); });
       $('#pdfShare').addEventListener('click', function () { A.shareFile(uri); closeSheet(); });
