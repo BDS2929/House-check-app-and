@@ -250,7 +250,11 @@ def northern_ireland():
     res = [r for r in pkg['result']['resources'] if str(r.get('format', '')).lower() == 'csv' or str(r.get('url', '')).lower().endswith('.csv')]
     if not res:
         raise RuntimeError('no CSV in the OpenDataNI dataset')
-    res.sort(key=lambda r: r.get('last_modified') or r.get('created') or '', reverse=True)
+    def newest(r):
+        years = re.findall(r'(20\d\d)', (r.get('name') or '') + ' ' + (r.get('url') or ''))
+        return (max(years) if years else '0000', r.get('last_modified') or r.get('metadata_modified') or r.get('created') or '')
+    res.sort(key=newest, reverse=True)
+    print('NI files:', [(r.get('name'), newest(r)) for r in res][:8])
     raw = get(res[0]['url'])
     text = raw.decode('utf-8-sig', errors='replace')
     rows = list(csv.DictReader(io.StringIO(text)))
