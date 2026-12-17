@@ -834,5 +834,32 @@ public class MainActivity extends Activity {
         public void shareFile(final String uri) {
             runOnUiThread(() -> openOrShare(uri, true));
         }
+
+        /** Shares plain text (the check log) through Android's share sheet, or copies it if nothing can take it. */
+        @JavascriptInterface
+        public void shareText(final String title, final String text) {
+            runOnUiThread(() -> {
+                try {
+                    Intent send = new Intent(Intent.ACTION_SEND);
+                    send.setType("text/plain");
+                    send.putExtra(Intent.EXTRA_SUBJECT, title);
+                    send.putExtra(Intent.EXTRA_TEXT, text);
+                    startActivity(Intent.createChooser(send, title));
+                } catch (Exception e) {
+                    copy(text);
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void copyText(final String text) {
+            runOnUiThread(() -> copy(text));
+        }
+    }
+
+    private void copy(String text) {
+        android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+        if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("My House Check log", text));
+        Toast.makeText(this, "Log copied", Toast.LENGTH_SHORT).show();
     }
 }

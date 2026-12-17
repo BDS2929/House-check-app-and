@@ -41,12 +41,41 @@
   /** The request function the checks and the AI use: resolves to {status, body} or {status, type, base64}. */
   var progressFns = {};
   window.__progress = function (id, bytes, thinking) { var f = progressFns[id]; if (f) f(bytes, !!thinking); };
+  /*
+   * The check log: each step and each answer from a service (address, status, time, and the start of
+   * any error), to send for support. Keys never go in it: headers are not logged and key-like values
+   * are removed from addresses and text.
+   */
+  var LOG = [];
+  function hide(text) {
+    return String(text == null ? '' : text)
+      .replace(/([?&](?:key|api_key|apikey|subscription-key|access_token|token|code)=)[^&#\s"]+/gi, '$1…')
+      .replace(/\b(AIza[0-9A-Za-z_-]{10,}|AQ\.[0-9A-Za-z_.-]{10,}|sk-ant-[0-9A-Za-z_-]+|eyJ[0-9A-Za-z_.-]{20,})/g, '…')
+      .replace(/(Bearer|Authorization|x-goog-api-key|x-api-key|Ocp-Apim-Subscription-Key)["': ]+[^"',\s]+/gi, '$1 …');
+  }
+  function log(line) {
+    var t = new Date();
+    LOG.push(('0' + t.getHours()).slice(-2) + ':' + ('0' + t.getMinutes()).slice(-2) + ':' + ('0' + t.getSeconds()).slice(-2) + ' ' + hide(line));
+    if (LOG.length > 400) LOG.splice(0, LOG.length - 400);
+  }
+  window.addEventListener('error', function (e) { log('page error: ' + (e.message || e) + (e.lineno ? ' (line ' + e.lineno + ')' : '')); });
+
   /** The request function the checks and the AI use. onProgress(bytes, thinking) follows a streamed answer. */
   function net(spec, onProgress) {
-    var id = 'n' + (seq + 1);
+    var id = 'n' + (seq + 1), t0 = Date.now(), what = (spec.method || 'GET') + ' ' + String(spec.url).slice(0, 260);
     if (onProgress) progressFns[id] = onProgress;
-    return call('http', spec).then(function (s) { delete progressFns[id]; return JSON.parse(s); },
-      function (e) { delete progressFns[id]; throw e; });
+    return call('http', spec).then(function (s) {
+      delete progressFns[id];
+      var r = JSON.parse(s);
+      var size = r.base64 ? Math.round(r.base64.length * 0.75) : r.body ? r.body.length : 0;
+      log(what + ' → ' + r.status + ' (' + (Date.now() - t0) + ' ms, ' + size + ' bytes)' + (r.location ? ' → ' + String(r.location).slice(0, 160) : '') +
+        (r.status >= 400 && r.body ? ' | ' + String(r.body).replace(/\s+/g, ' ').slice(0, 400) : ''));
+      return r;
+    }, function (e) {
+      delete progressFns[id];
+      log(what + ' → failed: ' + (e && e.message || e));
+      throw e;
+    });
   }
   function bg(method) {
     var args = Array.prototype.slice.call(arguments, 1);
@@ -342,6 +371,7 @@
   };
 
   function setStep(id, state, text) {
+    if (state !== 'run') log('step ' + id + ' ' + state + ': ' + (text || ''));
     var li = $('#st-' + id);
     if (!li) return;
     li.className = state;
@@ -387,6 +417,10 @@
     $('#runDone').hidden = true;
     show('run');
     running = true;
+    LOG = [];
+    log('My House Check ' + (A && A.version ? A.version() : '') + ' · check of number/name "' + (input.house.number || input.house.name) + '", postcode ' + Checks.normPostcode(input.postcode) +
+      ' · AI ' + (key ? aiName() + ' ' + aiModel() : 'none') + ' · keys: EPC ' + (epcKey ? 'yes' : 'no') + ', Ofcom ' + (bbKey ? 'yes' : 'no') + '/' + (mobKey ? 'yes' : 'no') + ', Maps ' + (getPref('googleKey') ? 'yes' : 'no'));
+    $('#runLog').hidden = false;
     var data = null, result = null, aiError = '';
     // Progress: the data checks take the first 38% (40% before the AI), the AI the rest
     var dataEnd = key ? 38 : 100, pct = 0, lastSent = -1, lastTime = 0, label = 'Starting…';
@@ -418,6 +452,7 @@
         return AI.findAdvert(net, searchOpts, { address: addr, nation: d.nation }).then(function (a) { input.advertSearch = a; return a; });
       };
       data = await Checks.runAll({ house: input.house, postcode: input.postcode }, { net: net, readPixels: readPixels, onStep: onStep, epcKey: epcKey, findAdvert: findAdvert, broadbandKey: bbKey, mobileKey: mobKey });
+      (data.diag || []).forEach(function (d) { log('note: ' + d); });
       if (!data.location) throw new Error((data.steps.postcode && data.steps.postcode.text) || 'The postcode could not be found.');
       if (searchOpts && data.advert) {
         setStep('agent', 'run', 'Reading the estate agent\'s page…');
@@ -468,7 +503,7 @@
       var saved = {
         id: id, version: 1, created: new Date().toISOString(), address: addressOf(input, data),
         input: input, data: data, report: result ? result.report : null, usage: result ? result.usage : null,
-        model: result ? (result.model || aiModel()) : null, aiError: aiError
+        model: result ? (result.model || aiModel()) : null, aiError: aiError, log: LOG.slice()
       };
       store.save(id, saved);
       var list = index().filter(function (r) { return r.id !== id; });
@@ -571,6 +606,7 @@
     html += floodCard(d);
     html += dataSection(d);
     html += '<div class="row" style="margin-top:6px"><button class="btn primary" id="pdfSave">Save PDF</button><button class="btn" id="updateCheck">Update</button></div>';
+    html += '<div style="height:10px"></div><button class="btn" id="repLog">Share the check log (for support)</button>';
     html += '<div style="height:10px"></div><button class="btn danger" id="delCheck">Delete this check</button>';
     if (saved.usage && saved.usage.input_tokens) html += '<p class="footer-note">' + esc(modelName(saved.model || '')) + ' used ' + saved.usage.input_tokens.toLocaleString('en-GB') + ' input and ' + (saved.usage.output_tokens || 0).toLocaleString('en-GB') + ' output tokens.</p>';
     html += '<p class="footer-note">A desk assessment from public data and your screenshots, written by AI. It can be wrong or incomplete. It is not a survey, a valuation, or legal or financial advice.</p>';
@@ -580,6 +616,11 @@
     var am = $('#addMore'); if (am) am.addEventListener('click', function () { openForm(saved.input, saved.id); });
     $('#updateCheck').addEventListener('click', function () { openForm(saved.input, saved.id); });
     $('#delCheck').addEventListener('click', function () { confirmDelete(saved); });
+    $('#repLog').addEventListener('click', function () {
+      var lines = (saved.log || []).slice();
+      if (saved.data && saved.data.steps) Object.keys(saved.data.steps).forEach(function (k) { if (!saved.log) lines.push('step ' + k + ' ' + saved.data.steps[k].state + ': ' + hide(saved.data.steps[k].text)); });
+      shareLog(lines, 'Check of ' + saved.address + ' (' + saved.created.slice(0, 16).replace('T', ' ') + ')');
+    });
     startFloodMap(d);
     wireAdvertCard(saved);
     $$('#repBody img.zoom').forEach(function (im) { im.addEventListener('click', function () { $('#viewer img').src = im.src; $('#viewer').classList.add('on'); $('#viewer').scrollTop = 0; }); });
@@ -587,6 +628,14 @@
   }
 
   function modelName(id) { return AI.modelName(id); }
+
+  /** Shares the check log (or copies it), to paste into a chat for support. */
+  function shareLog(lines, title) {
+    var text = (title ? title + '\n' : '') + (lines && lines.length ? lines.join('\n') : 'No log yet.');
+    if (A && A.shareText) { A.shareText('My House Check log', text); return; }
+    try { navigator.clipboard.writeText(text).then(function () { toast('Log copied.'); }, function () { toast('Could not copy the log.'); }); } catch (e) { toast('Could not copy the log.'); }
+  }
+  $('#runLog').addEventListener('click', function () { shareLog(LOG, 'Check of ' + $('#runAddr').textContent); });
 
   /* ------------------------------------------------------------------ the advert and the price */
 

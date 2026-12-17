@@ -1157,10 +1157,21 @@
     // The house: a number or a name; the street is found from the official records below
     var house = data.house = Object.assign({ number: '', name: '', street: '' }, input.house);
     var addressBook = [];
+    data.diag = [];
+    function diag(t) { data.diag.push(String(t).slice(0, 600)); }
     function learnStreet(source) {
       if (house.street) return;
       var st = pickStreet(addressBook, house);
-      if (st) { house.street = st; data.streetFrom = source; }
+      if (st) { house.street = st; data.streetFrom = source; diag('street found from ' + source + ': ' + st); }
+      else diag('street not found yet from ' + source + ' (' + addressBook.length + ' addresses)');
+    }
+    /** Addresses that contain the house number or name, to see why a match did or did not happen. */
+    function withHouse(list) {
+      var num = normText(house.number), name = normText(house.name).replace(/^THE /, '');
+      return list.filter(function (a) {
+        var t = ' ' + normText(a) + ' ';
+        return (num && new RegExp('(^|[^A-Z0-9])' + num + '($|[^A-Z0-9])').test(t)) || (name && t.indexOf(name) >= 0);
+      }).slice(0, 6);
     }
 
     if (!has.sales) data.sales = notHere('sales', 'sales');
@@ -1194,6 +1205,8 @@
       data.epc = await attempt('epc', 'EPC from the government register…', async function () {
         var e = await epcLookup(net, opts.epcKey, data.postcode, house);
         if (e.addresses) { addressBook = addressBook.concat(e.addresses); learnStreet('EPC register'); }
+        diag('EPC: ' + e.count + ' certificates in the postcode; matched: ' + (e.latest ? e.latest.address : 'none') + '; features read: ' + (e.latest && e.latest.features ? e.latest.features.length : 0) +
+          (e.latest && e.latest.certSample && !(e.latest.features || []).length ? '; certificate answer starts: ' + e.latest.certSample.slice(0, 300) : ''));
         if (e.raw) note('epc', 'fail', 'answer not understood (see What the app found)');
         else note('epc', 'ok', e.latest ? 'Rated ' + (e.latest.band || '?') + (e.latest.score != null ? ' (' + e.latest.score + ')' : '') + (e.latest.date ? ', ' + e.latest.date.slice(0, 4) : '') + (e.latest.floorArea ? ', ' + e.latest.floorArea + ' m²' : '') + (e.latest.features && e.latest.features.length ? ', ' + e.latest.features.length + ' features rated' : '') : 'No certificate matched this house (' + e.count + ' in the postcode)');
         return e;
@@ -1240,6 +1253,8 @@
       var where = { lat: lat.toFixed(6), lng: lng.toFixed(6) };
       var near = await planitSearch(net, Object.assign({ krad: '0.35', pg_sz: '100', compress: '1' }, where), 6, pause);
       var g = groupPlanning(near.apps, house, data.postcode);
+      diag('PlanIt: ' + near.apps.length + ' applications within 350 m; matched to the house: ' + g.house.length + '; addresses with the house number/name: ' +
+        (withHouse(near.apps.map(function (a) { return a.address + ' [' + (a.postcode || 'no postcode') + ']'; })).join(' | ') || 'none'));
       // this house: its whole history; the rest of the postcode: the last 5 years
       var since = iso(yearsAgo(5, now));
       g.postcodeAll = g.postcode.length;

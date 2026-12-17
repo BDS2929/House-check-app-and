@@ -605,7 +605,7 @@
     try { msg = (JSON.parse(body).error || {}).message || ''; } catch (x) { msg = String(body || ''); }
     if (status === 404 || /no longer available|not found/i.test(msg)) return 'model not available to this key';
     if (status === 429 && /limit: ?0|free_tier|FreeTier|grounding|search/i.test(msg)) return 'Google Search not included in the free tier for this model';
-    if (status === 429) return 'free daily or per-minute limit reached';
+    if (status === 429) return 'refused with 429 (' + (msg ? msg.replace(/\s+/g, ' ').slice(0, 140) : 'no message') + ')';
     if (status === 400 && /search|grounding|tool/i.test(msg)) return 'Google Search not allowed on this model';
     return 'error ' + status + (msg ? ': ' + msg.slice(0, 90) : '');
   }
