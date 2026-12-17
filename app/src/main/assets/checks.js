@@ -643,6 +643,81 @@
 
   /* ------------------------------------------------------------------ 6. historic landfill (Environment Agency) */
 
+  /* ------------------------------------------------------------------ ground hazards and past flooding (public BGS, Coal Authority and Environment Agency data) */
+
+  /** Features of a public map layer at the house (ArcGIS query by point). */
+  async function atPoint(net, layerUrl, lat, lng, what) {
+    var url = layerUrl + '/query?geometry=' + lng.toFixed(6) + ',' + lat.toFixed(6) + '&geometryType=esriGeometryPoint&inSR=4326&spatialRel=esriSpatialRelIntersects&outFields=*&returnGeometry=false&f=json';
+    var j = parseJson(await net({ url: url, timeout: 40 }), what);
+    if (j.error) throw new Error(what + ': ' + (j.error.message || 'error'));
+    return (j.features || []).map(function (f) { return f.attributes || {}; });
+  }
+  var RADON = {
+    1: ['Less than 1%', 'Low: no action needed'], 2: ['1 to 3%', 'Radon Affected Area: a test is worth doing'], 3: ['3 to 5%', 'Radon Affected Area: test the house'],
+    4: ['5 to 10%', 'Radon Affected Area: test the house; protection may be needed'], 5: ['10 to 30%', 'High: test the house; protection is often needed'], 6: ['More than 30%', 'Very high: test the house; protection is likely to be needed']
+  };
+  /** Radon: the 1 km square's class (1 to 6) from the UKHSA-BGS Indicative Atlas. */
+  async function radonAt(net, lat, lng) {
+    var f = await atPoint(net, 'https://map.bgs.ac.uk/arcgis/rest/services/GeoIndex_Onshore/radon/MapServer/0', lat, lng, 'Radon map');
+    var c = f.reduce(function (m, x) { return Math.max(m, parseInt(x.CLASS_MAX || x.class_max || x.CLASS || 0, 10) || 0); }, 0);
+    if (!c || !RADON[c]) return null;
+    return { band: c, of: 6, homes: RADON[c][0], meaning: RADON[c][1], affected: c >= 2, square: (f[0] && (f[0].TILE || f[0].tile)) || '' };
+  }
+  /** Clay shrink-swell subsidence in the 2030s (BGS GeoClimate UKCP18 open, 2 km grid). */
+  async function clayAt(net, lat, lng) {
+    var f = await atPoint(net, 'https://map.bgs.ac.uk/arcgis/rest/services/GeoIndex_Onshore/geoclimate_basic/MapServer/3', lat, lng, 'Clay subsidence map');
+    var c = f[0] ? String(f[0].CLASS || f[0].class || '').trim() : '';
+    if (!c) return null;
+    var MEANING = { Improbable: 'Clay shrink-swell subsidence is improbable', Possible: 'Subsidence from clay shrinking and swelling is possible: look for cracks, and trees close to the house', Probable: 'Subsidence from clay shrinking and swelling is probable: ask the surveyor to look closely; insurance may cost more' };
+    return { class: c, period: '2030s', meaning: MEANING[c] || String(f[0].LEGEND || f[0].legend || '') };
+  }
+  /** Coal mining: inside the Coal Mining Reporting Area, and in a Development High Risk Area. */
+  async function coalAt(net, lat, lng) {
+    var base = 'https://map.bgs.ac.uk/arcgis/rest/services/CoalAuthority/coalauthority_planning_policy_constraints/MapServer/';
+    var rp = await atPoint(net, base + '3', lat, lng, 'Coal mining map'), high = [];
+    if (rp.length) { try { high = await atPoint(net, base + '0', lat, lng, 'Coal mining map'); } catch (e) { high = []; } }
+    return {
+      reporting: rp.length > 0, highRisk: high.length > 0, coalfield: rp[0] ? String(rp[0].NAME || rp[0].name || '') : '',
+      meaning: !rp.length ? 'Outside the coal mining reporting area: no coal mining report is needed' : high.length ? 'In a coal mining Development High Risk Area: past mining near the surface. Get a coal mining report; the surveyor and lender will ask for it' : 'In the coal mining reporting area: your solicitor should order a coal mining report'
+    };
+  }
+  /** Point in a GeoJSON polygon, and the distance (m) to its nearest edge. */
+  function ringsOf(g) { return !g ? [] : g.type === 'Polygon' ? g.coordinates : g.type === 'MultiPolygon' ? [].concat.apply([], g.coordinates) : []; }
+  function insideRing(ring, x, y) {
+    var inside = false;
+    for (var i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+      var xi = ring[i][0], yi = ring[i][1], xj = ring[j][0], yj = ring[j][1];
+      if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) inside = !inside;
+    }
+    return inside;
+  }
+  function distanceToRings(rings, lat, lng) {
+    var kx = 111320 * Math.cos(lat * Math.PI / 180), ky = 110540, best = Infinity;
+    rings.forEach(function (ring) {
+      for (var i = 1; i < ring.length; i++) {
+        var ax = (ring[i - 1][0] - lng) * kx, ay = (ring[i - 1][1] - lat) * ky, bx = (ring[i][0] - lng) * kx, by = (ring[i][1] - lat) * ky;
+        var dx = bx - ax, dy = by - ay, t = dx || dy ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / (dx * dx + dy * dy))) : 0;
+        best = Math.min(best, Math.hypot(ax + t * dx, ay + t * dy));
+      }
+    });
+    return best;
+  }
+  /** Past flooding: the Environment Agency's Recorded Flood Outlines within 250 m (England). */
+  async function pastFloods(net, lat, lng) {
+    var dLat = 250 / 110540, dLng = 250 / (111320 * Math.cos(lat * Math.PI / 180));
+    var url = 'https://environment.data.gov.uk/spatialdata/recorded-flood-outlines/ogc/features/v1/collections/Recorded_Flood_Outlines/items?f=application/geo%2Bjson&limit=100&bbox=' +
+      [lng - dLng, lat - dLat, lng + dLng, lat + dLat].map(function (v) { return v.toFixed(6); }).join(',');
+    var j = parseJson(await net({ url: url, timeout: 60 }), 'Recorded flood outlines');
+    function prop(p, names) { var k = Object.keys(p || {}); for (var i = 0; i < names.length; i++) for (var n = 0; n < k.length; n++) if (k[n].toLowerCase() === names[i]) return p[k[n]]; return ''; }
+    var floods = (j.features || []).map(function (f) {
+      var rings = ringsOf(f.geometry), at = rings.some(function (r) { return insideRing(r, lng, lat); });
+      var d = at ? 0 : distanceToRings(rings, lat, lng), p = f.properties || {};
+      return { name: String(prop(p, ['name', 'rec_out_name', 'event_name']) || '').trim(), start: String(prop(p, ['start_date', 'startdate', 'date']) || '').slice(0, 10), end: String(prop(p, ['end_date', 'enddate']) || '').slice(0, 10),
+        source: String(prop(p, ['flood_src', 'flood_source', 'source']) || ''), cause: String(prop(p, ['flood_caus', 'flood_cause', 'cause']) || ''), at: at, distanceM: isFinite(d) ? Math.round(d) : null };
+    }).filter(function (x) { return x.distanceM == null || x.distanceM <= 250; }).sort(function (a, b) { return (a.distanceM || 0) - (b.distanceM || 0) || b.start.localeCompare(a.start); });
+    return { within: 250, count: floods.length, atHouse: floods.some(function (x) { return x.at; }), nearestM: floods.length ? floods[0].distanceM : null, floods: floods.slice(0, 20) };
+  }
+
   async function landfill(net, lat, lng) {
     var box = boxAround(lat, lng, 1000);
     var url = 'https://environment.data.gov.uk/spatialdata/historic-landfill/ogc/features/v1/collections/Historic_Landfill_Sites/items?f=' + enc('application/json') +
@@ -1276,6 +1351,7 @@
       designations: ['Listed buildings and conservation areas in Northern Ireland: Department for Communities.', 'https://www.communities-ni.gov.uk/services/buildings-database'],
       flood: ['Flood maps for Northern Ireland are not open data. Check Flood Maps NI (Department for Infrastructure).', 'https://www.infrastructure-ni.gov.uk/topics/rivers-and-flooding/flood-maps-ni'],
       landfill: ['Historic landfill in Northern Ireland: ask the council or DAERA.', 'https://www.daera-ni.gov.uk/topics/waste'],
+      hazards: ['Radon, ground and mining in Northern Ireland: the UKHSA radon map and the Geological Survey of Northern Ireland.', 'https://www.ukradon.org/information/ukmaps'],
       warnings: ['Flood warnings in Northern Ireland: Department for Infrastructure.', 'https://www.nidirect.gov.uk/articles/flooding'],
       counciltax: ['Northern Ireland has domestic rates instead of council tax. The official valuation search gives each house\'s capital value and an estimate of its yearly rates bill.', 'https://valuationservices.finance-ni.gov.uk/Property/Search']
     }
@@ -1391,7 +1467,10 @@
         if (e.addresses) { addressBook = addressBook.concat(e.addresses); learnStreet('EPC register'); }
         diag('EPC: ' + e.count + ' certificates in the postcode; matched: ' + (e.latest ? e.latest.address : 'none') + '; features read: ' + (e.latest && e.latest.features ? e.latest.features.length : 0) + '; insulation parts: ' + (e.latest && e.latest.insulation ? e.latest.insulation.length : 0) + '; improvements: ' + (e.latest && e.latest.recommendations ? e.latest.recommendations.length : 0) +
           (e.latest && e.latest.certSample && !(e.latest.features || []).length ? '; certificate answer starts: ' + e.latest.certSample.slice(0, 300) : ''));
-        if (e.raw) note('epc', 'fail', 'answer not understood (see What the app found)');
+        // the official register: the certificate itself, or the postcode's list when its number is unknown
+        e.registerUrl = 'https://find-energy-certificate.service.gov.uk/find-a-certificate/search-by-postcode?postcode=' + enc(data.postcode);
+        if (e.latest) e.latest.registerUrl = e.latest.url || e.registerUrl;
+        if (e.raw) note('epc', 'fail', 'answer not understood');
         else note('epc', 'ok', e.latest ? 'Rated ' + (e.latest.band || '?') + (e.latest.score != null ? ' (' + e.latest.score + ')' : '') + (e.latest.date ? ', ' + e.latest.date.slice(0, 4) : '') + (e.latest.floorArea ? ', ' + e.latest.floorArea + ' m²' : '') + (e.latest.features && e.latest.features.length ? ', ' + e.latest.features.length + ' parts rated' : '') + (e.latest.insulation && e.latest.insulation.length ? ', insulation read' : '') + (e.latest.recommendations ? ', ' + e.latest.recommendations.length + ' improvement' + (e.latest.recommendations.length === 1 ? '' : 's') + ' recommended' : '') : 'No certificate matched this house (' + e.count + ' in the postcode)');
         return e;
       });
@@ -1497,6 +1576,20 @@
       return l;
     });
 
+    // ground hazards (Great Britain) and past flooding (England)
+    if (nation === 'Northern Ireland') data.hazards = notHere('hazards', 'hazards');
+    else data.hazards = await attempt('hazards', 'Radon, clay subsidence, coal mining and past floods…', async function () {
+      var hz = { errors: [] };
+      async function one(key, fn) { try { hz[key] = await fn(net, lat, lng); } catch (e) { hz[key] = null; hz.errors.push(key + ': ' + (e.message || e)); } }
+      await one('radon', radonAt); await one('clay', clayAt); await one('coal', coalAt);
+      if (nation === 'England') await one('pastFlood', pastFloods);
+      else hz.pastFloodNote = nation === 'Wales' ? 'Recorded flood extents in Wales: Natural Resources Wales flood maps.' : 'Past flooding in Scotland: SEPA flood maps.';
+      if (!hz.radon && !hz.clay && !hz.coal && !hz.pastFlood) throw new Error(hz.errors.join('; ') || 'no answer');
+      if (hz.errors.length) diag('Ground hazards: ' + hz.errors.join('; '));
+      note('hazards', 'ok', [hz.radon ? 'radon band ' + hz.radon.band + ' of 6' : '', hz.clay ? 'clay ' + hz.clay.class.toLowerCase() : '', hz.coal ? (hz.coal.reporting ? 'coal mining area' : 'outside the coalfield') : '', hz.pastFlood ? (hz.pastFlood.count ? hz.pastFlood.count + ' past flood' + (hz.pastFlood.count > 1 ? 's' : '') + ' within 250 m' : 'no recorded floods within 250 m') : ''].filter(Boolean).join(', '));
+      return hz;
+    });
+
     if (!has.crime) data.crime = notHere('crime', 'crime');
     else data.crime = await attempt('crime', 'Crime in the last 12 months…', async function () {
       var c = await crime(net, lat, lng, pause);
@@ -1534,7 +1627,7 @@
     links: links, runAll: runAll, lookupPostcode: lookupPostcode, UA_NOTE: UA_NOTE, titleCase: titleCase, isMajor: isMajor,
     epcRecords: epcRecords, cleanEpc: cleanEpc, epcLookup: epcLookup, bandOf: bandOf, epcBreakdown: epcBreakdown, ratingWord: ratingWord,
     googleSearch: googleSearch, registerOf: registerOf,
-    parseHouse: parseHouse, pdSignals: pdSignals, streetFrom: streetFrom, pickStreet: pickStreet, broadbandSummary: broadbandSummary, mobileSummary: mobileSummary,
+    parseHouse: parseHouse, pdSignals: pdSignals, radonAt: radonAt, clayAt: clayAt, coalAt: coalAt, pastFloods: pastFloods, streetFrom: streetFrom, pickStreet: pickStreet, broadbandSummary: broadbandSummary, mobileSummary: mobileSummary,
     polygonAround: polygonAround, crime: crime, schools: schools, schoolCells: schoolCells, insuranceFactors: insuranceFactors, INSURANCE_AVERAGE: INSURANCE_AVERAGE,
     NATIONS: NATIONS, ELSEWHERE: ELSEWHERE, nationOf: nationOf, floodSources: floodSources, NRW: NRW, SEPA: SEPA, mapUrl: mapUrl, landfillWales: landfillWales, floodSource: floodSource,
     merc: merc, tileBox: tileBox, staticBox: staticBox, unmerc: unmerc, wmsBox: wmsBox, legendUrl: legendUrl

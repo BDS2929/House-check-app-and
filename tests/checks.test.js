@@ -980,3 +980,31 @@ test('permitted development: conditions in the house\'s, the estate\'s and neigh
   assert.equal(by('Article 4').certainty, 'Confirmed');
   assert.deepEqual(C.pdSignals({}), []);
 });
+
+test('radon, clay subsidence, coal mining and past floods from public maps', async () => {
+  const seen = [];
+  const net = async (spec) => {
+    seen.push(spec.url);
+    if (/radon\/MapServer\/0\/query/.test(spec.url)) return ok({ features: [{ attributes: { TILE: 'SP4815', CLASS_MAX: 4 } }] });
+    if (/geoclimate_basic\/MapServer\/3\/query/.test(spec.url)) return ok({ features: [{ attributes: { CLASS: 'Possible' } }] });
+    if (/planning_policy_constraints\/MapServer\/3\/query/.test(spec.url)) return ok({ features: [{ attributes: { NAME: 'Northfield Coalfield' } }] });
+    if (/planning_policy_constraints\/MapServer\/0\/query/.test(spec.url)) return ok({ features: [] });
+    if (/recorded-flood-outlines/.test(spec.url)) return ok({ type: 'FeatureCollection', features: [
+      { properties: { name: 'Mid Brook 2007', start_date: '2007-07-20', end_date: '2007-07-25', flood_src: 'main river', flood_caus: 'channel capacity exceeded' },
+        geometry: { type: 'Polygon', coordinates: [[[-1.3060, 51.8560], [-1.3050, 51.8560], [-1.3050, 51.8570], [-1.3060, 51.8570], [-1.3060, 51.8560]]] } },
+      { properties: { name: 'At the house', start_date: '1947-03-15' }, geometry: { type: 'Polygon', coordinates: [[[-1.3075, 51.8558], [-1.3068, 51.8558], [-1.3068, 51.8568], [-1.3075, 51.8568], [-1.3075, 51.8558]]] } }] });
+    return { status: 404, body: '' };
+  };
+  const lat = 51.8563, lng = -1.3071;
+  const r = await C.radonAt(net, lat, lng);
+  assert.equal(r.band, 4); assert.equal(r.affected, true); assert.match(r.meaning, /test the house/);
+  assert.equal((await C.clayAt(net, lat, lng)).class, 'Possible');
+  const coal = await C.coalAt(net, lat, lng);
+  assert.equal(coal.reporting, true); assert.equal(coal.highRisk, false); assert.match(coal.meaning, /coal mining report/);
+  const pf = await C.pastFloods(net, lat, lng);
+  assert.equal(pf.count, 2); assert.equal(pf.atHouse, true); assert.equal(pf.floods[0].name, 'At the house');
+  assert.ok(pf.floods[1].distanceM > 50 && pf.floods[1].distanceM < 150, String(pf.floods[1].distanceM));
+  assert.match(seen.find((u) => /recorded-flood/.test(u)), /bbox=-1\.31\d+,51\.85\d+,-1\.30\d+,51\.85\d+/);
+  const pdf = Buffer.from(P.housePdf(null, { address: '4 Orchard Way', date: '17 Dec 2026' }, { checkedAt: '2026-12-17', steps: {}, flood: { rivers: { source: 'Rivers and the sea', band: 'Very low' }, surface: null, areas: [] }, landfill: [], hazards: { radon: r, clay: { class: 'Possible', meaning: 'm' }, coal: coal, pastFlood: pf, errors: [] } }), 'base64').toString('latin1');
+  for (const t of ['(Band 4 of 6)', '(Possible)', '(Coal mining area)', '(PAST FLOODING WITHIN 250 M)', '(At the house)', '(Radon 4/6, Clay possible)']) assert.ok(pdf.includes(t), t);
+});

@@ -372,7 +372,7 @@
   var STEP_LABELS = {
     postcode: 'Postcode', sales: 'Sale history', epc: 'Energy certificate (EPC)', broadband: 'Broadband', mobile: '4G and 5G',
     advert: 'The advert', agent: 'The estate agent\'s advert (photos, floor plan)', planning: 'Planning applications', designations: 'Designations',
-    flood: 'Flood risk', landfill: 'Historic landfill', crime: 'Crime', schools: 'Schools', counciltax: 'Council tax', ai: 'Writing the report'
+    flood: 'Flood risk', landfill: 'Historic landfill', hazards: 'Radon, subsidence, mining, past floods', crime: 'Crime', schools: 'Schools', counciltax: 'Council tax', ai: 'Writing the report'
   };
 
   function setStep(id, state, text) {
@@ -431,7 +431,7 @@
     var data = null, result = null, aiError = '';
     // Progress: the data checks take the first 38% (40% before the AI), the AI the rest
     var dataEnd = key ? 38 : 100, pct = 0, lastSent = -1, lastTime = 0, label = 'Starting…';
-    var WEIGHT = { postcode: 2, sales: 7, epc: 10, broadband: 11, mobile: 12, advert: 16, planning: 23, designations: 26, flood: 31, landfill: 32, crime: 35, schools: 37, counciltax: 38 };
+    var WEIGHT = { postcode: 2, sales: 7, epc: 10, broadband: 11, mobile: 12, advert: 16, planning: 23, designations: 26, flood: 31, landfill: 32, hazards: 33, crime: 35, schools: 37, counciltax: 38 };
     function setPct(n, text) {
       pct = Math.max(pct, Math.min(100, Math.round(n)));
       if (text) label = text;
@@ -992,6 +992,7 @@
       }
       if (d.flood.areas.length) h += '<p class="small" style="margin:8px 0 0">Flood warning or alert areas within 1.5 km: ' + esc(d.flood.areas.map(function (a) { return a.name; }).join('; ')) + '</p>';
     }
+    if (d.hazards) h += hazardsHtml(d.hazards);
     if (d.landfill) {
       h += '<h3>Historic landfill within 1 km</h3>' + (d.landfill.length ? '<ul class="find">' + list(d.landfill.slice(0, 10), function (l) { return '<li>' + esc(l.name) + (l.distanceM != null ? ' <span class="src">' + l.distanceM + ' m</span>' : '') + '</li>'; }) + '</ul>' : '<p class="small muted">None found.</p>');
     }
@@ -1042,7 +1043,8 @@
       }).join('') + '</table>';
     } else if (c.features && c.features.length) h += '<p class="small muted">The certificate lists no recommended improvements.</p>';
     if (!(c.features && c.features.length) && c.certSample) h += '<p class="small muted">The breakdown could not be read from the certificate. Copy the check log (below) and send it.</p>';
-    if (c.url) h += '<p class="small" style="margin:6px 0 0"><a href="' + esc(c.url) + '">Open the certificate</a>' + (e.house.length > 1 ? ' · ' + e.house.length + ' certificates for this house' : '') + '</p>';
+    var reg = c.url || c.registerUrl || e.registerUrl;
+    if (reg) h += '<p class="small" style="margin:6px 0 0"><a href="' + esc(reg) + '">' + (c.url ? 'Open the certificate on the government register' + (c.certificate ? ' (' + esc(c.certificate) + ')' : '') : 'Find the certificate on the government register') + '</a>' + (e.house.length > 1 ? ' · ' + e.house.length + ' certificates for this house' : '') + '</p>';
     return h;
   }
 
@@ -1085,6 +1087,19 @@
     Scotland: 'Public schools data',
     'Northern Ireland': 'Public schools data (the open list dates from 2016: check Schools Plus for changes)'
   };
+
+  /** Radon, clay subsidence, coal mining and floods recorded nearby. */
+  function hazardsHtml(hz) {
+    var row = function (what, value, cls, detail) { return '<tr><td>' + what + '</td><td><b class="' + cls + '">' + esc(value) + '</b>' + (detail ? '<div class="src">' + esc(detail) + '</div>' : '') + '</td></tr>'; };
+    var h = '<h3>Ground and past floods</h3><table class="t">';
+    var pf = hz.pastFlood;
+    if (pf) h += row('Past flooding within 250 m', pf.count ? (pf.atHouse ? 'Recorded at the house' : pf.count + ' recorded, nearest ' + pf.nearestM + ' m') : 'None recorded', pf.atHouse ? 'hz-bad' : pf.count ? 'hz-warn' : 'hz-good', pf.floods.slice(0, 4).map(function (f) { return [f.name, f.start && f.start.slice(0, 4), f.source].filter(Boolean).join(', '); }).join('; '));
+    else if (hz.pastFloodNote) h += row('Past flooding', 'Not open data', '', hz.pastFloodNote);
+    if (hz.radon) h += row('Radon (1 km square)', 'Band ' + hz.radon.band + ' of 6', hz.radon.band >= 4 ? 'hz-bad' : hz.radon.band >= 2 ? 'hz-warn' : 'hz-good', hz.radon.homes + ' of homes above the action level. ' + hz.radon.meaning);
+    if (hz.clay) h += row('Clay subsidence, 2030s', hz.clay.class, hz.clay.class === 'Probable' ? 'hz-bad' : hz.clay.class === 'Possible' ? 'hz-warn' : 'hz-good', hz.clay.meaning);
+    if (hz.coal) h += row('Coal mining', hz.coal.highRisk ? 'High risk area' : hz.coal.reporting ? 'Coal mining area' : 'Outside the coalfield', hz.coal.highRisk ? 'hz-bad' : hz.coal.reporting ? 'hz-warn' : 'hz-good', hz.coal.meaning);
+    return h + '</table><p class="src">Public data: Environment Agency, British Geological Survey, UK Health Security Agency, Coal Authority.</p>';
+  }
 
   /** The crime figures and every crime recorded near the house. */
   function crimeHtml(cr) {

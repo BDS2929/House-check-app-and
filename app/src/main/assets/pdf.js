@@ -415,7 +415,7 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
     this.y += 6;
   };
 
-  var STEP = { postcode: 'Postcode', sales: 'Sale history', advert: 'Advert search', agent: 'Estate agent\'s page', broadband: 'Broadband', mobile: 'Mobile coverage', crime: 'Crime', schools: 'Schools', epc: 'EPC', planning: 'Planning applications', designations: 'Designations', flood: 'Flood risk', landfill: 'Historic landfill' };
+  var STEP = { postcode: 'Postcode', sales: 'Sale history', advert: 'Advert search', agent: 'Estate agent\'s page', broadband: 'Broadband', mobile: 'Mobile coverage', crime: 'Crime', schools: 'Schools', epc: 'EPC', planning: 'Planning applications', designations: 'Designations', flood: 'Flood risk', landfill: 'Historic landfill', hazards: 'Radon, subsidence, mining and past floods' };
   var EPC_COL = { A: '#008054', B: '#19B459', C: '#8DCE46', D: '#FFD500', E: '#FCAA65', F: '#EF8023', G: '#E9153B' };
 
   /* An EPC rating chart like the certificate's: bands A to G, with the current and potential ratings. */
@@ -471,7 +471,8 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
     var rows = [['Certificate date', c.date && day(c.date)], ['Total floor area', c.floorArea && c.floorArea + ' m²'], ['Property', [c.builtForm, c.propertyType].filter(Boolean).join(' ')], ['Built', c.ageBand], ['Main fuel', c.fuelName || c.fuel]];
     if (!(c.features && c.features.length)) rows = rows.concat([['Walls', c.walls], ['Roof', c.roof], ['Floor', c.floor], ['Windows', c.windows], ['Heating', c.heating], ['Hot water', c.hotWater]]);
     rows = rows.filter(function (r) { return r[1]; }).map(function (r) { return [{ text: r[0], color: GREY }, r[1]]; });
-    if (c.url) rows.push([{ text: 'Certificate', color: GREY }, { text: c.certificate + ' (open the certificate)', link: c.url, color: BLUE }]);
+    if (c.url) rows.push([{ text: 'Certificate', color: GREY }, { text: c.certificate + ' (open it on the government register)', link: c.url, color: BLUE }]);
+    else if (c.registerUrl) rows.push([{ text: 'Certificate', color: GREY }, { text: 'Find it on the government register', link: c.registerUrl, color: BLUE }]);
     if (rows.length) { this.sub('The certificate'); this.table([{ title: 'Item', w: 0.3 }, { title: 'Detail', w: 0.7 }], rows); }
   };
 
@@ -666,6 +667,24 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
       else d.para('None found.', { color: GREY, size: 9 });
     }
   }
+  /** Radon, clay subsidence and coal mining (ground); floods recorded within 250 m (flood). */
+  function hazardRows(hz) {
+    var rows = [];
+    if (hz.radon) rows.push([{ text: 'Radon (1 km square)', color: GREY }, { text: 'Band ' + hz.radon.band + ' of 6', bold: true, color: hz.radon.band >= 4 ? BAD : hz.radon.band >= 2 ? WARN : GOOD }, hz.radon.homes + ' of homes above the action level. ' + hz.radon.meaning + '.']);
+    if (hz.clay) rows.push([{ text: 'Clay subsidence, 2030s', color: GREY }, { text: hz.clay.class, bold: true, color: hz.clay.class === 'Probable' ? BAD : hz.clay.class === 'Possible' ? WARN : GOOD }, hz.clay.meaning + '.']);
+    if (hz.coal) rows.push([{ text: 'Coal mining', color: GREY }, { text: hz.coal.highRisk ? 'High risk area' : hz.coal.reporting ? 'Coal mining area' : 'Outside the coalfield', bold: true, color: hz.coal.highRisk ? BAD : hz.coal.reporting ? WARN : GOOD }, hz.coal.meaning + '.']);
+    return rows;
+  }
+  function pastFloodData(d, hz) {
+    var pf = hz && hz.pastFlood;
+    if (!pf) { if (hz && hz.pastFloodNote) d.para('Past flooding: not open data here. ' + hz.pastFloodNote, { size: 8.5, color: GREY }); return; }
+    d.sub('Past flooding within 250 m');
+    if (!pf.count) { d.para('No flood recorded within 250 m in the Environment Agency\'s records.', { size: 9 }); return; }
+    d.para(pf.atHouse ? 'A recorded flood covers the house itself.' : pf.count + ' recorded flood' + (pf.count > 1 ? 's' : '') + ' within 250 m; the nearest ' + pf.nearestM + ' m away.', { size: 9.5, color: pf.atHouse ? BAD : INK });
+    d.table([{ title: 'Flood', w: 0.34 }, { title: 'Date', w: 0.18 }, { title: 'Source and cause', w: 0.33 }, { title: 'Distance', w: 0.15, align: 'right' }],
+      pf.floods.map(function (f) { return [f.name || 'Recorded flood', f.start ? f.start + (f.end && f.end !== f.start ? ' to ' + f.end : '') : '', [f.source, f.cause].filter(Boolean).join('; '), f.at ? 'At the house' : f.distanceM + ' m']; }));
+  }
+
   function schoolsData(d, data) {
     var sc = data.schools;
     if (sc && (sc.primary.length || sc.secondary.length)) {
@@ -775,7 +794,7 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
     var WORST = { 'Concern': 3, 'Watch': 2, 'Good': 1, 'Not checked': 0 };
     function ratingOf(t) { var a = aiFor(t); if (!a.length) return null; return a.slice().sort(function (x, y) { return (WORST[y.rating] || 0) - (WORST[x.rating] || 0); })[0].rating; }
     function firstSentence(x) { var m = /^(.{20,140}?[.!?])\s/.exec(String(x || '') + ' '); return m ? m[1] : cap(String(x || ''), 140); }
-    var cr = data && data.crime, sc = data && data.schools, bb = data && data.broadband, rl = restrictionsList(r, data);
+    var hz = data && data.hazards, cr = data && data.crime, sc = data && data.schools, bb = data && data.broadband, rl = restrictionsList(r, data);
     var ctl = data && data.location ? Checks.councilTaxLines(Checks.councilTaxView(data, meta.input || {})) : null, epcL = data && data.epc && data.epc.latest;
     var TOPICS = [
       { id: 'price', title: 'Price and sales', ai: ['Listing and sale history', 'Market evidence'], tile: tileOf('Last sold'),
@@ -794,8 +813,11 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
       { id: 'restrictions', title: 'Restrictions on changes', ai: ['Restrictions on changes', 'Designations'],
         tile: { value: rl.length ? rl.length + ' to know about' : 'None found', sub: rl.length ? cap(rl.map(function (x) { return x.restriction; }).slice(0, 2).join('; '), 110) : 'Ask your solicitor about the title and conditions', color: rl.some(function (x) { return x.certainty === 'Confirmed'; }) ? BAD : rl.length ? WARN : GOOD },
         data: function () { restrictionsData(d, r, data); } },
-      { id: 'flood', title: 'Flood risk', ai: ['Flood risk'], tile: tileOf('Flood risk'), data: function () { if (data && data.flood) floodData(d, data, pics); } },
-      { id: 'ground', title: 'Ground and environment', ai: ['Ground and environment'], tile: tileOf('Historic landfill'), data: function () { if (data && data.landfill) groundData(d, data); } },
+      { id: 'flood', title: 'Flood risk', ai: ['Flood risk'], tile: (function (t) { var pf = hz && hz.pastFlood; if (t && pf) { t = Object.assign({}, t); t.sub = (pf.count ? (pf.atHouse ? 'Past flood at the house' : pf.count + ' past flood' + (pf.count > 1 ? 's' : '') + ' within 250 m') : 'No past floods within 250 m') + ' · ' + t.sub; if (pf.count && t.color === GOOD) t.color = WARN; } return t; })(tileOf('Flood risk')),
+        data: function () { if (data && data.flood) floodData(d, data, pics); pastFloodData(d, hz); } },
+      { id: 'ground', title: 'Ground and environment', ai: ['Ground and environment'],
+        tile: hz && (hz.radon || hz.clay || hz.coal) ? { value: [hz.radon ? 'Radon ' + hz.radon.band + '/6' : '', hz.clay ? 'Clay ' + hz.clay.class.toLowerCase() : ''].filter(Boolean).join(', '), sub: [hz.coal ? (hz.coal.reporting ? 'coal mining area' : 'outside the coalfield') : '', data.landfill ? (data.landfill.length ? data.landfill.length + ' landfill site' + (data.landfill.length > 1 ? 's' : '') + ' within 1 km' : 'no landfill within 1 km') : ''].filter(Boolean).join(' · '), color: (hz.radon && hz.radon.band >= 4) || (hz.clay && hz.clay.class === 'Probable') || (hz.coal && hz.coal.highRisk) ? BAD : (hz.radon && hz.radon.band >= 2) || (hz.clay && hz.clay.class === 'Possible') || (hz.coal && hz.coal.reporting) || (data.landfill && data.landfill.length) ? WARN : GOOD } : tileOf('Historic landfill'),
+        data: function () { var rows = hz ? hazardRows(hz) : []; if (rows.length) { d.sub('Radon, subsidence and mining'); d.table([{ title: 'Check', w: 0.25 }, { title: 'Result', w: 0.22 }, { title: 'What it means', w: 0.53 }], rows); } if (data && data.landfill) groundData(d, data); } },
       { id: 'crime', title: 'Crime', ai: ['Crime'], tile: cr ? { value: cr.total + ' in ' + cr.months + ' months', sub: 'Within ' + cr.radiusM + ' m · burglary ' + cr.burglary + ', vehicle ' + cr.vehicle, color: BLUE } : null,
         data: function () { if (cr) crimePdf(d, cr); } },
       { id: 'schools', title: 'Schools', ai: ['Schools'], tile: sc && (sc.primary[0] || sc.secondary[0]) ? (function (o) { return { value: o.ofsted ? cap(o.ofsted, 24) : (o.distanceM >= 1000 ? (o.distanceM / 1000).toFixed(1) + ' km' : o.distanceM + ' m'), sub: 'Nearest: ' + cap(o.name, 60) + ' (' + (o.distanceM >= 1000 ? (o.distanceM / 1000).toFixed(1) + ' km' : o.distanceM + ' m') + ')', color: BLUE }; })(sc.primary[0] || sc.secondary[0]) : null,
