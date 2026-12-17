@@ -63,7 +63,11 @@ def num(v):
         return None
 
 
-OFSTED_PAGE = 'https://www.gov.uk/api/content/government/statistical-data-sets/monthly-management-information-ofsteds-school-inspections-outcomes'
+OFSTED_PAGES = [
+    'https://www.gov.uk/api/content/government/statistics/monthly-management-information-ofsteds-school-inspections-outcomes',
+    'https://www.gov.uk/api/content/government/statistical-data-sets/monthly-management-information-ofsteds-school-inspections-outcomes',
+]
+REPORT_CARD = ('inclusion', 'curriculum', 'achievement', 'attendance', 'behaviour', 'personal development', 'leadership', 'early years', 'sixth form', 'safeguarding')
 GRADES = {'1': 'Outstanding', '2': 'Good', '3': 'Requires improvement', '4': 'Inadequate'}
 
 
@@ -75,11 +79,6 @@ def get(url, timeout=180):
 
 def ofsted_grades():
     """URN -> (grade text, date), from Ofsted's monthly management information (latest inspections)."""
-    try:
-        page = json.loads(get(OFSTED_PAGE))
-    except Exception as e:  # noqa: BLE001
-        print('Ofsted page not available:', e)
-        return {}
     links = []
     def walk(o):
         if isinstance(o, dict):
@@ -90,11 +89,25 @@ def ofsted_grades():
         elif isinstance(o, list):
             for x in o:
                 walk(x)
-    walk(page)
+    for page_url in OFSTED_PAGES:
+        try:
+            walk(json.loads(get(page_url)))
+        except Exception as e:  # noqa: BLE001
+            print('Ofsted page not available:', page_url, e)
     print('Ofsted files:', [t for t, _ in links][:12])
+    def when(l):  # the "as at" date in the title, newest first
+        m = __import__('re').search(r'(\d{1,2}) (\w+) (\d{4})', l[0] + ' ' + l[1].replace('_', ' '))
+        if not m:
+            return ''
+        for fmt in ('%d %B %Y', '%d %b %Y'):
+            try:
+                return datetime.datetime.strptime(' '.join(m.groups()), fmt).date().isoformat()
+            except ValueError:
+                pass
+        return ''
     pick = [l for l in links if l[1].lower().endswith('.csv') and 'latest' in (l[0] + l[1]).lower() and 'state' in (l[0] + l[1]).lower() and 'independent' not in (l[0] + l[1]).lower()]
-    if not pick:
-        pick = [l for l in links if l[1].lower().endswith('.csv')]
+    pick.sort(key=when, reverse=True)
+    print('Ofsted latest-inspection files:', [(when(l), l[0]) for l in pick[:3]])
     if not pick:
         print('no Ofsted CSV found')
         return {}
@@ -107,7 +120,9 @@ def ofsted_grades():
         print('Ofsted CSV not available:', url, e)
         return {}
     text = raw.decode('utf-8-sig', errors='replace') if raw[:3] == b'\xef\xbb\xbf' else raw.decode('cp1252', errors='replace')
-    reader = csv.DictReader(io.StringIO(text))
+    lines = text.splitlines()
+    start = next((i for i, l in enumerate(lines[:30]) if 'urn' in l.lower().split(',')[0].lower() or ',urn,' in (',' + l.lower() + ',') or l.lower().startswith('"urn')), 0)
+    reader = csv.DictReader(io.StringIO('\n'.join(lines[start:])))
     heads = reader.fieldnames or []
     print('Ofsted CSV:', url)
     print('Ofsted columns:', [h for h in heads][:60])
@@ -120,20 +135,22 @@ def ofsted_grades():
     urn_c = col('urn')
     overall_c = col('overall effectiveness') or col('overall', 'effectiveness')
     date_c = col('inspection', 'end', 'date') or col('publication', 'date') or col('inspection', 'date')
-    card = [h for h in heads if any(w in h.lower() for w in ('achievement', 'leadership', 'behaviour', 'personal development', 'curriculum', 'attendance', 'inclusion'))]
+    card = [h for h in heads if any(w in h.lower() for w in REPORT_CARD) and 'previous' not in h.lower()]
     out = {}
     for r in reader:
         urn = num(r.get(urn_c)) if urn_c else None
         if not urn:
             continue
         grade = ''
-        if overall_c:
+        # a report card (inspections from November 2025) comes first: it is the newer judgement
+        if card:
+            parts = ['%s: %s' % (h.strip(), (r.get(h) or '').strip()) for h in card
+                     if (r.get(h) or '').strip() and (r.get(h) or '').strip().lower() not in ('null', 'na', 'n/a', 'not applicable', '9', '')]
+            grade = '; '.join(parts[:5])
+        if not grade and overall_c:
             v = (r.get(overall_c) or '').strip()
-            grade = GRADES.get(v, v if v and v.lower() not in ('null', 'not judged', '9') else '')
-        if not grade and card:
-            parts = ['%s: %s' % (h.strip(), (r.get(h) or '').strip()) for h in card if (r.get(h) or '').strip() and (r.get(h) or '').strip().lower() not in ('null', 'na', 'n/a')]
-            grade = '; '.join(parts[:4])
-        out[urn] = (grade[:160], iso(r.get(date_c)) if date_c else '')
+            grade = GRADES.get(v, v if v and v.lower() not in ('null', 'not judged', '9', 'na') else '')
+        out[urn] = (grade[:220], iso(r.get(date_c)) if date_c else '')
     print('Ofsted grades read:', len(out), 'overall column:', overall_c, 'report card columns:', card[:6])
     return out
 
