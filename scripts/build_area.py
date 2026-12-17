@@ -198,7 +198,51 @@ def services(pattern):
         return []
 
 
+HUB_ITEMS = {'OA': ['558170d37ab04f34845034db91a86914', 'b9b2b2440af240ce9d30a1d39a7507c2'], 'LSOA': []}
+
+
+def hub_centres(level):
+    """The ONS Open Geography portal's CSV download of the centres (no token needed)."""
+    from pyproj import Transformer
+    bng = Transformer.from_crs('EPSG:27700', 'EPSG:4326', always_xy=True)
+    for item in HUB_ITEMS.get(level, []):
+        for url in ('https://hub.arcgis.com/api/download/v1/items/%s/csv?redirect=true&layers=0' % item,
+                    'https://open-geography-portalx-ons.hub.arcgis.com/api/download/v1/items/%s/csv?redirect=true&layers=0' % item,
+                    'https://www.arcgis.com/sharing/rest/content/items/%s/data' % item):
+            try:
+                raw = get(url, timeout=600)
+                text = raw.decode('utf-8-sig', errors='replace')
+                rows = csv.reader(io.StringIO(text))
+                head = [h.strip() for h in next(rows)]
+                low = [h.lower() for h in head]
+                print('  hub', url, len(raw) // 1024, 'KB; columns', head[:10])
+                ci = next(i for i, h in enumerate(low) if re.match(r'^(oa|lsoa)\d\dcd$', h))
+                li = next((i for i, h in enumerate(low) if h in ('lat', 'latitude', 'y_lat')), None)
+                gi = next((i for i, h in enumerate(low) if h in ('long', 'lon', 'lng', 'longitude', 'x_long')), None)
+                xi = next((i for i, h in enumerate(low) if h in ('x', 'bng_e', 'easting')), None)
+                yi = next((i for i, h in enumerate(low) if h in ('y', 'bng_n', 'northing')), None)
+                pts = {}
+                for r in rows:
+                    try:
+                        if li is not None and gi is not None:
+                            pts[r[ci]] = (float(r[li]), float(r[gi]))
+                        else:
+                            lng, lat = bng.transform(float(r[xi]), float(r[yi]))
+                            pts[r[ci]] = (lat, lng)
+                    except (ValueError, IndexError, TypeError):
+                        continue
+                print('  centres from the portal download:', len(pts))
+                if len(pts) > 150000:
+                    return pts
+            except Exception as e:  # noqa: BLE001
+                print('  hub', url, 'failed:', e)
+    return None
+
+
 def oa_centres(level='OA'):
+    pts = hub_centres(level)
+    if pts:
+        return pts
     found = services(r'(^OA|Output_Area).*2021.*(PWC|Centroid)' if level == 'OA' else r'(LSOA|Lower_Layer|LLSOA).*2021.*(PWC|Centroid)')
     names = list(dict.fromkeys(sorted(found, key=lambda n: re.findall(r'V(\d+)', n)[-1:] or ['0'], reverse=True) + (OA_SERVICES if level == 'OA' else ['LSOA_PopCentroids_EW_2021_V4'])))
     for svc in names:
@@ -329,7 +373,19 @@ def rate_table(book, code_re, prefer):
             name = re.sub(r'\s*\[note \d+\]', '', name)
             v = num(r[j]) if j < len(r) else None
             if v is not None:
-                found[code] = {'name': name, 'rate': round(v, 1)}
+                found[code] = {'name': name, 'rate': round(v, 1), '_row': i}
+        width = max(len(cells[i]) for i in rows)
+        best_col, best_n = None, 0
+        for c in range(width):
+            vals = [cells[i][c].strip() for i in rows if c < len(cells[i])]
+            texts = [v for v in vals if v and not re.match(r'^[EWKSN]\d{8}$', v) and num(v) is None]
+            if len(texts) >= 0.8 * len(rows) and len(set(texts)) > best_n:
+                best_col, best_n = c, len(set(texts))
+        for code, v in found.items():
+            if best_col is not None and best_col < len(cells[v['_row']]):
+                v['name'] = re.sub(r'\s*\[note \d+\]', '', cells[v['_row']][best_col].strip())
+        for v in found.values():
+            v.pop('_row', None)
         print('   sheet', repr(sheet), 'column', j, repr(h[:150]), 'score', score, '->', len(found), 'areas; e.g.', list(found.items())[:2])
         if score > 0 and len(found) > len(best):
             best, info = found, h
@@ -354,6 +410,8 @@ def crime(out_dir):
         book = pd.read_excel(io.BytesIO(get(url)), sheet_name=None, header=None, dtype=str)
         csp, _ = rate_table(book, re.compile(r'^(E22|W22|E06|E07|E08|E09|W06)\d{6}$'), 'csp')
         out['csp'] = csp
+        m2 = re.search(r'yearending(\w+?)(\d{4})', url, re.I)
+        out['cspPeriod'] = (m2.group(1).capitalize() + ' ' + m2.group(2)) if m2 else ''
         print('  community safety partnerships:', len(csp))
     except Exception as e:  # noqa: BLE001
         print('  district rates failed:', e)
