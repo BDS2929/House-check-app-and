@@ -9,28 +9,28 @@ global.atob = (s) => Buffer.from(s, 'base64').toString('binary');
 const P = require('../app/src/main/assets/pdf.js');
 
 test('postcodes are tidied and checked', () => {
-  assert.equal(C.normPostcode('ox53fe'), 'OX5 3FE');
+  assert.equal(C.normPostcode('ab13fe'), 'AB1 3FE');
   assert.equal(C.normPostcode(' sw1a 1aa '), 'SW1A 1AA');
-  assert.equal(C.normPostcode('OX20 1TT'), 'OX20 1TT');
-  assert.equal(C.normPostcode('Kidlington'), '');
-  assert.equal(C.normPostcode('OX5'), '');
+  assert.equal(C.normPostcode('AB20 1TT'), 'AB20 1TT');
+  assert.equal(C.normPostcode('Middleton'), '');
+  assert.equal(C.normPostcode('AB1'), '');
 });
 
 test('addresses are matched to the house', () => {
-  const h = { number: '4', name: '', street: 'Ingleby Paddocks' };
-  assert.equal(C.matchesHouse('4 Ingleby Paddocks, Enslow, Kidlington OX5 3FE', h), true);
-  assert.equal(C.matchesHouse('14 Ingleby Paddocks, Enslow', h), false);
-  assert.equal(C.matchesHouse('Plot 4, Ingleby Paddocks, Enslow', h), false);
-  assert.equal(C.matchesHouse('4 Station Road, Enslow', h), false);
-  const named = { number: '4', name: 'The Dell', street: 'Ingleby Paddocks' };
-  assert.equal(C.matchesHouse('The Dell, Ingleby Paddocks, Enslow', named), true);
-  assert.equal(C.matchesHouse('THE DELL, 4, INGLEBY PADDOCKS, ENSLOW', named), true);
-  assert.equal(C.matchesHouse('Dell Cottage, Ingleby Paddocks', { name: 'The Dell', street: 'Ingleby Paddocks' }), false);
-  assert.equal(C.matchesHouse('The Dell Ingleby Paddocks', { name: 'The Dell', street: 'Ingleby Paddocks' }), true);
-  assert.equal(C.matchesHouse('Old Mill House, Mill Lane', { name: 'Old Mill House' }), true);
+  const h = { number: '4', name: '', street: 'Orchard Way' };
+  assert.equal(C.matchesHouse('4 Orchard Way, Littlebrook, Middleton AB1 3FE', h), true);
+  assert.equal(C.matchesHouse('14 Orchard Way, Littlebrook', h), false);
+  assert.equal(C.matchesHouse('Plot 4, Orchard Way, Littlebrook', h), false);
+  assert.equal(C.matchesHouse('4 Station Road, Littlebrook', h), false);
+  const named = { number: '4', name: 'The Willows', street: 'Orchard Way' };
+  assert.equal(C.matchesHouse('The Willows, Orchard Way, Littlebrook', named), true);
+  assert.equal(C.matchesHouse('THE WILLOWS, 4, ORCHARD WAY, LITTLEBROOK', named), true);
+  assert.equal(C.matchesHouse('Willows Cottage, Orchard Way', { name: 'The Willows', street: 'Orchard Way' }), false);
+  assert.equal(C.matchesHouse('The Willows Orchard Way', { name: 'The Willows', street: 'Orchard Way' }), true);
+  assert.equal(C.matchesHouse('Old Mill House, Orchard Way', { name: 'Old Mill House' }), true);
   assert.equal(C.matchesHouse('Rose Cottage, High Street', { name: 'Rose Cottage', street: '' }), true);
   // without a street, a number alone still matches
-  assert.equal(C.matchesHouse('4 Ingleby Paddocks', { number: '4' }), true);
+  assert.equal(C.matchesHouse('4 Orchard Way', { number: '4' }), true);
   // flat numbers
   assert.equal(C.matchesHouse('Flat 4, 10 High Street', { number: '10', street: 'High Street' }), true);
   assert.equal(C.matchesHouse('Flat 4, 10 High Street', { number: '4', street: 'High Street' }), false);
@@ -81,25 +81,25 @@ const SPARQL = {
   head: { vars: ['paon', 'saon', 'street', 'town', 'postcode', 'amount', 'date', 'ptype', 'estate', 'newBuild', 'category'] },
   results: {
     bindings: [
-      { paon: { value: 'THE DELL, 4' }, street: { value: 'INGLEBY PADDOCKS' }, town: { value: 'KIDLINGTON' }, postcode: { value: 'OX5 3FE' }, amount: { value: '625000' }, date: { value: '2017-05-26' }, ptype: { value: 'http://landregistry.data.gov.uk/def/common/detached' }, estate: { value: 'http://landregistry.data.gov.uk/def/common/freehold' }, newBuild: { value: 'false' }, category: { value: 'http://landregistry.data.gov.uk/def/ppi/standardPricePaidTransaction' } },
-      { paon: { value: '4' }, street: { value: 'INGLEBY PADDOCKS' }, town: { value: 'KIDLINGTON' }, postcode: { value: 'OX5 3FE' }, amount: { value: '485000' }, date: { value: '2008-03-14' }, ptype: { value: 'http://landregistry.data.gov.uk/def/common/detached' }, estate: { value: 'http://landregistry.data.gov.uk/def/common/freehold' }, newBuild: { value: 'true' }, category: { value: 'http://landregistry.data.gov.uk/def/ppi/standardPricePaidTransaction' } },
-      { paon: { value: '2' }, street: { value: 'INGLEBY PADDOCKS' }, town: { value: 'KIDLINGTON' }, postcode: { value: 'OX5 3FE' }, amount: { value: '710000' }, date: { value: '2021-09-01' }, ptype: { value: 'http://landregistry.data.gov.uk/def/common/detached' }, estate: { value: 'http://landregistry.data.gov.uk/def/common/freehold' }, newBuild: { value: 'false' }, category: { value: 'http://landregistry.data.gov.uk/def/ppi/additionalPricePaidTransaction' } },
+      { paon: { value: 'THE WILLOWS, 4' }, street: { value: 'ORCHARD WAY' }, town: { value: 'MIDDLETON' }, postcode: { value: 'AB1 3FE' }, amount: { value: '625000' }, date: { value: '2017-05-26' }, ptype: { value: 'http://landregistry.data.gov.uk/def/common/detached' }, estate: { value: 'http://landregistry.data.gov.uk/def/common/freehold' }, newBuild: { value: 'false' }, category: { value: 'http://landregistry.data.gov.uk/def/ppi/standardPricePaidTransaction' } },
+      { paon: { value: '4' }, street: { value: 'ORCHARD WAY' }, town: { value: 'MIDDLETON' }, postcode: { value: 'AB1 3FE' }, amount: { value: '485000' }, date: { value: '2008-03-14' }, ptype: { value: 'http://landregistry.data.gov.uk/def/common/detached' }, estate: { value: 'http://landregistry.data.gov.uk/def/common/freehold' }, newBuild: { value: 'true' }, category: { value: 'http://landregistry.data.gov.uk/def/ppi/standardPricePaidTransaction' } },
+      { paon: { value: '2' }, street: { value: 'ORCHARD WAY' }, town: { value: 'MIDDLETON' }, postcode: { value: 'AB1 3FE' }, amount: { value: '710000' }, date: { value: '2021-09-01' }, ptype: { value: 'http://landregistry.data.gov.uk/def/common/detached' }, estate: { value: 'http://landregistry.data.gov.uk/def/common/freehold' }, newBuild: { value: 'false' }, category: { value: 'http://landregistry.data.gov.uk/def/ppi/additionalPricePaidTransaction' } },
       // the same row twice (it happens with OPTIONAL joins) is kept once
-      { paon: { value: '2' }, street: { value: 'INGLEBY PADDOCKS' }, town: { value: 'KIDLINGTON' }, postcode: { value: 'OX5 3FE' }, amount: { value: '710000' }, date: { value: '2021-09-01' }, ptype: { value: 'http://landregistry.data.gov.uk/def/common/detached' }, category: { value: 'http://landregistry.data.gov.uk/def/ppi/additionalPricePaidTransaction' } }
+      { paon: { value: '2' }, street: { value: 'ORCHARD WAY' }, town: { value: 'MIDDLETON' }, postcode: { value: 'AB1 3FE' }, amount: { value: '710000' }, date: { value: '2021-09-01' }, ptype: { value: 'http://landregistry.data.gov.uk/def/common/detached' }, category: { value: 'http://landregistry.data.gov.uk/def/ppi/additionalPricePaidTransaction' } }
     ]
   }
 };
 
 test('Land Registry answers are read and summarised', () => {
-  const q = C.sparqlSales(['ox53fe', 'OX5 3FF'], '2023-12-14');
-  assert.match(q, /VALUES \?postcode \{ "OX5 3FE"\^\^xsd:string "OX5 3FF"\^\^xsd:string \}/);
+  const q = C.sparqlSales(['ab13fe', 'AB1 3FF'], '2023-12-14');
+  assert.match(q, /VALUES \?postcode \{ "AB1 3FE"\^\^xsd:string "AB1 3FF"\^\^xsd:string \}/);
   assert.match(q, /FILTER \(\?date >= "2023-12-14"\^\^xsd:date\)/);
   const sales = C.parseSales(SPARQL);
   assert.equal(sales.length, 3);
-  assert.deepEqual(sales[0], { date: '2017-05-26', price: 625000, paon: 'THE DELL, 4', saon: '', street: 'INGLEBY PADDOCKS', town: 'KIDLINGTON', postcode: 'OX5 3FE', type: 'Detached', tenure: 'Freehold', newBuild: false, standard: true });
+  assert.deepEqual(sales[0], { date: '2017-05-26', price: 625000, paon: 'THE WILLOWS, 4', saon: '', street: 'ORCHARD WAY', town: 'MIDDLETON', postcode: 'AB1 3FE', type: 'Detached', tenure: 'Freehold', newBuild: false, standard: true });
   assert.equal(sales[2].standard, false);
-  const s = C.summariseSales(sales, sales, { number: '4', name: 'The Dell', street: 'Ingleby Paddocks' });
-  assert.equal(s.house.length, 2, 'both sales of number 4 / The Dell');
+  const s = C.summariseSales(sales, sales, { number: '4', name: 'The Willows', street: 'Orchard Way' });
+  assert.equal(s.house.length, 2, 'both sales of number 4 / The Willows');
   assert.equal(s.byType[0].type, 'Detached');
   assert.equal(s.byType[0].count, 2, 'the additional (non-standard) sale is left out of the medians');
   assert.equal(C.median([3, 1, 2]), 2);
@@ -109,10 +109,10 @@ test('Land Registry answers are read and summarised', () => {
 const PLANIT = {
   total: 4, from: 0, to: 4,
   records: [
-    { name: 'Cherwell/22/01903/F', uid: '22/01903/F', area_name: 'Cherwell', address: 'The Dell 4 Ingleby Paddocks Enslow Kidlington OX5 3FE', postcode: 'OX5 3FE', description: 'Single storey rear extension', app_type: 'Full', app_state: 'Permitted', app_size: 'Small', start_date: '2022-06-01', decided_date: '2022-08-01', url: 'https://planningregister.cherwell.gov.uk/Planning/Display/22/01903/F', link: 'https://www.planit.org.uk/planapplic/Cherwell/22/01903/F/', distance: 0.004, other_fields: { application_type: 'Householder', decision: 'Approve' } },
-    { name: 'Cherwell/17/02133/CLUE', uid: '17/02133/CLUE', area_name: 'Cherwell', address: '2 Ingleby Paddocks Enslow OX5 3FE', postcode: 'OX5 3FE', description: 'Certificate of lawful use: office as dwelling', app_type: 'Other', app_state: 'Permitted', start_date: '2017-09-01', distance: 0.03 },
-    { name: 'Cherwell/24/00001/F', uid: '24/00001/F', area_name: 'Cherwell', address: 'Enslow Farm, Enslow OX5 3AY', postcode: 'OX5 3AY', description: 'New livestock building', app_type: 'Full', app_state: 'Undecided', start_date: '2024-01-10', distance: 0.12 },
-    { name: 'Cherwell/08/00250/F', uid: '08/00250/F', area_name: 'Cherwell', address: 'Plot 4 Land at Ingleby Paddocks Enslow', description: 'Erection of dwelling', app_type: 'Full', app_state: 'Permitted', start_date: '2008-02-01', distance: 0.01 }
+    { name: 'Mid District/22/01903/F', uid: '22/01903/F', area_name: 'Mid District', address: 'The Willows 4 Orchard Way Littlebrook Middleton AB1 3FE', postcode: 'AB1 3FE', description: 'Single storey rear extension', app_type: 'Full', app_state: 'Permitted', app_size: 'Small', start_date: '2022-06-01', decided_date: '2022-08-01', url: 'https://planning.example-council.gov.uk/Planning/Display/22/01903/F', link: 'https://www.planit.org.uk/planapplic/Mid District/22/01903/F/', distance: 0.004, other_fields: { application_type: 'Householder', decision: 'Approve' } },
+    { name: 'Mid District/17/02133/CLUE', uid: '17/02133/CLUE', area_name: 'Mid District', address: '2 Orchard Way Littlebrook AB1 3FE', postcode: 'AB1 3FE', description: 'Certificate of lawful use: office as dwelling', app_type: 'Other', app_state: 'Permitted', start_date: '2017-09-01', distance: 0.03 },
+    { name: 'Mid District/24/00001/F', uid: '24/00001/F', area_name: 'Mid District', address: 'Littlebrook Farm, Littlebrook AB1 3AY', postcode: 'AB1 3AY', description: 'New livestock building', app_type: 'Full', app_state: 'Undecided', start_date: '2024-01-10', distance: 0.12 },
+    { name: 'Mid District/08/00250/F', uid: '08/00250/F', area_name: 'Mid District', address: 'Plot 4 Land at Orchard Way Littlebrook', description: 'Erection of dwelling', app_type: 'Full', app_state: 'Permitted', start_date: '2008-02-01', distance: 0.01 }
   ]
 };
 
@@ -122,21 +122,21 @@ test('planning applications are grouped by house, postcode and neighbours', () =
   assert.equal(apps[0].distanceM, 4);
   assert.equal(apps[0].decision, 'Approve');
   assert.equal(apps[0].sourceType, 'Householder');
-  const g = C.groupPlanning(apps, { number: '4', name: 'The Dell', street: 'Ingleby Paddocks' }, 'OX5 3FE');
+  const g = C.groupPlanning(apps, { number: '4', name: 'The Willows', street: 'Orchard Way' }, 'AB1 3FE');
   assert.deepEqual(g.house.map((a) => a.ref), ['22/01903/F']);
   assert.deepEqual(g.postcode.map((a) => a.ref), ['17/02133/CLUE']);
   assert.deepEqual(g.nearby.map((a) => a.ref).sort(), ['08/00250/F', '24/00001/F']);
-  assert.match(C.planitUrl({ pcode: 'OX5 3FE', krad: '0.25' }), /^https:\/\/www\.planit\.org\.uk\/api\/applics\/json\?pcode=OX5%203FE&krad=0\.25$/);
+  assert.match(C.planitUrl({ pcode: 'AB1 3FE', krad: '0.25' }), /^https:\/\/www\.planit\.org\.uk\/api\/applics\/json\?pcode=AB1%203FE&krad=0\.25$/);
 });
 
 test('designations are cleaned', () => {
-  const e = C.cleanEntity({ 'entry-date': '2026-01-24', 'start-date': '1975-05-29', 'end-date': '', entity: 44014519, name: 'Woodstock Conservation Area', dataset: 'conservation-area', typology: 'geography', reference: 'CONARA/007', prefix: 'conservation-area', 'organisation-entity': 383, geometry: 'MULTIPOLYGON (((-1.36 51.85, …)))', point: 'POINT (-1.356387 51.848768)', quality: 'authoritative', 'documentation-url': 'https://www.westoxon.gov.uk/x' }, 51.8478, -1.3535);
+  const e = C.cleanEntity({ 'entry-date': '2026-01-24', 'start-date': '1975-05-29', 'end-date': '', entity: 44014519, name: 'Riverside Conservation Area', dataset: 'conservation-area', typology: 'geography', reference: 'CONARA/007', prefix: 'conservation-area', 'organisation-entity': 383, geometry: 'MULTIPOLYGON (((-1.36 51.85, …)))', point: 'POINT (-1.356387 51.848768)', quality: 'authoritative', 'documentation-url': 'https://www.westoxon.gov.uk/x' }, 51.8478, -1.3535);
   assert.equal(e.label, 'Conservation area');
-  assert.equal(e.name, 'Woodstock Conservation Area');
+  assert.equal(e.name, 'Riverside Conservation Area');
   assert.equal(e['documentation-url'], 'https://www.westoxon.gov.uk/x');
   assert.equal(e.geometry, undefined);
   assert.equal(e.distanceM, undefined, 'an area gets no centre distance');
-  const lb = C.cleanEntity({ dataset: 'listed-building', name: 'Enslow Bridge', point: 'POINT (-1.3052 51.8560)' }, 51.8563, -1.3071);
+  const lb = C.cleanEntity({ dataset: 'listed-building', name: 'Littlebrook Bridge', point: 'POINT (-1.3052 51.8560)' }, 51.8563, -1.3071);
   assert.ok(lb.distanceM > 100 && lb.distanceM < 160, String(lb.distanceM));
 });
 
@@ -174,23 +174,23 @@ const ok = (obj) => ({ status: 200, body: JSON.stringify(obj) });
 
 test('all checks run, and a failing source does not stop the others', async () => {
   const net = stubNet([
-    [/api\.postcodes\.io\/postcodes\/OX53FE/, ok({ status: 200, result: { postcode: 'OX5 3FE', latitude: 51.8563, longitude: -1.3071, admin_district: 'Cherwell', parish: 'Kirtlington', admin_ward: 'Kirtlington & Wychwood', region: 'South East' } })],
-    [/api\.postcodes\.io\/postcodes\?lon=/, ok({ status: 200, result: [{ postcode: 'OX5 3FE', distance: 0 }, { postcode: 'OX5 3AY', distance: 300 }] })],
+    [/api\.postcodes\.io\/postcodes\/AB13FE/, ok({ status: 200, result: { postcode: 'AB1 3FE', latitude: 51.8563, longitude: -1.3071, admin_district: 'Mid District', parish: 'Northfield', admin_ward: 'Northfield & Wychwood', region: 'South East' } })],
+    [/api\.postcodes\.io\/postcodes\?lon=/, ok({ status: 200, result: [{ postcode: 'AB1 3FE', distance: 0 }, { postcode: 'AB1 3AY', distance: 300 }] })],
     [/landregistry/, ok(SPARQL)],
     [/planit/, ok(PLANIT)],
     [/planning\.data\.gov\.uk/, ok({ entities: [], count: 0 })],
     [/request=GetFeatureInfo/, ok({ type: 'FeatureCollection', features: [] })],
-    [/flood-monitoring/, ok({ items: [{ label: 'River Cherwell at Enslow', riverOrSea: 'River Cherwell', notation: '061FWF23Enslow' }] })],
+    [/flood-monitoring/, ok({ items: [{ label: 'River Mid District at Littlebrook', riverOrSea: 'River Mid District', notation: '061FWF23Littlebrook' }] })],
     [/historic-landfill/, { status: 500, body: 'Server error' }]
   ]);
   const steps = [];
-  const data = await C.runAll({ house: { number: '4', name: 'The Dell', street: 'Ingleby Paddocks' }, postcode: 'ox5 3fe' },
+  const data = await C.runAll({ house: { number: '4', name: 'The Willows', street: 'Orchard Way' }, postcode: 'ab1 3fe' },
     { net, onStep: (id, s) => steps.push(id + ':' + s), pause: async () => {}, now: Date.parse('2026-12-14') });
-  assert.equal(data.location.district, 'Cherwell');
+  assert.equal(data.location.district, 'Mid District');
   assert.equal(data.sales.house.length, 2);
   assert.equal(data.planning.house.length, 1);
   assert.equal(data.flood.rivers.band, 'Very low or none');
-  assert.equal(data.flood.areas[0].river, 'River Cherwell');
+  assert.equal(data.flood.areas[0].river, 'River Mid District');
   assert.equal(data.landfill, null);
   assert.equal(data.steps.landfill.state, 'fail');
   assert.ok(steps.includes('flood:ok'));
@@ -211,11 +211,11 @@ test('a bad postcode stops early with a clear message', async () => {
 });
 
 test('the AI request has the method, the data and the screenshots', () => {
-  const data = { postcode: 'OX5 3FE', checkedAt: '2026-12-14T10:00:00Z', location: { lat: 51.8563, lng: -1.3071, parish: 'Kirtlington', district: 'Cherwell' },
-    sales: C.summariseSales(C.parseSales(SPARQL), C.parseSales(SPARQL), { number: '4', name: 'The Dell' }),
-    planning: Object.assign(C.groupPlanning(PLANIT.records.map(C.cleanApp), { number: '4', name: 'The Dell', street: 'Ingleby Paddocks' }, 'OX5 3FE'), { major: [] }),
+  const data = { postcode: 'AB1 3FE', checkedAt: '2026-12-14T10:00:00Z', location: { lat: 51.8563, lng: -1.3071, parish: 'Northfield', district: 'Mid District' },
+    sales: C.summariseSales(C.parseSales(SPARQL), C.parseSales(SPARQL), { number: '4', name: 'The Willows' }),
+    planning: Object.assign(C.groupPlanning(PLANIT.records.map(C.cleanApp), { number: '4', name: 'The Willows', street: 'Orchard Way' }, 'AB1 3FE'), { major: [] }),
     designations: { here: [], near: [] }, flood: { rivers: { source: 'Rivers and the sea', band: 'Very low or none', map: { atHouse: false, nearestM: null, within50mPct: 0 } }, surface: null, areas: [] }, landfill: [], steps: { landfill: { state: 'ok', text: '' } } };
-  const input = { house: { number: '4', name: 'The Dell', street: 'Ingleby Paddocks' }, postcode: 'OX5 3FE', notes: 'LPG boiler', criteria: '4 bedrooms', images: { listing: [{ data: 'data:image/jpeg;base64,AAAA' }], floorplan: [], epc: [{ data: 'data:image/png;base64,BBBB', caption: 'part 1 of 2' }], other: [] } };
+  const input = { house: { number: '4', name: 'The Willows', street: 'Orchard Way' }, postcode: 'AB1 3FE', notes: 'LPG boiler', criteria: '4 bedrooms', images: { listing: [{ data: 'data:image/jpeg;base64,AAAA' }], floorplan: [], epc: [{ data: 'data:image/png;base64,BBBB', caption: 'part 1 of 2' }], other: [] } };
   const body = AI.buildRequest(data, input, 'claude-opus-5-5');
   assert.equal(body.model, 'claude-opus-5-5');
   assert.deepEqual(body.tool_choice, { type: 'tool', name: 'submit_report' });
@@ -267,15 +267,15 @@ test('the PDF is a valid file with the report in it', () => {
     pros: [{ title: 'South garden', detail: 'Faces south.' }], cons: [{ title: 'LPG', detail: 'Expensive heating.', severity: 'Medium' }],
     key_facts: [{ label: 'Asking', value: '£800,000' }], sections: [{ title: 'Layout and floor plan', rating: 'Good', summary: 'Good flow.', findings: [{ text: 'Bed 4 is 7.1 m², below the standard.', source: 'Floor plan' }] }],
     rooms: [{ room: 'Kitchen', size: '5.2 x 4.1 m', area_m2: 21.3 }], value: { low: 700000, high: 760000, basis: 'Comparables.', confidence: 'Medium' } });
-  const b64 = P.housePdf(r, { address: '4 Ingleby Paddocks, OX5 3FE', date: '14 Dec 2026', sources: ['Land Registry'] });
+  const b64 = P.housePdf(r, { address: '4 Orchard Way, AB1 3FE', date: '14 Dec 2026', sources: ['Land Registry'] });
   const pdf = Buffer.from(b64, 'base64').toString('binary');
   assert.ok(pdf.startsWith('%PDF-1.4'));
   assert.ok(pdf.trim().endsWith('%%EOF'));
   assert.ok(pdf.includes('(South garden)'));
 });
 
-const GEM_DATA = { postcode: 'OX5 3FE', checkedAt: '2026-12-14T10:00:00Z', location: { lat: 51.85, lng: -1.3, parish: 'Kirtlington', district: 'Cherwell' }, steps: {} };
-const GEM_INPUT = { house: { number: '4' }, postcode: 'OX5 3FE', images: { listing: [{ data: 'data:image/jpeg;base64,AAAA' }], floorplan: [], epc: [], other: [] } };
+const GEM_DATA = { postcode: 'AB1 3FE', checkedAt: '2026-12-14T10:00:00Z', location: { lat: 51.85, lng: -1.3, parish: 'Northfield', district: 'Mid District' }, steps: {} };
+const GEM_INPUT = { house: { number: '4' }, postcode: 'AB1 3FE', images: { listing: [{ data: 'data:image/jpeg;base64,AAAA' }], floorplan: [], epc: [], other: [] } };
 
 test('Gemini gets the same method, data and screenshots', () => {
   const b = AI.buildGeminiRequest(GEM_DATA, GEM_INPUT, 'format');
@@ -283,7 +283,7 @@ test('Gemini gets the same method, data and screenshots', () => {
   assert.match(b.systemInstruction.parts[0].text, /Answer only with the completed report form as JSON/);
   assert.doesNotMatch(b.systemInstruction.parts[0].text, /submit_report/);
   const parts = b.contents[0].parts;
-  assert.match(parts[0].text, /HOUSE: 4 – postcode OX5 3FE/);
+  assert.match(parts[0].text, /HOUSE: 4 – postcode AB1 3FE/);
   assert.deepEqual(parts.find((p) => p.inlineData).inlineData, { mimeType: 'image/jpeg', data: 'AAAA' });
   assert.match(parts[parts.length - 1].text, /as JSON that follows the report form/);
   assert.equal(b.generationConfig.responseFormat.text.mimeType, 'application/json');
@@ -331,15 +331,15 @@ test('Gemini: tries another request shape if the first is not recognised', async
 });
 
 test('the PDF adds what the app found, and works for a data-only check', () => {
-  const data = { checkedAt: '2026-12-14T10:00:00Z', steps: { postcode: { state: 'ok', text: 'Kirtlington, Cherwell' }, landfill: { state: 'fail', text: 'error 500' } },
-    sales: C.summariseSales(C.parseSales(SPARQL), C.parseSales(SPARQL), { number: '4', name: 'The Dell' }),
-    planning: Object.assign(C.groupPlanning(PLANIT.records.map(C.cleanApp), { number: '4', name: 'The Dell', street: 'Ingleby Paddocks' }, 'OX5 3FE'), { major: [] }),
-    designations: { here: [], near: [{ label: 'Listed building', name: 'Enslow Bridge', distanceM: 135 }] },
-    flood: { rivers: { source: 'Rivers and the sea', band: 'Very low or none', map: { nearestM: 87 } }, surface: null, areas: [{ name: 'River Cherwell at Enslow' }] }, landfill: null };
-  const pdf = (r) => Buffer.from(P.housePdf(r, { address: '4 Ingleby Paddocks', date: '14 Dec 2026' }, data), 'base64').toString('binary');
+  const data = { checkedAt: '2026-12-14T10:00:00Z', steps: { postcode: { state: 'ok', text: 'Northfield, Mid District' }, landfill: { state: 'fail', text: 'error 500' } },
+    sales: C.summariseSales(C.parseSales(SPARQL), C.parseSales(SPARQL), { number: '4', name: 'The Willows' }),
+    planning: Object.assign(C.groupPlanning(PLANIT.records.map(C.cleanApp), { number: '4', name: 'The Willows', street: 'Orchard Way' }, 'AB1 3FE'), { major: [] }),
+    designations: { here: [], near: [{ label: 'Listed building', name: 'Littlebrook Bridge', distanceM: 135 }] },
+    flood: { rivers: { source: 'Rivers and the sea', band: 'Very low or none', map: { nearestM: 87 } }, surface: null, areas: [{ name: 'River Mid District at Littlebrook' }] }, landfill: null };
+  const pdf = (r) => Buffer.from(P.housePdf(r, { address: '4 Orchard Way', date: '14 Dec 2026' }, data), 'base64').toString('binary');
   const only = pdf(null);
   assert.ok(only.startsWith('%PDF-1.4') && only.includes('(No AI report yet)'));
-  for (const t of ['(What the app found)', '(AT A GLANCE)'.replace('AT A GLANCE', 'At a glance'), '(THIS HOUSE \\(HM LAND REGISTRY\\))', '(22/01903/F)', 'Enslow Bridge', 'Not checked: Historic landfill \\(error 500\\)', '(LAST SOLD)', '/URI (https://planningregister.cherwell.gov.uk/Planning/Display/22/01903/F)']) assert.ok(only.includes(t), t);
+  for (const t of ['(What the app found)', '(AT A GLANCE)'.replace('AT A GLANCE', 'At a glance'), '(THIS HOUSE \\(HM LAND REGISTRY\\))', '(22/01903/F)', 'Littlebrook Bridge', 'Not checked: Historic landfill \\(error 500\\)', '(LAST SOLD)', '/URI (https://planning.example-council.gov.uk/Planning/Display/22/01903/F)']) assert.ok(only.includes(t), t);
   const full = pdf(AI.tidyReport({ verdict: 'Looks good', headline: 'h', pros: [{ title: 'Big garden', detail: 'd' }] }));
   assert.ok(full.includes('(Big garden)') && full.includes('(What the app found)'));
 });
@@ -358,7 +358,7 @@ test('the PDF shows the house photo, floor plan and EPC pictures', () => {
 });
 
 test('addresses read well, and only real developments count as larger schemes', () => {
-  assert.equal(C.titleCase('THE DELL, 4 INGLEBY PADDOCKS'), 'The Dell, 4 Ingleby Paddocks');
+  assert.equal(C.titleCase('THE WILLOWS, 4 ORCHARD WAY'), 'The Willows, 4 Orchard Way');
   assert.equal(C.titleCase('LAND NORTH OF STATION ROAD'), 'Land North of Station Road');
   const major = (d, extra) => C.isMajor(Object.assign({ description: d, size: '', type: 'Full', sourceType: '' }, extra || {}));
   assert.equal(major('Proposed loggias to either side of the property. Single storey rear extensions.'), false);
@@ -373,13 +373,13 @@ test('addresses read well, and only real developments count as larger schemes', 
 test('the sale history gives the Land Registry address, and asks about nearby sales in small groups', async () => {
   const lrBodies = [];
   const net = stubNet([
-    [/api\.postcodes\.io\/postcodes\/OX53ET/, ok({ result: { postcode: 'OX5 3ET', latitude: 51.857, longitude: -1.306, parish: 'Bletchingdon', admin_district: 'Cherwell' } })],
-    [/api\.postcodes\.io\/postcodes\?lon=/, ok({ result: Array.from({ length: 25 }, (_, i) => ({ postcode: 'OX5 3A' + String.fromCharCode(65 + i), distance: i * 30 })) })],
+    [/api\.postcodes\.io\/postcodes\/AB13ET/, ok({ result: { postcode: 'AB1 3ET', latitude: 51.857, longitude: -1.306, parish: 'Southfield', admin_district: 'Mid District' } })],
+    [/api\.postcodes\.io\/postcodes\?lon=/, ok({ result: Array.from({ length: 25 }, (_, i) => ({ postcode: 'AB1 3A' + String.fromCharCode(65 + i), distance: i * 30 })) })],
     [/landregistry/, (spec) => { lrBodies.push(decodeURIComponent(spec.body)); return ok(SPARQL); }],
     [/planit/, ok({ records: [] })], [/planning\.data/, ok({ entities: [] })], [/GetFeatureInfo/, ok({ features: [] })], [/flood-monitoring/, ok({ items: [] })], [/historic-landfill/, ok({ features: [] })]
   ]);
-  const data = await C.runAll({ house: { number: '4' }, postcode: 'OX5 3ET' }, { net, pause: async () => {}, now: Date.parse('2026-12-14') });
-  assert.deepEqual(data.address, { line1: 'The Dell, 4 Ingleby Paddocks', town: 'Kidlington' });
+  const data = await C.runAll({ house: { number: '4' }, postcode: 'AB1 3ET' }, { net, pause: async () => {}, now: Date.parse('2026-12-14') });
+  assert.deepEqual(data.address, { line1: 'The Willows, 4 Orchard Way', town: 'Middleton' });
   assert.equal(lrBodies.length, 1 + 3, 'own postcode, then 25 nearby postcodes in groups of 10');
   assert.ok(!/FILTER/.test(lrBodies[1]), 'dates are filtered in the app');
   assert.match(data.steps.sales.text, /nearby sales not available/);
@@ -444,17 +444,17 @@ test('Gemini thinking: streamed when possible, left out if not known, and the ba
 });
 
 test('EPC from the government register: found, matched, read, and shown', async () => {
-  const rec = (n, date, band, score) => ({ certificateNumber: '0300-0000-0000-000' + n, addressLine1: n + ' Ingleby Paddocks', addressLine2: 'Enslow', postcode: 'OX5 3ET',
+  const rec = (n, date, band, score) => ({ certificateNumber: '0300-0000-0000-000' + n, addressLine1: n + ' Orchard Way', addressLine2: 'Littlebrook', postcode: 'AB1 3ET',
     currentEnergyEfficiencyBand: band, currentEnergyEfficiency: score, potentialEnergyEfficiencyBand: 'B', potentialEnergyEfficiency: 84, registrationDate: date, totalFloorArea: 182 });
   const calls = [];
   const net = async (spec) => {
     calls.push(spec);
     assert.equal(spec.headers.Authorization, 'Bearer TOKEN123');
-    if (/domestic\/search\?postcode=OX5%203ET$/.test(spec.url)) return ok({ data: { assessments: [rec(4, '2012-05-01', 'D', 60), rec(4, '2021-04-12', 'C', 71), rec(2, '2020-01-01', 'C', 70)] } });
+    if (/domestic\/search\?postcode=AB1%203ET$/.test(spec.url)) return ok({ data: { assessments: [rec(4, '2012-05-01', 'D', 60), rec(4, '2021-04-12', 'C', 71), rec(2, '2020-01-01', 'C', 70)] } });
     if (/certificate\?certificate_number=0300-0000-0000-0004$/.test(spec.url)) return ok({ data: Object.assign(rec(4, '2021-04-12', 'C', 71), { wallsDescription: 'Cavity wall, as built, insulated (assumed)', mainheatDescription: 'Boiler and radiators, LPG', mainFuel: 'LPG' }) });
     return { status: 404, body: '' };
   };
-  const e = await C.epcLookup(net, 'TOKEN123', 'ox5 3et', { number: '4', street: 'Ingleby Paddocks' });
+  const e = await C.epcLookup(net, 'TOKEN123', 'ab1 3et', { number: '4', street: 'Orchard Way' });
   assert.equal(e.count, 3);
   assert.equal(e.house.length, 2);
   assert.equal(e.latest.date, '2021-04-12');
@@ -462,15 +462,15 @@ test('EPC from the government register: found, matched, read, and shown', async 
   assert.equal(e.latest.walls, 'Cavity wall, as built, insulated (assumed)');
   assert.equal(e.latest.url, 'https://find-energy-certificate.service.gov.uk/energy-certificate/0300-0000-0000-0004');
   // older-style field names work too
-  const old = C.cleanEpc({ 'lmk-key': 'abc', address1: '4 Ingleby Paddocks', 'current-energy-rating': 'E', 'current-energy-efficiency': '45', 'lodgement-date': '2015-03-03', 'total-floor-area': '120.5', 'walls-description': 'Solid brick' });
+  const old = C.cleanEpc({ 'lmk-key': 'abc', address1: '4 Orchard Way', 'current-energy-rating': 'E', 'current-energy-efficiency': '45', 'lodgement-date': '2015-03-03', 'total-floor-area': '120.5', 'walls-description': 'Solid brick' });
   assert.deepEqual([old.band, old.score, old.date, old.floorArea, old.walls], ['E', 45, '2015-03-03', 120.5, 'Solid brick']);
   // an answer it cannot read is kept to show, not hidden
-  const odd = await C.epcLookup(async () => ok({ message: 'something new' }), 'T', 'OX5 3ET', { number: '4' });
+  const odd = await C.epcLookup(async () => ok({ message: 'something new' }), 'T', 'AB1 3ET', { number: '4' });
   assert.match(odd.raw, /something new/);
-  await assert.rejects(C.epcLookup(async () => ({ status: 401, body: '' }), 'T', 'OX5 3ET', { number: '4' }), /EPC key was not accepted/);
+  await assert.rejects(C.epcLookup(async () => ({ status: 401, body: '' }), 'T', 'AB1 3ET', { number: '4' }), /EPC key was not accepted/);
   // in the AI request and the PDF
-  const data = { postcode: 'OX5 3ET', checkedAt: '2026-12-14T10:00:00Z', location: { lat: 51.85, lng: -1.3 }, steps: {}, epc: e };
-  assert.match(AI.compactData(data, { house: { number: '4' }, postcode: 'OX5 3ET' }), /EPC FOR THIS HOUSE \(government register, certificate 0300-0000-0000-0004, 2021-04-12\): rated C \(71\), potential B \(84\), total floor area 182 m2/);
+  const data = { postcode: 'AB1 3ET', checkedAt: '2026-12-14T10:00:00Z', location: { lat: 51.85, lng: -1.3 }, steps: {}, epc: e };
+  assert.match(AI.compactData(data, { house: { number: '4' }, postcode: 'AB1 3ET' }), /EPC FOR THIS HOUSE \(government register, certificate 0300-0000-0000-0004, 2021-04-12\): rated C \(71\), potential B \(84\), total floor area 182 m2/);
   const pdf = Buffer.from(P.housePdf(null, { address: 'x', date: 'd' }, data), 'base64').toString('binary');
   assert.ok(pdf.includes('(Energy performance \\(EPC\\))') && pdf.includes('(71 C)') && pdf.includes('(84 B)') && pdf.includes('(Cavity wall, as built, insulated \\(assumed\\))'));
   assert.ok(pdf.includes('/URI (https://find-energy-certificate.service.gov.uk/energy-certificate/0300-0000-0000-0004)'));
@@ -479,15 +479,15 @@ test('EPC from the government register: found, matched, read, and shown', async 
 test('EPC: tries the likely request forms and says exactly what the register answered', async () => {
   const seen = [];
   const net404 = async (spec) => { seen.push(spec.url.replace('https://api.get-energy-performance-data.communities.gov.uk/api', '')); return { status: 404, body: '{"error":"Not Found"}' }; };
-  await assert.rejects(C.epcLookup(net404, 'T', 'OX5 3ET', { number: '4' }), (e) => /did not answer as expected: 404 \/domestic\/search\?postcode=OX5%203ET → \{"error":"Not Found"\}/.test(e.message) && e.tried.length === 4);
-  assert.deepEqual(seen, ['/domestic/search?postcode=OX5%203ET', '/domestic/search?postcode=OX53ET', '/domestic/search?postcodes=OX5%203ET', '/domestic/search?address=OX5%203ET']);
+  await assert.rejects(C.epcLookup(net404, 'T', 'AB1 3ET', { number: '4' }), (e) => /did not answer as expected: 404 \/domestic\/search\?postcode=AB1%203ET → \{"error":"Not Found"\}/.test(e.message) && e.tried.length === 4);
+  assert.deepEqual(seen, ['/domestic/search?postcode=AB1%203ET', '/domestic/search?postcode=AB13ET', '/domestic/search?postcodes=AB1%203ET', '/domestic/search?address=AB1%203ET']);
   // second form works
   let n = 0;
-  const net2 = async () => (++n === 1 ? { status: 400, body: 'bad postcode' } : ok({ data: [{ certificateNumber: '1', addressLine1: '4 Ingleby Paddocks', currentEnergyEfficiencyBand: 'C', registrationDate: '2021-01-01' }] }));
-  const e2 = await C.epcLookup(net2, 'T', 'OX5 3ET', { number: '4' });
+  const net2 = async () => (++n === 1 ? { status: 400, body: 'bad postcode' } : ok({ data: [{ certificateNumber: '1', addressLine1: '4 Orchard Way', currentEnergyEfficiencyBand: 'C', registrationDate: '2021-01-01' }] }));
+  const e2 = await C.epcLookup(net2, 'T', 'AB1 3ET', { number: '4' });
   assert.equal(e2.latest.band, 'C');
   // records with no readable address are shown, not silently dropped
-  const e3 = await C.epcLookup(async () => ok({ data: [{ uprn: 1, rating: 'C' }] }), 'T', 'OX5 3ET', { number: '4' });
+  const e3 = await C.epcLookup(async () => ok({ data: [{ uprn: 1, rating: 'C' }] }), 'T', 'AB1 3ET', { number: '4' });
   assert.match(e3.raw, /Address not found in/);
 });
 
@@ -540,12 +540,12 @@ test('the advert search uses Gemini with Google Search and follows its links wit
     [/gemini-2\.5-flash:generateContent/, (spec) => {
       const b = JSON.parse(spec.body);
       assert.deepEqual(b.tools, [{ google_search: {} }]);
-      assert.match(b.contents[0].parts[0].text, /The Dell, 4 Ingleby Paddocks/);
+      assert.match(b.contents[0].parts[0].text, /The Willows, 4 Orchard Way/);
       return ok(answer);
     }],
     [/grounding-api-redirect/, (spec) => { assert.equal(spec.follow, false); return { status: 302, body: '', location: 'https://www.rightmove.co.uk/properties/150912345' }; }]
   ]);
-  const a = await AI.findAdvert(net, { geminiKey: 'k' }, { address: 'The Dell, 4 Ingleby Paddocks, Kidlington, OX5 3FE' });
+  const a = await AI.findAdvert(net, { geminiKey: 'k' }, { address: 'The Willows, 4 Orchard Way, Middleton, AB1 3FE' });
   assert.equal(a.listings[0].url, 'https://www.rightmove.co.uk/properties/150912345');
   assert.equal(a.listings[0].status, 'Under offer');
   assert.equal(a.searchHtml, '<div>chips</div>');
@@ -561,10 +561,10 @@ test('the advert search uses Gemini with Google Search and follows its links wit
 
 test('only the house number and postcode: the street is found from the records', () => {
   assert.deepEqual(C.parseHouse(' 23 '), { number: '23', name: '', street: '' });
-  assert.deepEqual(C.parseHouse('The Dell'), { number: '', name: 'The Dell', street: '' });
-  assert.equal(C.pickStreet(['23, PHEASANT DRIVE, HIGH WYCOMBE', '21, PHEASANT DRIVE, HIGH WYCOMBE', 'FLAT 23, OTHER ROAD', '123 Long Lane'], { number: '23' }), 'Pheasant Drive');
-  assert.equal(C.pickStreet(['THE DELL, 4, INGLEBY PADDOCKS, ENSLOW'], { name: 'The Dell' }), 'Ingleby Paddocks');
-  assert.equal(C.pickStreet(['4, INGLEBY PADDOCKS'], { number: '5' }), '');
+  assert.deepEqual(C.parseHouse('The Willows'), { number: '', name: 'The Willows', street: '' });
+  assert.equal(C.pickStreet(['23, OAK AVENUE, EASTBURY', '21, OAK AVENUE, EASTBURY', 'FLAT 23, OTHER ROAD', '123 Long Lane'], { number: '23' }), 'Oak Avenue');
+  assert.equal(C.pickStreet(['THE WILLOWS, 4, ORCHARD WAY, LITTLEBROOK'], { name: 'The Willows' }), 'Orchard Way');
+  assert.equal(C.pickStreet(['4, ORCHARD WAY'], { number: '5' }), '');
 });
 
 test('EPC breakdown: each part with its rating, costs and improvements, in both register layouts', () => {
@@ -589,14 +589,14 @@ test('EPC breakdown: each part with its rating, costs and improvements, in both 
 
 test('Ofcom: broadband at the house and 4G/5G by network', () => {
   const bb = C.broadbandSummary([
-    { UPRN: 1, AddressShortDescription: '21 Pheasant Drive', MaxBbPredictedDown: 17, MaxSfbbPredictedDown: 80, MaxUfbbPredictedDown: 0, MaxBbPredictedUp: 1, MaxSfbbPredictedUp: 20 },
-    { UPRN: 2, AddressShortDescription: '23 Pheasant Drive', MaxBbPredictedDown: 17, MaxSfbbPredictedDown: 80, MaxUfbbPredictedDown: 1000, MaxUfbbPredictedUp: 220 }
-  ], { number: '23', street: 'Pheasant Drive' });
+    { UPRN: 1, AddressShortDescription: '21 Oak Avenue', MaxBbPredictedDown: 17, MaxSfbbPredictedDown: 80, MaxUfbbPredictedDown: 0, MaxBbPredictedUp: 1, MaxSfbbPredictedUp: 20 },
+    { UPRN: 2, AddressShortDescription: '23 Oak Avenue', MaxBbPredictedDown: 17, MaxSfbbPredictedDown: 80, MaxUfbbPredictedDown: 1000, MaxUfbbPredictedUp: 220 }
+  ], { number: '23', street: 'Oak Avenue' });
   assert.equal(bb.house.down, 1000);
   assert.equal(bb.house.up, 220);
   assert.equal(bb.tier, 'Gigabit');
   assert.equal(bb.postcodeWorst, 80);
-  const mob = C.mobileSummary([{ AddressShortDescription: '23 Pheasant Drive', EEVoiceIndoor: 4, EEVoiceIndoorNo4g: 3, EEData4GIndoor: 3, EEData4GOutdoor: 4, EEData5GOutdoor: 4, TFData4GIndoor: 0, VOData5GOutdoor: 0, H3Data4GOutdoor: 4 }], { number: '23' });
+  const mob = C.mobileSummary([{ AddressShortDescription: '23 Oak Avenue', EEVoiceIndoor: 4, EEVoiceIndoorNo4g: 3, EEData4GIndoor: 3, EEData4GOutdoor: 4, EEData5GOutdoor: 4, TFData4GIndoor: 0, VOData5GOutdoor: 0, H3Data4GOutdoor: 4 }], { number: '23' });
   assert.equal(mob.matched, true);
   assert.deepEqual(mob.operators.EE, { 'Calls indoor': 'Likely', '4G indoor': 'Limited', '4G outdoor': 'Likely', '5G outdoor': 'Likely' });
   assert.equal(mob.operators.O2['4G indoor'], 'None');
@@ -608,7 +608,7 @@ test('crime from police.uk: a year within 500 m, by type and street', async () =
   const crimeAt = (cat, lat, lng, street) => ({ category: cat, location: { latitude: String(lat), longitude: String(lng), street: { name: street } } });
   const net = stubNet([
     [/crimes-street-dates/, ok(months)],
-    [/all-crime.*date=2026-10/, ok([crimeAt('burglary', 51.8564, -1.3072, 'On or near Ingleby Paddocks'), crimeAt('anti-social-behaviour', 51.858, -1.31, 'On or near Station Road')])],
+    [/all-crime.*date=2026-10/, ok([crimeAt('burglary', 51.8564, -1.3072, 'On or near Orchard Way'), crimeAt('anti-social-behaviour', 51.858, -1.31, 'On or near Station Road')])],
     [/all-crime.*date=2026-09/, ok([crimeAt('vehicle-crime', 51.86, -1.31, 'On or near Station Road')])],
     [/all-crime.*date=2026-08/, { status: 503, body: '' }]
   ]);
@@ -625,10 +625,10 @@ test('crime from police.uk: a year within 500 m, by type and street', async () =
 test('schools: the nearest by phase, from the monthly data, with Ofsted links', async () => {
   const fields = ['urn', 'name', 'phase', 'type', 'ages', 'gender', 'religion', 'admissions', 'pupils', 'capacity', 'lat', 'lng', 'ofsted', 'ofstedDate', 'postcode', 'la', 'website', 'independent', 'special'];
   const rows = [
-    [1, 'Near Primary', 'Primary', 'Academy', '4 to 11', 'Mixed', '', '', 200, 210, 51.857, -1.306, 'Good', '2022-01-01', 'OX5 1AA', 'Oxfordshire', '', false, false],
-    [2, 'Far Primary', 'Primary', 'Academy', '4 to 11', 'Mixed', '', '', 200, 210, 51.95, -1.306, 'Good', '', 'OX5 1AB', 'Oxfordshire', '', false, false],
-    [3, 'Big Secondary', 'Secondary', 'Academy', '11 to 18', 'Mixed', '', '', 1100, 1200, 51.84, -1.29, 'Outstanding', '2023-02-01', 'OX5 2NT', 'Oxfordshire', '', false, false],
-    [4, 'Prep School', '', 'Other independent school', '3 to 13', 'Mixed', '', '', 300, 400, 51.86, -1.3, '', '', 'OX5 3XX', 'Oxfordshire', '', true, false]
+    [1, 'Near Primary', 'Primary', 'Academy', '4 to 11', 'Mixed', '', '', 200, 210, 51.857, -1.306, 'Good', '2022-01-01', 'AB1 1AA', 'Westshire', '', false, false],
+    [2, 'Far Primary', 'Primary', 'Academy', '4 to 11', 'Mixed', '', '', 200, 210, 51.95, -1.306, 'Good', '', 'AB1 1AB', 'Westshire', '', false, false],
+    [3, 'Big Secondary', 'Secondary', 'Academy', '11 to 18', 'Mixed', '', '', 1100, 1200, 51.84, -1.29, 'Outstanding', '2023-02-01', 'AB1 2NT', 'Westshire', '', false, false],
+    [4, 'Prep School', '', 'Other independent school', '3 to 13', 'Mixed', '', '', 300, 400, 51.86, -1.3, '', '', 'AB1 3XX', 'Westshire', '', true, false]
   ];
   const net = stubNet([[/schools\/259_-5\.json/, ok({ built: '2026-12-17', fields, rows })], [/schools\/.*\.json/, { status: 404, body: '' }]]);
   const sc = await C.schools(net, 51.8563, -1.3071);
@@ -643,39 +643,39 @@ test('schools: the nearest by phase, from the monthly data, with Ofsted links', 
 test('the full check: street found, planning by coordinates, 5 years for the postcode, new data in the AI and the PDF', async () => {
   const months = [{ date: '2026-10' }];
   const planitNear = { records: [
-    { reference: '22/01903/F', address: '4 Ingleby Paddocks Enslow OX5 3FE', postcode: 'OX5 3FE', description: 'Single storey rear extension', start_date: '2022-06-01', app_state: 'Permitted', url: 'https://planningregister.cherwell.gov.uk/Planning/Display/22/01903/F', distance: 0.01, area_name: 'Cherwell' },
-    { reference: '03/00001/F', address: '4 Ingleby Paddocks Enslow OX5 3FE', postcode: 'OX5 3FE', description: 'Conservatory', start_date: '2003-02-01', app_state: 'Permitted', url: 'https://planningregister.cherwell.gov.uk/Planning/Display/03/00001/F', distance: 0.01 },
-    { reference: '24/00002/F', address: '2 Ingleby Paddocks Enslow OX5 3FE', postcode: 'OX5 3FE', description: 'Fence, removal of condition 7 (permitted development rights)', start_date: '2024-03-01', app_state: 'Permitted', url: 'https://planningregister.cherwell.gov.uk/Planning/Display/24/00002/F', distance: 0.03 },
-    { reference: '12/00003/F', address: '2 Ingleby Paddocks Enslow OX5 3FE', postcode: 'OX5 3FE', description: 'Porch', start_date: '2012-03-01', app_state: 'Permitted', distance: 0.03 },
-    { reference: '19/00004/F', address: '9 Station Road Enslow OX5 3AX', postcode: 'OX5 3AX', description: 'Rear extension', start_date: '2019-03-01', app_state: 'Permitted', distance: 0.2 },
-    { reference: '05/00005/OUT', address: 'Land at Enslow', postcode: '', description: 'Outline application for 24 dwellings', start_date: '2005-03-01', app_state: 'Permitted', distance: 0.3 }
+    { reference: '22/01903/F', address: '4 Orchard Way Littlebrook AB1 3FE', postcode: 'AB1 3FE', description: 'Single storey rear extension', start_date: '2022-06-01', app_state: 'Permitted', url: 'https://planning.example-council.gov.uk/Planning/Display/22/01903/F', distance: 0.01, area_name: 'Mid District' },
+    { reference: '03/00001/F', address: '4 Orchard Way Littlebrook AB1 3FE', postcode: 'AB1 3FE', description: 'Conservatory', start_date: '2003-02-01', app_state: 'Permitted', url: 'https://planning.example-council.gov.uk/Planning/Display/03/00001/F', distance: 0.01 },
+    { reference: '24/00002/F', address: '2 Orchard Way Littlebrook AB1 3FE', postcode: 'AB1 3FE', description: 'Fence, removal of condition 7 (permitted development rights)', start_date: '2024-03-01', app_state: 'Permitted', url: 'https://planning.example-council.gov.uk/Planning/Display/24/00002/F', distance: 0.03 },
+    { reference: '12/00003/F', address: '2 Orchard Way Littlebrook AB1 3FE', postcode: 'AB1 3FE', description: 'Porch', start_date: '2012-03-01', app_state: 'Permitted', distance: 0.03 },
+    { reference: '19/00004/F', address: '9 Station Road Littlebrook AB1 3AX', postcode: 'AB1 3AX', description: 'Rear extension', start_date: '2019-03-01', app_state: 'Permitted', distance: 0.2 },
+    { reference: '05/00005/OUT', address: 'Land at Littlebrook', postcode: '', description: 'Outline application for 24 dwellings', start_date: '2005-03-01', app_state: 'Permitted', distance: 0.3 }
   ] };
   const net = stubNet([
-    [/api\.postcodes\.io\/postcodes\/OX53FE/, ok({ result: { postcode: 'OX5 3FE', latitude: 51.8563, longitude: -1.3071, admin_district: 'Cherwell', parish: 'Kirtlington', region: 'South East' } })],
+    [/api\.postcodes\.io\/postcodes\/AB13FE/, ok({ result: { postcode: 'AB1 3FE', latitude: 51.8563, longitude: -1.3071, admin_district: 'Mid District', parish: 'Northfield', region: 'South East' } })],
     [/postcodes\?lon/, ok({ result: [] })],
     [/landregistry/, ok(SPARQL)],
     [/planit.*krad=0\.35/, (spec) => { assert.match(spec.url, /lat=51\.856300&lng=-1\.307100/); assert.doesNotMatch(spec.url, /pcode=/); return ok(planitNear); }],
     [/planit.*krad=2/, ok({ records: [] })],
     [/planning\.data/, ok({ entities: [] })], [/GetFeatureInfo/, ok({ features: [] })], [/flood-monitoring/, ok({ items: [] })], [/historic-landfill/, ok({ features: [] })],
-    [/crimes-street-dates/, ok(months)], [/all-crime/, ok([{ category: 'burglary', location: { latitude: '51.8563', longitude: '-1.3071', street: { name: 'On or near Ingleby Paddocks' } } }])],
+    [/crimes-street-dates/, ok(months)], [/all-crime/, ok([{ category: 'burglary', location: { latitude: '51.8563', longitude: '-1.3071', street: { name: 'On or near Orchard Way' } } }])],
     [/raw\.githubusercontent\.com.*index\.json/, ok({ built: '2026-12-17' })], [/raw\.githubusercontent/, { status: 404, body: '' }],
-    [/broadband\/coverage\/OX53FE/, (spec) => { assert.equal(spec.headers['Ocp-Apim-Subscription-Key'], 'bb'); return ok({ Availability: [{ AddressShortDescription: '4 Ingleby Paddocks', MaxUfbbPredictedDown: 1000, MaxUfbbPredictedUp: 1000 }] }); }],
-    [/mobile\/coverage\/OX53FE/, ok({ Availability: [{ AddressShortDescription: '4 Ingleby Paddocks', EEData4GIndoor: 4, EEData5GOutdoor: 3 }] })]
+    [/broadband\/coverage\/AB13FE/, (spec) => { assert.equal(spec.headers['Ocp-Apim-Subscription-Key'], 'bb'); return ok({ Availability: [{ AddressShortDescription: '4 Orchard Way', MaxUfbbPredictedDown: 1000, MaxUfbbPredictedUp: 1000 }] }); }],
+    [/mobile\/coverage\/AB13FE/, ok({ Availability: [{ AddressShortDescription: '4 Orchard Way', EEData4GIndoor: 4, EEData5GOutdoor: 3 }] })]
   ]);
-  const data = await C.runAll({ house: { number: '4' }, postcode: 'OX5 3FE' },
+  const data = await C.runAll({ house: { number: '4' }, postcode: 'AB1 3FE' },
     { net, pause: async () => {}, now: Date.parse('2026-12-14'), broadbandKey: 'bb', mobileKey: 'mob', findAdvert: async () => ({ listings: [], pages: [], councilTax: { band: 'F', annual: 3251, year: '2026/27' }, by: 'Gemini 2.5 Flash with Google Search' }) });
-  assert.equal(data.house.street, 'Ingleby Paddocks');
+  assert.equal(data.house.street, 'Orchard Way');
   assert.deepEqual(data.planning.house.map((a) => a.ref), ['22/01903/F', '03/00001/F'], 'the whole history of the house');
   assert.deepEqual(data.planning.postcode.map((a) => a.ref), ['24/00002/F'], 'the rest of the postcode: 5 years only');
   assert.deepEqual(data.planning.major.map((a) => a.ref), ['05/00005/OUT'], 'a larger scheme close by, of any age');
   assert.equal(data.planning.nearby, undefined);
-  assert.equal(data.planning.register, 'https://planningregister.cherwell.gov.uk/');
+  assert.equal(data.planning.register, 'https://planning.example-council.gov.uk/');
   assert.equal(data.broadband.tier, 'Gigabit');
   assert.equal(data.mobile.operators.EE['4G indoor'], 'Likely');
   assert.equal(data.crime.burglary, 1);
   assert.deepEqual(data.schools.primary, []);
   assert.ok(data.insurance.factors.some((f) => f.factor === 'Subsidence'));
-  const text = AI.compactData(data, { house: data.house, postcode: 'OX5 3FE' });
+  const text = AI.compactData(data, { house: data.house, postcode: 'AB1 3FE' });
   assert.match(text, /CRIME \(police\.uk/);
   assert.match(text, /BROADBAND \(Ofcom predicted\): at the house up to 1000 Mbit\/s/);
   assert.match(text, /COUNCIL TAX \(web search; check on the VOA site\): band F, about £3,251 a year/);
@@ -685,7 +685,7 @@ test('the full check: street found, planning by coordinates, 5 years for the pos
     sections: [{ title: 'Energy and construction', rating: 'Watch', summary: 's', findings: [] }], restrictions: [{ restriction: 'Permitted development rights removed', detail: 'Condition 7 of the estate permission', source: 'PlanIt', certainty: 'Likely' }],
     questions: { agent: [], solicitor: [], surveyor: [] }, still_needed: [] };
   data.epc = { latest: { band: 'D', score: 60, potentialBand: 'B', potentialScore: 82, features: [{ name: 'Walls', description: 'Cavity, insulated', rating: 'Good' }], costs: { Heating: { current: 1200 } }, recommendations: [] }, house: [], count: 1 };
-  const pdf = Buffer.from(P.housePdf(AI.tidyReport ? AI.tidyReport(report) : report, { address: '4 Ingleby Paddocks', date: '14 Dec 2026', pictures: {} }, data), 'base64').toString('latin1');
+  const pdf = Buffer.from(P.housePdf(AI.tidyReport ? AI.tidyReport(report) : report, { address: '4 Orchard Way', date: '14 Dec 2026', pictures: {} }, data), 'base64').toString('latin1');
   assert.match(pdf, /Restrictions on changes/);
   assert.match(pdf, /Permitted development rights removed/);
   assert.match(pdf, /What is good and what is not/i);

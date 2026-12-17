@@ -49,10 +49,10 @@
     var number = normText(house && house.number);
     var name = normText(house && house.name);
     var street = normText(house && house.street);
-    // "The Dell" also matches "Dell"; a name of one generic word is not enough on its own
+    // "The Willows" also matches "Willows"; a name of one generic word is not enough on its own
     if (name) {
-      // The name's words in order ("The Dell" also matches "Dell"), but not when they are part of
-      // a different name ("Dell Cottage")
+      // The name's words in order ("The Willows" also matches "Willows"), but not when they are part of
+      // a different name ("Willows Cottage")
       var nameWords = name.split(' ').filter(function (w) { return w !== 'THE'; });
       var phrase = ' ' + nameWords.join(' ') + ' ';
       var at = a.indexOf(phrase);
@@ -828,11 +828,11 @@
   function parseHouse(text) {
     var t = String(text || '').trim().replace(/\s+/g, ' ');
     if (/^\d+[A-Za-z]?$/.test(t)) return { number: t.toUpperCase(), name: '', street: '' };
-    var m = /^(\d+[A-Za-z]?)[, ]+(.+)$/.exec(t);          // "23 Pheasant Drive"
+    var m = /^(\d+[A-Za-z]?)[, ]+(.+)$/.exec(t);          // "23 Oak Avenue"
     if (m) return { number: m[1].toUpperCase(), name: '', street: m[2] };
     return { number: '', name: t, street: '' };
   }
-  /** The street in an address line such as "23, PHEASANT DRIVE, HIGH WYCOMBE" or "Flat 2, 23 Pheasant Drive". */
+  /** The street in an address line such as "23, OAK AVENUE, EASTBURY" or "Flat 2, 23 Oak Avenue". */
   function streetFrom(address, house) {
     var parts = String(address || '').split(',').map(function (x) { return x.trim(); }).filter(Boolean);
     for (var i = 0; i < parts.length; i++) {
