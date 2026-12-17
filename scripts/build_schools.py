@@ -140,6 +140,8 @@ def ofsted_grades():
     overall_c = col('overall effectiveness') or col('overall', 'effectiveness')
     date_c = col('inspection', 'end', 'date') or col('publication', 'date') or col('inspection', 'date')
     card = [h for h in heads if any(w in h.lower() for w in REPORT_CARD) and 'previous' not in h.lower() and 'oeif' not in h.lower()]
+    other_overall = [h for h in heads if 'overall effectiveness' in h.lower() and h != overall_c]
+    print('other overall columns:', other_overall, '| graded/date columns:', [h for h in heads if 'graded' in h.lower() or 'date' in h.lower()][:12])
     oeif_parts = [(h, n) for w, n in (('quality of education', 'Quality of education'), ('behaviour and attitudes', 'Behaviour'), ('personal development', 'Personal development'), ('leadership and management', 'Leadership'))
                   for h in heads if 'oeif' in h.lower() and w in h.lower()]
     oeif_date_c = next((h for h in heads if 'oeif' in h.lower() and 'publication' in h.lower()), None) or next((h for h in heads if 'oeif' in h.lower() and 'start date' in h.lower()), None)
@@ -163,6 +165,12 @@ def ofsted_grades():
         if not grade and overall_c:
             v = (r.get(overall_c) or '').strip()
             grade = GRADES.get(v, v if v and v.lower() not in ('null', 'not judged', '9', 'na') else '')
+            for h in other_overall:          # an earlier graded inspection, when the latest was ungraded
+                if grade:
+                    break
+                v = (r.get(h) or '').strip()
+                if v in GRADES:
+                    grade = GRADES[v]
             if not grade and oeif_parts:
                 # from September 2024 to November 2025 there was no overall grade, only these judgements
                 bits = []
