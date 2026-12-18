@@ -602,7 +602,7 @@
           return '<tr><td>' + esc(x.room) + (x.note ? '<div class="src">' + esc(x.note) + '</div>' : '') + '</td><td>' + esc(x.size || '') + '</td><td class="n">' + (x.area_m2 != null ? esc(x.area_m2) : '') + '</td></tr>';
         }) + '</table>' : '';
         return '<details class="sec"><summary><span class="ttl">' + esc(s.title) + '</span><span class="chip ' + chipClass(s.rating) + '">' + esc(s.rating) + '</span></summary><div class="body"><p>' + esc(s.summary) + '</p>' +
-          (s.findings.length ? '<ul class="find">' + list(s.findings, function (f) { return '<li>' + esc(f.text) + (f.source ? ' <span class="src">(' + esc(f.source) + ')</span>' : '') + '</li>'; }) + '</ul>' : '') + rooms +
+          (HousePdf.newFindings(s).length ? '<ul class="find">' + list(HousePdf.newFindings(s), function (f) { return '<li>' + esc(f.text) + (f.source ? ' <span class="src">(' + esc(f.source) + ')</span>' : '') + '</li>'; }) + '</ul>' : '') + rooms +
           (s.title === 'Layout and floor plan' ? shotsHtml(pics.floorplan, 'Floor plan') : s.title === 'Energy and construction' ? shotsHtml(pics.epc, 'EPC') : '') +
           (s.title === 'Crime' && d && d.crime ? '<h3>The figures</h3>' + crimeHtml(d.crime) : '') + '</div></details>';
       });

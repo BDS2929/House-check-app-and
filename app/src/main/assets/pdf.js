@@ -581,10 +581,28 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
       [{ text: '', color: GREY }, { text: t.detail + '.' + (t.all ? ' ' + t.all + '.' : ''), color: GREY }]];
   }
 
+  /** A section's findings, without those that repeat its summary (most of their words already in it). */
+  function newFindings(x) {
+    var STOP = /^(were|was|are|this|that|with|within|over|from|into|than|they|their|there|have|has|been|total|period|about|which|also|some|more|most|only|house|property)$/;
+    var words = function (t) {
+      return String(t || '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter(function (w) { return w.length > 3 && !STOP.test(w); })
+        .map(function (w) { return w.replace(/(ing|ed|es|s)$/, '').replace(/^report$/, 'record'); });
+    };
+    var seen = {}; words(x.summary).forEach(function (w) { seen[w] = 1; });
+    return (x.findings || []).filter(function (f) {
+      var w = words(f.text);
+      if (!w.length) return false;
+      var known = w.filter(function (v) { return seen[v]; }).length;
+      w.forEach(function (v) { seen[v] = 1; });
+      return known / w.length < 0.6;
+    });
+  }
+
   /** The crime figures and every crime recorded near the house. */
   function crimePdf(d, cr) {
-    d.para(cr.total + ' crimes recorded within ' + cr.radiusM + ' m from ' + cr.from + ' to ' + cr.to + ' (' + cr.months + ' months). Burglary ' + cr.burglary + ', vehicle crime ' + cr.vehicle + '; burglary or vehicle crime within 150 m: ' + cr.near150 + '.', { size: 9.5 });
-    d.table([{ title: 'Type', w: 0.75 }, { title: 'Count', w: 0.25, align: 'right' }], cr.byCategory.slice(0, 14).map(function (c) { return [c.category, { text: String(c.count), bold: true }]; }));
+    d.table([{ title: 'Type, ' + cr.months + ' months to ' + cr.to + ', within ' + cr.radiusM + ' m', w: 0.75 }, { title: 'Count', w: 0.25, align: 'right' }],
+      cr.byCategory.slice(0, 14).map(function (c) { return [c.category, { text: String(c.count), bold: true }]; })
+        .concat([[{ text: 'Total', bold: true }, { text: String(cr.total), bold: true }], [{ text: 'Burglary or vehicle crime within 150 m', color: GREY }, { text: String(cr.near150), bold: true }]]));
     if (cr.streets.length) d.para('Most often recorded on: ' + cr.streets.map(function (x) { return x.street + ' (' + x.count + ')'; }).join(', ') + '.', { size: 8, color: GREY });
     if ((cr.list || []).length) {
       d.sub('Every crime, nearest first');
@@ -875,7 +893,7 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
         used[x.title] = 1;
         if (a.length > 1) d.sub(x.title, x.rating);
         d.para(x.summary, { after: 5 });
-        x.findings.forEach(function (f) { d.para('•  ' + f.text + (f.source ? ' (' + f.source + ')' : ''), { indent: 6, size: 9, color: '#3A4357', after: 2 }); });
+        newFindings(x).forEach(function (f) { d.para('•  ' + f.text, { indent: 6, size: 9, color: '#3A4357', after: 2 }); });
       });
       if (a.length) d.y += 4;
       t.data();
@@ -884,7 +902,7 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
     sections.filter(function (x) { return !used[x.title]; }).forEach(function (x) {
       d.heading(x.title, RATING[x.rating] || NONE, { text: x.rating, color: RATING[x.rating] || NONE });
       d.para(x.summary, { after: 5 });
-      x.findings.forEach(function (f) { d.para('•  ' + f.text + (f.source ? ' (' + f.source + ')' : ''), { indent: 6, size: 9, color: '#3A4357', after: 2 }); });
+      newFindings(x).forEach(function (f) { d.para('•  ' + f.text, { indent: 6, size: 9, color: '#3A4357', after: 2 }); });
     });
 
     if (r) {
@@ -911,7 +929,7 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
     return p.base64();
   }
 
-  var api = { Pdf: Pdf, housePdf: housePdf, widthOf: widthOf, jpegSize: jpegSize };
+  var api = { Pdf: Pdf, housePdf: housePdf, newFindings: newFindings, widthOf: widthOf, jpegSize: jpegSize };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else window.HousePdf = api;
 })();

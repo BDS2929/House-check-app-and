@@ -1042,3 +1042,10 @@ test('the house\'s exact position from Google\'s address lookup, only when it is
   assert.match((await C.geocodeHouse(answer(res('ROOFTOP', 'AB1 3FF', 51.857, -1.308)), 'k', '4 Orchard Way, Middleton, AB1 3FE', 'AB1 3FE', centre)).why, /another postcode/);
   await assert.rejects(C.geocodeHouse(answer({ status: 'REQUEST_DENIED', error_message: 'This API project is not authorized to use this API.' }), 'k', '4 Orchard Way, Middleton, AB1 3FE', 'AB1 3FE', centre), /turn on Geocoding API/);
 });
+
+test('findings that repeat the summary are left out', () => {
+  const x = { summary: '8 crimes were recorded within 500 metres over 12 months, including 1 burglary and 1 vehicle crime.', findings: [
+    { text: '8 total crimes were reported within 500 metres over the 12-month period.' },
+    { text: 'Two incidents were recorded 15 metres away on Ingleby Paddocks: ask the neighbours about them.' }] };
+  assert.deepEqual(P.newFindings(x).map((f) => f.text.slice(0, 13)), ['Two incidents']);
+});
