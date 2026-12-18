@@ -219,6 +219,8 @@
       out.push('');
       out.push('CRIME (public street-level data, within ' + cr.radiusM + ' m, ' + cr.from + ' to ' + cr.to + ', ' + cr.months + ' months): ' + cr.total + ' in total; burglary ' + cr.burglary + '; vehicle crime ' + cr.vehicle + '; burglary or vehicle crime within 150 m: ' + cr.near150);
       out.push('BY TYPE: ' + cr.byCategory.map(function (c) { return c.category + ' ' + c.count; }).join('; '));
+      var crl = cr.rate && Checks && Checks.crimeRateLines ? Checks.crimeRateLines(cr.rate) : null;
+      if (crl) out.push('CRIME RATE AND RATING (use this rating, do not make up another): ' + crl.head + ' ' + crl.rows.map(function (r) { return r[0] + ' ' + r[1] + (r[2] ? ' (near the house is ' + r[2] + ')' : ''); }).join('; ') + '. ' + crl.note);
       if (cr.streets.length) out.push('STREETS WITH MOST CRIMES: ' + cr.streets.map(function (x) { return x.street + ' ' + x.count; }).join('; '));
       if ((cr.list || []).length) out.push('NEAREST CRIMES (month, type, nearest public point, distance, outcome): ' + cr.list.slice(0, 25).map(function (x) { return [x.month, x.type, x.street, x.distanceM != null ? x.distanceM + ' m' : '', x.outcome].filter(Boolean).join(', '); }).join('; '));
     }

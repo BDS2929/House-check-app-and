@@ -1049,3 +1049,28 @@ test('findings that repeat the summary are left out', () => {
     { text: 'Two incidents were recorded 15 metres away on Ingleby Paddocks: ask the neighbours about them.' }] };
   assert.deepEqual(P.newFindings(x).map((f) => f.text.slice(0, 13)), ['Two incidents']);
 });
+
+test('crime rating against the district, the county police area and the country', () => {
+  const C = require('../app/src/main/assets/checks.js');
+  assert.strictEqual(C.crimeClass(50, 100), 'Low');
+  assert.strictEqual(C.crimeClass(80, 100), 'Below average');
+  assert.strictEqual(C.crimeClass(120, 100), 'Above average');
+  assert.strictEqual(C.crimeClass(150, 100), 'High');
+  const list = [];
+  for (let i = 0; i < 60; i++) list.push({ slug: 'burglary', distanceM: 100 + i });
+  for (let i = 0; i < 40; i++) list.push({ slug: 'anti-social-behaviour', distanceM: 50 });
+  const cr = { radiusM: 500, months: 12, list };
+  const rates = { period: 'June 2026', englandWales: 84.6, pfa: { E23000029: { name: 'Thames Valley', rate: 64.1 } }, csp: { E22000305: { name: 'Cherwell', rate: 69.7 } }, cspPeriod: 'March 2024' };
+  const r = C.crimeRateOf(cr, { people: 1000, postcodes: 40, radiusM: 500 }, rates, { districtCode: 'E07000177', district: 'Cherwell', pfaCode: 'E23000029', pfa: 'Thames Valley' });
+  assert.strictEqual(r.crimes, 60);
+  assert.strictEqual(r.local, 60);
+  assert.strictEqual(r.classNational, 'Below average');
+  assert.strictEqual(r.classCounty, 'Below average');
+  assert.strictEqual(r.district.name, 'Cherwell');
+  const l = C.crimeRateLines(r);
+  assert.match(l.head, /^Below average: 60 crimes per 1,000/);
+  assert.strictEqual(l.rows.length, 4);
+  const few = C.crimeRateOf(cr, { people: 200, postcodes: 5, radiusM: 1500 }, rates, {}, { crimes: 30 });
+  assert.strictEqual(few.local, null);
+  assert.match(C.crimeRateLines(few).head, /^No rating/);
+});

@@ -196,7 +196,8 @@
       postcode: r.postcode || pc, lat: r.latitude, lng: r.longitude,
       district: r.admin_district || '', ward: r.admin_ward || '', parish: r.parish || '',
       county: r.admin_county || '', region: r.region || '', country: r.country || '',
-      constituency: r.parliamentary_constituency || '', districtCode: (r.codes && r.codes.admin_district) || ''
+      constituency: r.parliamentary_constituency || '', districtCode: (r.codes && r.codes.admin_district) || '',
+      pfa: r.pfa || '', pfaCode: (r.codes && r.codes.pfa) || ''
     };
   }
 
@@ -1257,6 +1258,107 @@
     };
   }
 
+  /* Crime rate: crimes (not anti-social behaviour) per 1,000 residents in a year near the house, against
+     the district, the county's police force area and England and Wales (ONS police recorded crime and
+     Census 2021 residents per postcode, both built monthly into the app's data branch). */
+  var DATA_URL = 'https://raw.githubusercontent.com/BDS2929/House-check-app-and/data/';
+  /** Crimes in a year within a distance, without anti-social behaviour (for a wider rate in quiet places). */
+  async function crimeCount(net, lat, lng, pause, radiusM, months) {
+    var poly = polygonAround(lat, lng, radiusM, 16), n = 0, ok = 0;
+    for (var i = 0; i < months.length; i++) {
+      try {
+        var res = null;
+        for (var t = 0; t < 4; t++) {
+          res = await net({ url: 'https://data.police.uk/api/crimes-street/all-crime?poly=' + poly + '&date=' + months[i], timeout: 40 });
+          if (res.status !== 429) break;
+          if (pause) await pause(1500 * (t + 1));
+        }
+        parseJson(res, 'Police data').forEach(function (c) {
+          if (c.category !== 'anti-social-behaviour' && c.location && distanceM(lat, lng, parseFloat(c.location.latitude), parseFloat(c.location.longitude)) <= radiusM) n++;
+        });
+        ok++;
+      } catch (e) { /* a missing month is scaled up below */ }
+      if (pause) await pause(250);
+    }
+    return ok ? { crimes: Math.round(n * 12 / ok), months: ok } : null;
+  }
+  /** People living within a distance: the postcodes around the house (at most 100) and their Census 2021 residents. */
+  async function residentsWithin(net, lat, lng, radiusM) {
+    var res = await net({ url: 'https://api.postcodes.io/postcodes?lon=' + lng + '&lat=' + lat + '&radius=' + radiusM + '&limit=100', timeout: 40 });
+    var list = (parseJson(res, 'Postcodes nearby').result || []).filter(function (x) { return x && x.postcode; });
+    if (!list.length) return null;
+    // in dense streets the 100 postcodes stop short of the distance: the rate then uses the 100th postcode's distance
+    var r = list.length >= 100 ? Math.max.apply(null, list.map(function (x) { return x.distance || 0; })) : radiusM;
+    var files = {}, people = 0, counted = 0;
+    for (var i = 0; i < list.length; i++) {
+      var pc = list[i].postcode.replace(/\s+/g, '').toUpperCase(), d = pc.slice(0, -3);
+      if (!(d in files)) {
+        var f = await net({ url: DATA_URL + 'pop/' + d + '.json', timeout: 40 });
+        files[d] = f.status === 200 ? parseJson(f, 'Residents') : null;
+      }
+      if (files[d] && files[d][pc] != null) { people += files[d][pc]; counted++; }
+    }
+    if (!Object.keys(files).some(function (k) { return files[k]; })) return null;
+    return { people: people, postcodes: counted, radiusM: Math.round(r) };
+  }
+  async function crimeRates(net) {
+    var res = await net({ url: DATA_URL + 'crime_rates.json', timeout: 40 });
+    return res.status === 404 ? null : parseJson(res, 'Crime rates');
+  }
+  /** Low, Below average, Above average or High: the local rate against another area's rate. */
+  function crimeClass(local, other) {
+    if (local == null || !other) return '';
+    var r = local / other;
+    return r < 0.7 ? 'Low' : r < 1 ? 'Below average' : r <= 1.4 ? 'Above average' : 'High';
+  }
+  /**
+   * The rate near the house and each comparison. cr: the 500 m crime check; residents: people within the
+   * distance; wider: {crimes} over a wider distance when few people live within 500 m; rates: crime_rates.json.
+   */
+  function crimeRateOf(cr, residents, rates, loc, wider) {
+    if (!cr || !residents) return null;
+    var radius = residents.radiusM || cr.radiusM, crimes;
+    if (wider) crimes = wider.crimes;
+    else crimes = Math.round((cr.list || []).filter(function (x) { return x.slug !== 'anti-social-behaviour' && x.distanceM != null && x.distanceM <= radius; }).length * 12 / Math.max(1, cr.months));
+    var out = { people: residents.people, postcodes: residents.postcodes, crimes: crimes, radiusM: radius, local: null, district: null, force: null, englandWales: null, period: '' };
+    if (residents.people >= 500) out.local = Math.round(crimes / residents.people * 10000) / 10;
+    if (rates) {
+      out.period = rates.period || '';
+      out.englandWales = rates.englandWales || null;
+      var pick = function (table, code, name) {
+        if (!table) return null;
+        if (code && table[code]) return { name: table[code].name || name, rate: table[code].rate };
+        var want = squash(name);
+        var k = want && Object.keys(table).filter(function (x) { return squash(table[x].name) === want; })[0];
+        return k ? { name: table[k].name, rate: table[k].rate } : null;
+      };
+      out.district = pick(rates.csp, loc.districtCode, loc.district);
+      if (out.district && rates.cspPeriod && rates.cspPeriod !== rates.period) out.district.period = rates.cspPeriod;
+      out.force = pick(rates.pfa, loc.pfaCode, loc.pfa);
+    }
+    if (out.local != null) {
+      out.classNational = crimeClass(out.local, out.englandWales);
+      out.classCounty = out.force ? crimeClass(out.local, out.force.rate) : '';
+      out.classDistrict = out.district ? crimeClass(out.local, out.district.rate) : '';
+      out.rating = out.classNational || out.classCounty || out.classDistrict;
+    }
+    return out;
+  }
+  /** The crime rate as words and rows, for the screen, the PDF and the AI. */
+  function crimeRateLines(r) {
+    if (!r) return null;
+    var rows = [];
+    if (r.local != null) rows.push(['Near the house (within ' + r.radiusM + ' m)', r.local, '', 'about ' + r.people.toLocaleString('en-GB') + ' residents, ' + r.crimes + ' crimes a year']);
+    if (r.district) rows.push([r.district.name + ' (district)', r.district.rate, r.classDistrict || '', r.district.period ? 'year ending ' + r.district.period : '']);
+    if (r.force) rows.push([r.force.name + ' (county police area)', r.force.rate, r.classCounty || '', '']);
+    if (r.englandWales) rows.push(['England and Wales (national)', r.englandWales, r.classNational || '', '']);
+    var head = r.local == null ? 'No rating: only about ' + r.people + ' people live within ' + r.radiusM + ' m, too few for a fair rate (crimes there are mostly on roads, shops or workplaces).'
+      : r.rating + ': ' + r.local + ' crimes per 1,000 residents a year near the house' +
+        (r.englandWales ? ', against ' + r.englandWales + ' nationally' : '') + (r.force ? ' and ' + r.force.rate + ' in the ' + r.force.name + ' police area' : '') + '.';
+    return { head: head, rating: r.local == null ? '' : r.rating, rows: rows,
+      note: 'Crimes per 1,000 residents in a year, without anti-social behaviour. The rating compares the rate near the house with each area: Low is under 70% of that area\'s rate, Below average 70 to 100%, Above average 100 to 140%, High over 140%. Near the house: the last 12 months of street-level police data and Census 2021 residents. Areas: police recorded crime excluding fraud' + (r.period ? ', year ending ' + r.period : '') + '. The county figure is the police force area, the nearest county-level figure published. Shops, stations and town centres raise a rate because their visitors are not residents.' };
+  }
+
   /* ------------------------------------------------------------------ council tax (each council's Band D, built monthly from public data into the app's data branch) */
 
   var COUNCIL_TAX_URL = 'https://raw.githubusercontent.com/BDS2929/House-check-app-and/data/counciltax.json';
@@ -1708,7 +1810,23 @@
     if (!has.crime) data.crime = notHere('crime', 'crime');
     else data.crime = await attempt('crime', 'Crime in the last 12 months…', async function () {
       var c = await crime(net, lat, lng, pause);
-      note('crime', 'ok', c.total + ' crimes within 500 m in ' + c.months + ' months; ' + c.burglary + ' burglaries');
+      if (nation === 'England' || nation === 'Wales') {
+        try {
+          // few people within 500 m (villages, the countryside): the rate is taken over 1.5 km instead
+          var people = await residentsWithin(net, lat, lng, c.radiusM), wider = null;
+          if (!people || people.people < 500) {
+            var far = await residentsWithin(net, lat, lng, 1500);
+            if (far && far.people > (people ? people.people : 0)) {
+              wider = await crimeCount(net, lat, lng, pause, far.radiusM, (c.perMonth || []).map(function (m) { return m.month; }));
+              if (wider) people = far;
+            }
+          }
+          c.rate = crimeRateOf(c, people, await crimeRates(net), data.location, wider);
+          if (c.rate) diag('Crime rate: ' + JSON.stringify(c.rate));
+        } catch (e) { diag('Crime rate: ' + (e.message || e)); }
+      }
+      note('crime', 'ok', c.total + ' crimes within 500 m in ' + c.months + ' months; ' + c.burglary + ' burglaries' +
+        (c.rate && c.rate.local != null ? '; ' + c.rate.local + ' per 1,000 residents a year, ' + c.rate.rating : ''));
       return c;
     });
 
@@ -1742,7 +1860,7 @@
     links: links, runAll: runAll, lookupPostcode: lookupPostcode, UA_NOTE: UA_NOTE, titleCase: titleCase, isMajor: isMajor,
     epcRecords: epcRecords, cleanEpc: cleanEpc, epcLookup: epcLookup, bandOf: bandOf, epcBreakdown: epcBreakdown, ratingWord: ratingWord,
     googleSearch: googleSearch, registerOf: registerOf,
-    parseHouse: parseHouse, geocodeHouse: geocodeHouse, floorsText: floorsText, completeEpc: completeEpc, pdSignals: pdSignals, radonAt: radonAt, clayAt: clayAt, coalAt: coalAt, pastFloods: pastFloods, streetFrom: streetFrom, pickStreet: pickStreet, broadbandSummary: broadbandSummary, mobileSummary: mobileSummary,
+    parseHouse: parseHouse, geocodeHouse: geocodeHouse, floorsText: floorsText, completeEpc: completeEpc, pdSignals: pdSignals, crimeClass: crimeClass, crimeRateOf: crimeRateOf, crimeRateLines: crimeRateLines, residentsWithin: residentsWithin, radonAt: radonAt, clayAt: clayAt, coalAt: coalAt, pastFloods: pastFloods, streetFrom: streetFrom, pickStreet: pickStreet, broadbandSummary: broadbandSummary, mobileSummary: mobileSummary,
     polygonAround: polygonAround, crime: crime, schools: schools, schoolCells: schoolCells, insuranceFactors: insuranceFactors, INSURANCE_AVERAGE: INSURANCE_AVERAGE,
     NATIONS: NATIONS, ELSEWHERE: ELSEWHERE, nationOf: nationOf, floodSources: floodSources, NRW: NRW, SEPA: SEPA, mapUrl: mapUrl, landfillWales: landfillWales, floodSource: floodSource,
     merc: merc, tileBox: tileBox, staticBox: staticBox, unmerc: unmerc, wmsBox: wmsBox, legendUrl: legendUrl

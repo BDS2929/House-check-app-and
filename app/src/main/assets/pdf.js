@@ -600,6 +600,15 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
 
   /** The crime figures and every crime recorded near the house. */
   function crimePdf(d, cr) {
+    var crl = cr.rate && Checks.crimeRateLines ? Checks.crimeRateLines(cr.rate) : null;
+    if (crl) {
+      d.sub('Compared with the county and the country');
+      d.para(crl.head, { size: 10, bold: true });
+      if (crl.rows.length) d.table([{ title: 'Area', w: 0.42 }, { title: 'Crimes per 1,000 a year', w: 0.2, align: 'right' }, { title: 'Near the house is', w: 0.38 }],
+        crl.rows.map(function (r) { return [r[0] + (r[3] ? '\n' + r[3] : ''), { text: String(r[1]), bold: true }, r[2] ? { text: r[2], bold: true, color: r[2] === 'Low' || r[2] === 'Below average' ? GOOD : r[2] === 'Above average' ? WARN : BAD } : '']; }));
+      d.para(crl.note, { size: 8, color: GREY });
+      d.sub('Crimes within ' + cr.radiusM + ' m');
+    }
     d.table([{ title: 'Type, ' + cr.months + ' months to ' + cr.to + ', within ' + cr.radiusM + ' m', w: 0.75 }, { title: 'Count', w: 0.25, align: 'right' }],
       cr.byCategory.slice(0, 14).map(function (c) { return [c.category, { text: String(c.count), bold: true }]; })
         .concat([[{ text: 'Total', bold: true }, { text: String(cr.total), bold: true }], [{ text: 'Burglary or vehicle crime within 150 m', color: GREY }, { text: String(cr.near150), bold: true }]]));
@@ -847,7 +856,12 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
       { id: 'ground', title: 'Ground and environment', ai: ['Ground and environment'],
         tile: hz && (hz.radon || hz.clay || hz.coal) ? { value: [hz.radon ? 'Radon ' + hz.radon.band + '/6' : '', hz.clay ? 'Clay ' + hz.clay.class.toLowerCase() : ''].filter(Boolean).join(', '), sub: [hz.coal ? (hz.coal.reporting ? 'coal mining area' : 'outside the coalfield') : '', data.landfill ? (data.landfill.length ? data.landfill.length + ' landfill site' + (data.landfill.length > 1 ? 's' : '') + ' within 1 km' : 'no landfill within 1 km') : ''].filter(Boolean).join(' · '), color: (hz.radon && hz.radon.band >= 4) || (hz.clay && hz.clay.class === 'Probable') || (hz.coal && hz.coal.highRisk) ? BAD : (hz.radon && hz.radon.band >= 2) || (hz.clay && hz.clay.class === 'Possible') || (hz.coal && hz.coal.reporting) || (data.landfill && data.landfill.length) ? WARN : GOOD } : tileOf('Historic landfill'),
         data: function () { var rows = hz ? hazardRows(hz) : []; if (rows.length) { d.sub('Radon, subsidence and mining'); d.table([{ title: 'Check', w: 0.25 }, { title: 'Result', w: 0.22 }, { title: 'What it means', w: 0.53 }], rows); } if (data && data.landfill) groundData(d, data); } },
-      { id: 'crime', title: 'Crime', ai: ['Crime'], tile: cr ? { value: cr.total + ' in ' + cr.months + ' months', sub: 'Within ' + cr.radiusM + ' m · burglary ' + cr.burglary + ', vehicle ' + cr.vehicle, color: BLUE } : null,
+      { id: 'crime', title: 'Crime', ai: ['Crime'], tile: cr ? (function (rt) {
+          var rate = rt && rt.local != null;
+          return { value: rate ? rt.rating : cr.total + ' in ' + cr.months + ' months',
+            sub: (rate ? rt.local + ' per 1,000 a year' + (rt.englandWales ? ' (national ' + rt.englandWales + ')' : '') + ' · ' : '') + cr.total + ' within ' + cr.radiusM + ' m in ' + cr.months + ' months · burglary ' + cr.burglary,
+            color: !rate ? BLUE : rt.rating === 'Low' || rt.rating === 'Below average' ? GOOD : rt.rating === 'Above average' ? WARN : BAD };
+        })(cr.rate) : null,
         data: function () { if (cr) crimePdf(d, cr); } },
       { id: 'schools', title: 'Schools', ai: ['Schools'], tile: sc && (sc.primary[0] || sc.secondary[0]) ? (function (o) { return { value: o.ofsted ? cap(o.ofsted, 24) : (o.distanceM >= 1000 ? (o.distanceM / 1000).toFixed(1) + ' km' : o.distanceM + ' m'), sub: 'Nearest: ' + cap(o.name, 60) + ' (' + (o.distanceM >= 1000 ? (o.distanceM / 1000).toFixed(1) + ' km' : o.distanceM + ' m') + ')', color: BLUE }; })(sc.primary[0] || sc.secondary[0]) : null,
         data: function () { if (sc) schoolsData(d, data); } },

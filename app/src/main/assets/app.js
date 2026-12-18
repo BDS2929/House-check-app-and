@@ -1115,7 +1115,12 @@
 
   /** The crime figures and every crime recorded near the house. */
   function crimeHtml(cr) {
-    var h = '<p class="small">' + cr.total + ' crimes recorded within ' + cr.radiusM + ' m from ' + esc(niceMonth(cr.from)) + ' to ' + esc(niceMonth(cr.to)) + ' (' + cr.months + ' months). Burglary or vehicle crime within 150 m: ' + cr.near150 + '.</p>' +
+    var crl = cr.rate ? Checks.crimeRateLines(cr.rate) : null, cls = function (c) { return c === 'Low' || c === 'Below average' ? 'hz-good' : c === 'Above average' ? 'hz-warn' : c ? 'hz-bad' : ''; };
+    var h = crl ? '<p><b class="' + cls(crl.rating) + '">' + esc(crl.head) + '</b></p>' +
+      '<table class="t"><tr><th>Area</th><th class="n">Per 1,000 a year</th><th>Near the house is</th></tr>' + crl.rows.map(function (r) {
+        return '<tr><td>' + esc(r[0]) + (r[3] ? '<div class="src">' + esc(r[3]) + '</div>' : '') + '</td><td class="n">' + r[1] + '</td><td><b class="' + cls(r[2]) + '">' + esc(r[2]) + '</b></td></tr>';
+      }).join('') + '</table><p class="src">' + esc(crl.note) + '</p>' : '';
+    h += '<p class="small">' + cr.total + ' crimes recorded within ' + cr.radiusM + ' m from ' + esc(niceMonth(cr.from)) + ' to ' + esc(niceMonth(cr.to)) + ' (' + cr.months + ' months). Burglary or vehicle crime within 150 m: ' + cr.near150 + '.</p>' +
       '<table class="t"><tr><th>Type</th><th class="n">Count</th></tr>' + cr.byCategory.map(function (c) { return '<tr><td>' + esc(c.category) + '</td><td class="n">' + c.count + '</td></tr>'; }).join('') + '</table>' +
       (cr.streets.length ? '<p class="small">Most often recorded on: ' + esc(cr.streets.map(function (x) { return x.street + ' (' + x.count + ')'; }).join(', ')) + '.</p>' : '');
     if ((cr.list || []).length) {
