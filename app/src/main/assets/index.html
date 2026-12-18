@@ -256,6 +256,11 @@
       <div><label class="f" for="fNumber">House number or name</label><input class="t" id="fNumber" inputmode="text" autocomplete="off" placeholder="e.g. 12 or Rose Cottage"></div>
       <div><label class="f" for="fPostcode">Postcode</label><input class="t" id="fPostcode" autocomplete="off" autocapitalize="characters" placeholder="e.g. SW1A 1AA"></div>
     </div>
+    <label class="f" for="fBand" style="margin-top:12px">Council tax band (optional)</label>
+    <select class="t" id="fBand" aria-label="Council tax band">
+      <option value="">Not known: look for it in the advert</option><option>A</option><option>B</option><option>C</option><option>D</option><option>E</option><option>F</option><option>G</option><option>H</option><option value="I">I (Wales only)</option>
+    </select>
+    <div class="hint">With the band, the report gives the yearly council tax for this house. Find it on the official band search for <a href="https://www.tax.service.gov.uk/check-council-tax-band/search" data-browse>England and Wales</a> or <a href="https://www.saa.gov.uk/" data-browse>Scotland</a>.</div>
   </div>
   <div id="formMsg"></div>
   <button class="btn primary" id="runCheck">Check and write the AI report</button>
@@ -263,14 +268,7 @@
   <p class="footer-note" id="runNote"></p>
 
   <details class="extras">
-    <summary class="card" style="display:block"><h2 style="display:inline">Optional: council tax band, the advert, screenshots</h2></summary>
-    <div class="card">
-      <h2>Council tax band</h2>
-      <div class="hint">Leave it if you do not know it: the check looks for it in the advert. To look it up: the official band search for <a href="https://www.tax.service.gov.uk/check-council-tax-band/search" data-browse>England and Wales</a> or <a href="https://www.saa.gov.uk/" data-browse>Scotland</a>, or <a href="https://www.chimnie.co.uk/" data-browse>Chimnie</a>.</div>
-      <select class="t" id="fBand" aria-label="Council tax band">
-        <option value="">Not known</option><option>A</option><option>B</option><option>C</option><option>D</option><option>E</option><option>F</option><option>G</option><option>H</option><option value="I">I (Wales only)</option>
-      </select>
-    </div>
+    <summary class="card" style="display:block"><h2 style="display:inline">Optional: the advert, floor plan and screenshots</h2></summary>
     <div class="hint" style="margin-top:10px">Not needed: the check searches for the advert itself. Use this to take the advert's photos and floor plan before the check.</div>
     <button class="btn" id="findAdvert">Find the advert</button>
     <div id="advertFound"></div>
