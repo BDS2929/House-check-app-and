@@ -356,11 +356,20 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
   /* Tiles: [{label, value, sub, color}], three to a row. */
   Doc.prototype.tiles = function (list) {
     var p = this.pdf, gap = 9, tw = (W - 2 * M - 2 * gap) / 3, self = this;
+    // the tiles stay together on one page
+    var total = 0;
+    for (var r0 = 0; r0 < list.length; r0 += 3) total += gap + Math.max.apply(null, list.slice(r0, r0 + 3).map(function (t) {
+      var nv = Math.min(2, p.wrap(t.value, tw - 22, 12, true).length), ns = Math.min(4, p.wrap(t.sub || '', tw - 22, 7.8, false).length);
+      return 30 + nv * 15 + ns * 10.5 + 6 + (t.anchor ? 12 : 0);
+    }));
+    if (this.y + total > H - 48 && total < H - 112) this.newPage();
     for (var r = 0; r < list.length; r += 3) {
       var row = list.slice(r, r + 3), th = 0;
       row.forEach(function (t) {
         t.vl = p.wrap(t.value, tw - 22, 12, true).slice(0, 2);
-        t.sl = p.wrap(t.sub || '', tw - 22, 7.8, false).slice(0, 3);
+        var sl = p.wrap(t.sub || '', tw - 22, 7.8, false);
+        if (sl.length > 4) { sl = sl.slice(0, 4); sl[3] = sl[3].replace(/[\s,;:.]*\S*$/, '') + '…'; }
+        t.sl = sl;
         th = Math.max(th, 30 + t.vl.length * 15 + t.sl.length * 10.5 + 6 + (t.anchor ? 12 : 0));
       });
       this.need(th + gap);
@@ -776,7 +785,6 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
     p.text('Checked ' + (meta.date || '') + (meta.model ? '  ·  AI report from public data' : ''), M, band - 12, { size: 8.5, color: '#AEB7CA' });
     d.y = band + 20;
 
-    if (pics.photo && pics.photo.length) d.picture(pics.photo[0], W - 2 * M, 220);
 
     if (r) {
       var vc = VERDICT[r.verdict] || NONE, hl = p.wrap(r.headline || '', W - 2 * M - 34, 10.5, false), bh = 40 + hl.length * 14;
@@ -795,12 +803,13 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
     var tiles = glance(data), tileOf = function (label) { return tiles.filter(function (x) { return x.label === label; })[0]; };
     var WORST = { 'Concern': 3, 'Watch': 2, 'Good': 1, 'Not checked': 0 };
     function ratingOf(t) { var a = aiFor(t); if (!a.length) return null; return a.slice().sort(function (x, y) { return (WORST[y.rating] || 0) - (WORST[x.rating] || 0); })[0].rating; }
-    function firstSentence(x) { var m = /^(.{20,140}?[.!?])\s/.exec(String(x || '') + ' '); return m ? m[1] : cap(String(x || ''), 140); }
+    function firstSentence(x) { var m = /^(.{20,120}?[.!?])\s/.exec(String(x || '') + ' '); return m ? m[1] : String(x || ''); }
     var hz = data && data.hazards, cr = data && data.crime, sc = data && data.schools, bb = data && data.broadband, rl = restrictionsList(r, data);
     var ctl = data && data.location ? Checks.councilTaxLines(Checks.councilTaxView(data, meta.input || {})) : null, epcL = data && data.epc && data.epc.latest;
     var TOPICS = [
       { id: 'price', title: 'Price and sales', ai: ['Listing and sale history', 'Market evidence'], tile: tileOf('Last sold'),
-        data: function () { if (r && r.price_history.length) { d.sub('Price history'); d.table([{ title: 'Date', w: 0.2 }, { title: 'Event', w: 0.34 }, { title: 'Price', w: 0.2, align: 'right' }, { title: 'Source', w: 0.26 }], r.price_history.map(function (h) { return [h.date, h.event, { text: h.price || '', bold: true }, { text: h.source || '', color: GREY }]; })); }
+        data: function () { if (pics.photo && pics.photo.length) d.picture(pics.photo[0], W - 2 * M, 220);
+          if (r && r.price_history.length) { d.sub('Price history'); d.table([{ title: 'Date', w: 0.2 }, { title: 'Event', w: 0.34 }, { title: 'Price', w: 0.2, align: 'right' }, { title: 'Source', w: 0.26 }], r.price_history.map(function (h) { return [h.date, h.event, { text: h.price || '', bold: true }, { text: h.source || '', color: GREY }]; })); }
           var pr = data ? priceRows(data, meta.advert, meta.input, true) : [];
           if (pr.length) { d.sub('Price and advert'); d.table([{ title: 'Item', w: 0.27 }, { title: 'Details', w: 0.73 }], pr); }
           if (data) salesData(d, data); } },
