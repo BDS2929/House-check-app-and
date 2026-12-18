@@ -371,7 +371,7 @@
 
   var STEP_LABELS = {
     postcode: 'Postcode', sales: 'Sale history', epc: 'Energy certificate (EPC)', broadband: 'Broadband', mobile: '4G and 5G',
-    advert: 'The advert', position: 'The house on the map', agent: 'The estate agent\'s advert (photos, floor plan)', planning: 'Planning applications', designations: 'Designations',
+    confirm: 'Your confirmation of the address', advert: 'The advert', position: 'The house on the map', agent: 'The estate agent\'s advert (photos, floor plan)', planning: 'Planning applications', designations: 'Designations',
     flood: 'Flood risk', landfill: 'Historic landfill', hazards: 'Radon, subsidence, coal mining', crime: 'Crime', schools: 'Schools', counciltax: 'Council tax', ai: 'Writing the report'
   };
 
@@ -403,6 +403,28 @@
     return [first || 'House', place, Checks.normPostcode(inp.postcode)].filter(Boolean).join(', ');
   }
 
+  /**
+   * During the check, once the sale records and the energy certificate are read: the buyer confirms
+   * the full address before the rest of the checks and the report. Resolves true (yes) or false.
+   */
+  function confirmAddress(d) {
+    var addr = addressOf(input, d), ep = d.epc && d.epc.latest, last = d.sales && d.sales.house && d.sales.house[0];
+    var facts = [];
+    if (last) facts.push('Last sold ' + String(last.date || '').slice(0, 7) + (last.price ? ' for £' + Number(last.price).toLocaleString('en-GB') : '') + (last.type ? ', ' + last.type : ''));
+    if (ep) facts.push('Energy certificate: ' + [ep.address, ep.band && 'rated ' + ep.band, ep.floorArea && ep.floorArea + ' m²'].filter(Boolean).join(', '));
+    if (!last && !ep) facts.push('No sale record or energy certificate matched this house: check the number and postcode.');
+    bg('bgProgress', 20, 'Confirm the address to continue');
+    setStep('confirm', 'run', 'Waiting for you to confirm the address…');
+    return new Promise(function (resolve) {
+      sheet('<h2 style="margin:0 0 6px">Is this the house?</h2>' +
+        '<p style="margin:0 0 8px;font-size:17px"><b>' + esc(addr) + '</b></p>' +
+        '<ul class="small" style="margin:0 0 12px;padding-left:18px">' + facts.map(function (f) { return '<li>' + esc(f) + '</li>'; }).join('') + '</ul>' +
+        '<div class="grid"><button class="btn" id="addrNo">No, change it</button><button class="btn primary" id="addrYes">Yes, run the report</button></div>');
+      $('#addrYes').addEventListener('click', function () { closeSheet(); setStep('confirm', 'ok', 'Address confirmed: ' + addr); resolve(true); });
+      $('#addrNo').addEventListener('click', function () { closeSheet(); setStep('confirm', 'fail', 'Address not confirmed'); resolve(false); });
+    });
+  }
+
   /** useAi: true for the checks and the AI report, false for the public data only. */
   async function runCheck(useAi) {
     if (useAi && !aiKey()) { openSettings(); toast('Add a free Google Gemini key for the AI report, or tap "Check only, without AI".', 6000); return; }
@@ -431,7 +453,7 @@
     var data = null, result = null, aiError = '';
     // Progress: the data checks take the first 38% (40% before the AI), the AI the rest
     var dataEnd = key ? 38 : 100, pct = 0, lastSent = -1, lastTime = 0, label = 'Starting…';
-    var WEIGHT = { postcode: 2, sales: 7, epc: 10, broadband: 11, mobile: 12, advert: 16, position: 17, planning: 23, designations: 26, flood: 31, landfill: 32, hazards: 33, crime: 35, schools: 37, counciltax: 38 };
+    var WEIGHT = { postcode: 2, sales: 7, epc: 10, broadband: 11, mobile: 12, confirm: 14, advert: 16, position: 17, planning: 23, designations: 26, flood: 31, landfill: 32, hazards: 33, crime: 35, schools: 37, counciltax: 38 };
     function setPct(n, text) {
       pct = Math.max(pct, Math.min(100, Math.round(n)));
       if (text) label = text;
@@ -458,7 +480,7 @@
         if (old && old.address === addr && Date.now() - Date.parse(old.checkedAt) < 3 * 864e5) return Promise.resolve(old);
         return AI.findAdvert(net, searchOpts, { address: addr, nation: d.nation, street: (d.house && d.house.street) || '', postcode: d.postcode || input.postcode }).then(function (a) { input.advertSearch = a; return a; });
       };
-      data = await Checks.runAll({ house: input.house, postcode: input.postcode, councilBand: input.councilBand, advert: input.advert }, { net: net, readPixels: readPixels, onStep: onStep, epcKey: epcKey, findAdvert: findAdvert, broadbandKey: bbKey, mobileKey: mobKey, googleKey: getPref('googleKey') });
+      data = await Checks.runAll({ house: input.house, postcode: input.postcode, councilBand: input.councilBand, advert: input.advert }, { net: net, readPixels: readPixels, onStep: onStep, epcKey: epcKey, findAdvert: findAdvert, broadbandKey: bbKey, mobileKey: mobKey, googleKey: getPref('googleKey'), confirmAddress: confirmAddress });
       (data.diag || []).forEach(function (d) { log('note: ' + d); });
       if (!data.location) throw new Error((data.steps.postcode && data.steps.postcode.text) || 'The postcode could not be found.');
       if (searchOpts && data.advert) {
@@ -533,6 +555,7 @@
       if (aiError) toast('The report could not be written: ' + aiError, 7000);
     } catch (e) {
       running = false;
+      if (e.stopped) { bg('bgFail', 'Check stopped: the address was not confirmed'); history = ['home']; openForm(input, editingId); $('#formMsg').innerHTML = '<div class="err">' + esc(e.message) + '</div>'; return; }
       bg('bgFail', 'The check could not finish: ' + (e.message || e));
       $('#runMsg').innerHTML = '<div class="err">' + esc(e.message || e) + '</div>';
       $('#runDone').hidden = false;
