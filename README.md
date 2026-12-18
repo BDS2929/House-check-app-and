@@ -24,6 +24,8 @@ The report follows a structured pre-offer assessment: sale and listing history, 
 
 The test version is called **My House dev** on the phone. Each time it opens it checks GitHub for a newer build and offers it.
 
+**Signing key.** Up to build 58 the app (uk.myhousecheck.dev) was signed with a key whose file and password were public in this repository, so anyone could sign an app as this one. Play Protect then blocked even builds that had installed before. Since then the test version is **uk.myhousecheck.home**, signed with a new key that only GitHub can read: the repository holds it encrypted (`app/signing.p12.enc`), and the build decrypts it with the `SIGNING_PASSWORD` secret (Settings > Secrets and variables > Actions). The first build with that secret makes the key. Never put the password in the repository.
+
 Play Protect blocked builds 37 to 44 as harmful. The app is back to build 31, the last that installed without a warning: the "latest" release is build 31's own file, restored byte for byte. Android cannot install an older build over a newer one, so uninstall My House dev (and My House Check, builds 43 and 44) first. The features added in builds 37 to 43 are kept on the `later-features` branch.
 
 ## Set up

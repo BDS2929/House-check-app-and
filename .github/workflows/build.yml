@@ -37,7 +37,32 @@ jobs:
         if: hashFiles('app/test-key.txt') != ''
         run: keytool -genkeypair -keystore app/test.keystore -storepass test-only -keypass test-only -alias test -keyalg RSA -keysize 2048 -validity 3650 -dname "CN=My House Check test"
 
+      - name: The signing key (private, decrypted with the SIGNING_PASSWORD secret; made on the first build)
+        env:
+          SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
+        run: |
+          if [ ${#SIGNING_PASSWORD} -lt 12 ]; then
+            echo "::error::Add the SIGNING_PASSWORD secret (12 characters or more) in Settings > Secrets and variables > Actions"
+            exit 1
+          fi
+          if [ -f app/signing.p12.enc ]; then
+            openssl enc -d -aes-256-cbc -pbkdf2 -iter 1000000 -pass env:SIGNING_PASSWORD -in app/signing.p12.enc -out app/signing.p12
+          else
+            keytool -genkeypair -storetype PKCS12 -keystore app/signing.p12 -storepass "$SIGNING_PASSWORD" -keypass "$SIGNING_PASSWORD" \
+              -alias house -keyalg RSA -keysize 3072 -validity 10000 -dname "CN=My House Check"
+            openssl enc -aes-256-cbc -pbkdf2 -iter 1000000 -salt -pass env:SIGNING_PASSWORD -in app/signing.p12 -out app/signing.p12.enc
+            # Keep the new key, encrypted, so every later build installs over this one
+            git config user.name "github-actions[bot]"
+            git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+            git add app/signing.p12.enc
+            git commit -m "The app's signing key, encrypted with the SIGNING_PASSWORD secret [skip ci]"
+            git push origin HEAD:main
+          fi
+          keytool -list -v -keystore app/signing.p12 -storepass "$SIGNING_PASSWORD" | grep -m1 "SHA256:"
+
       - name: Build the APK
+        env:
+          SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
         run: gradle --no-daemon assembleDevRelease bundlePlayRelease
 
       - name: Name the APK

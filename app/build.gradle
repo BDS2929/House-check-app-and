@@ -26,7 +26,9 @@ android {
     productFlavors {
         dev {
             dimension 'channel'
-            applicationId 'uk.myhousecheck.dev'
+            // uk.myhousecheck.dev (builds up to 58) was signed with a key that was public in this
+            // repository, and Play Protect now blocks it whatever the build. New name, new private key.
+            applicationId 'uk.myhousecheck.home'
             buildConfigField 'boolean', 'STORE', 'false'
         }
         play {
@@ -37,12 +39,15 @@ android {
     }
 
     // One fixed key, so each new build installs over the previous one. For Google Play it is the upload key.
+    // The key is private: the repository only holds it encrypted (signing.p12.enc). The build decrypts it
+    // with the SIGNING_PASSWORD secret, which only GitHub knows (see .github/workflows/build.yml).
     signingConfigs {
         shared {
-            storeFile file('house-check.keystore')
-            storePassword 'house-check'
+            storeFile file('signing.p12')
+            storeType 'pkcs12'
+            storePassword System.getenv('SIGNING_PASSWORD') ?: ''
             keyAlias 'house'
-            keyPassword 'house-check'
+            keyPassword System.getenv('SIGNING_PASSWORD') ?: ''
         }
     }
 
