@@ -1074,3 +1074,12 @@ test('crime rating against the district, the county police area and the country'
   assert.strictEqual(few.local, null);
   assert.match(C.crimeRateLines(few).head, /^No rating/);
 });
+
+test('failed checks print a clean reason in the PDF, never a server reply', () => {
+  const P = require('../app/src/main/assets/pdf.js');
+  const adv = "Google's search is not free with this Gemini key. Add a free web search key in Settings (1,000 searches a month, no card) and the check will find the advert. (Gemini 3.5 Flash-Lite: refused with 429 (You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://aistudio.g))";
+  assert.match(P.cleanReason('advert', adv), /^advert not checked/);
+  assert.doesNotMatch(P.cleanReason('advert', adv), /429|quota|https/);
+  assert.match(P.cleanReason('ai', 'refused with 429 (You exceeded your current quota)'), /busy or its free limit/);
+  assert.strictEqual(P.cleanReason('epc', 'EPC register: not found (HTTP 404 {"error":1})'), 'EPC register: not found');
+});

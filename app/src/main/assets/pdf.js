@@ -598,7 +598,7 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
     });
   }
 
-  /** The crime figures and every crime recorded near the house. */
+  /** The crime rating, the crimes by type and the streets with most crimes (the full list stays in the app). */
   function crimePdf(d, cr) {
     var crl = cr.rate && Checks.crimeRateLines ? Checks.crimeRateLines(cr.rate) : null;
     if (crl) {
@@ -612,12 +612,12 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
     d.table([{ title: 'Type, ' + cr.months + ' months to ' + cr.to + ', within ' + cr.radiusM + ' m', w: 0.75 }, { title: 'Count', w: 0.25, align: 'right' }],
       cr.byCategory.slice(0, 14).map(function (c) { return [c.category, { text: String(c.count), bold: true }]; })
         .concat([[{ text: 'Total', bold: true }, { text: String(cr.total), bold: true }], [{ text: 'Burglary or vehicle crime within 150 m', color: GREY }, { text: String(cr.near150), bold: true }]]));
-    if (cr.streets.length) d.para('Most often recorded on: ' + cr.streets.map(function (x) { return x.street + ' (' + x.count + ')'; }).join(', ') + '.', { size: 8, color: GREY });
-    if ((cr.list || []).length) {
-      d.sub('Every crime, nearest first');
-      d.table([{ title: 'Month', w: 0.13 }, { title: 'Type', w: 0.27 }, { title: 'Where', w: 0.3 }, { title: 'Outcome', w: 0.3 }],
-        cr.list.map(function (x) { return [x.month, x.type, (x.street || 'Not given') + (x.distanceM != null ? ' (' + x.distanceM + ' m)' : ''), { text: x.outcome || '', color: GREY }]; }));
+    if (cr.streets.length) {
+      d.sub('Streets where most crimes were recorded');
+      d.table([{ title: 'Street (nearest public point)', w: 0.75 }, { title: 'Crimes', w: 0.25, align: 'right' }],
+        cr.streets.slice(0, 5).map(function (x) { return [String(x.street).replace(/^On or near\s+/i, ''), { text: String(x.count), bold: true }]; }));
     }
+    if ((cr.list || []).length) d.para((cr.list.length === 1 ? 'The crime' : 'Every one of the ' + cr.list.length + ' crimes') + ' (date, street, distance and outcome) is listed in the app under Crime.', { size: 8, color: GREY });
     d.para('Public police data. Each crime is placed at the nearest public point to protect privacy, so the street and distance are approximate.', { size: 8, color: GREY });
   }
 
@@ -766,9 +766,18 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
       }
     }
   }
+  /** A failed check's reason in plain words: no server replies, codes or web addresses in the report. */
+  function cleanReason(step, text) {
+    var t = String(text || '');
+    if (step === 'advert') return /search key|web search|not free/i.test(t) ? 'advert not checked: add a free web search key in the app\'s Settings' : 'advert not checked this time';
+    if (/\b429\b|quota|too many requests/i.test(t)) return 'the service was busy or its free limit was reached: try again later';
+    t = t.split(/\s\((?:Gemini|Claude|refused|HTTP|\d{3}\b)|\s\{|https?:\/\//)[0].replace(/[\s(.:;,-]+$/, '');
+    if (t.length > 140) t = t.slice(0, 140).replace(/\s+\S*$/, '') + '…';
+    return t || 'not available this time';
+  }
   function notCheckedData(d, data) {
     var steps = data.steps || {}, failed = Object.keys(STEP).filter(function (k) { return steps[k] && steps[k].state === 'fail'; });
-    if (failed.length) d.para('Not checked in this report: ' + failed.map(function (k) { return STEP[k] + ' (' + steps[k].text + ')'; }).join('; '), { size: 8.5, color: BAD });
+    if (failed.length) d.para('Not checked in this report: ' + failed.map(function (k) { return STEP[k] + ' (' + cleanReason(k, steps[k].text) + ')'; }).join('; ') + '.', { size: 8.5, color: BAD });
     if ((data.notAvailable || []).length) {
       d.sub('Not available as open data in ' + data.nation, 'where to check by hand');
       data.notAvailable.forEach(function (x) { d.para('•  ' + x.text + (x.url ? ' ' + x.url : ''), { indent: 6, size: 8.5, color: GREY, after: 2, link: x.url || undefined }); });
@@ -885,17 +894,19 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
       p.text('Add a Gemini or Claude key in the app\'s Settings, then tap Write the report for the pros and cons.', M + 14, d.y + 29, { size: 8.5, color: GREY });
       d.y += 50;
     } else {
+      if (r.key_facts.length) {
+        // kept in one piece: on the first page under the tiles if it fits, otherwise at the top of the next
+        d.need(Math.min(H - 120, 70 + r.key_facts.length * 17));
+        d.heading('Key facts');
+        d.table([{ title: 'Fact', w: 0.32 }, { title: 'Value', w: 0.43 }, { title: 'Source', w: 0.25 }],
+          r.key_facts.map(function (f) { return [{ text: f.label, color: GREY }, { text: f.value, bold: true }, { text: f.source || '', color: GREY }]; }));
+      }
       d.heading('Pros', GOOD);
       if (!r.pros.length) d.para('None identified.', { color: GREY });
       r.pros.forEach(function (x) { d.point(x.title, x.detail + (x.source ? ' (' + x.source + ')' : ''), GOOD); });
       d.heading('Cons', BAD);
       if (!r.cons.length) d.para('None identified.', { color: GREY });
       r.cons.forEach(function (x) { d.point(x.title, x.detail + (x.source ? ' (' + x.source + ')' : ''), SEV[x.severity] || WARN, x.severity); });
-      if (r.key_facts.length) {
-        d.heading('Key facts');
-        d.table([{ title: 'Fact', w: 0.32 }, { title: 'Value', w: 0.43 }, { title: 'Source', w: 0.25 }],
-          r.key_facts.map(function (f) { return [{ text: f.label, color: GREY }, { text: f.value, bold: true }, { text: f.source || '', color: GREY }]; }));
-      }
     }
 
     // each topic once
@@ -943,7 +954,7 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
     return p.base64();
   }
 
-  var api = { Pdf: Pdf, housePdf: housePdf, newFindings: newFindings, widthOf: widthOf, jpegSize: jpegSize };
+  var api = { Pdf: Pdf, housePdf: housePdf, newFindings: newFindings, cleanReason: cleanReason, widthOf: widthOf, jpegSize: jpegSize };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else window.HousePdf = api;
 })();
