@@ -61,3 +61,6 @@ Prices: Complete £24.99 (33 sections, PDF emailed within 24 hours, partly check
 - Area and lifestyle: amenities and walkability, crime, schools and Ofsted, getting around, noise, deprivation, who lives here, food hygiene ratings nearby
 - Checked by hand: company ownership and building control records
 - Next steps: questions for the surveyor, before you offer, sources consulted
+
+# Known Play Protect trigger
+Every build with an address confirmation step before the checks was blocked as harmful (builds 37, 46 and 57, three different designs). Keep it out.
