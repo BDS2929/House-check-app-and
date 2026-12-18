@@ -1598,13 +1598,6 @@
       data.address = { line1: [house.name, [house.number, house.street].filter(Boolean).join(' ')].filter(Boolean).join(', '), town: data.location.town || data.location.parish || data.location.district || '' };
     }
 
-    // the buyer confirms the full address found so far before the rest of the checks and the report
-    if (opts.confirmAddress) {
-      var yes = await opts.confirmAddress(data);
-      if (!yes) { var stop = new Error('Stopped: the address was not confirmed. Correct the number or postcode and run the check again.'); stop.stopped = true; throw stop; }
-      data.addressConfirmed = new Date().toISOString();
-    }
-
     if (opts.findAdvert) {
       data.advert = await attempt('advert', 'Looking for the advert…', async function () {
         var a = await opts.findAdvert(data);
