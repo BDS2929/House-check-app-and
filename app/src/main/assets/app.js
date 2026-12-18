@@ -372,7 +372,7 @@
   var STEP_LABELS = {
     postcode: 'Postcode', sales: 'Sale history', epc: 'Energy certificate (EPC)', broadband: 'Broadband', mobile: '4G and 5G',
     advert: 'The advert', position: 'The house on the map', agent: 'The estate agent\'s advert (photos, floor plan)', planning: 'Planning applications', designations: 'Designations',
-    flood: 'Flood risk', landfill: 'Historic landfill', hazards: 'Radon, subsidence, coal mining', crime: 'Crime', schools: 'Schools', counciltax: 'Council tax', ai: 'Writing the report'
+    flood: 'Flood risk', landfill: 'Historic landfill', hazards: 'Radon, subsidence, coal mining', crime: 'Crime', schools: 'Schools', amenities: 'Shops, GP and cafés', counciltax: 'Council tax', ai: 'Writing the report'
   };
 
   function setStep(id, state, text) {
@@ -431,7 +431,7 @@
     var data = null, result = null, aiError = '';
     // Progress: the data checks take the first 38% (40% before the AI), the AI the rest
     var dataEnd = key ? 38 : 100, pct = 0, lastSent = -1, lastTime = 0, label = 'Starting…';
-    var WEIGHT = { postcode: 2, sales: 7, epc: 10, broadband: 11, mobile: 12, advert: 16, position: 17, planning: 23, designations: 26, flood: 31, landfill: 32, hazards: 33, crime: 35, schools: 37, counciltax: 38 };
+    var WEIGHT = { postcode: 2, sales: 7, epc: 10, broadband: 11, mobile: 12, advert: 16, position: 17, planning: 23, designations: 26, flood: 31, landfill: 32, hazards: 33, crime: 35, schools: 37, amenities: 38, counciltax: 39 };
     function setPct(n, text) {
       pct = Math.max(pct, Math.min(100, Math.round(n)));
       if (text) label = text;
@@ -604,7 +604,7 @@
         return '<details class="sec"><summary><span class="ttl">' + esc(s.title) + '</span><span class="chip ' + chipClass(s.rating) + '">' + esc(s.rating) + '</span></summary><div class="body"><p>' + esc(s.summary) + '</p>' +
           (HousePdf.newFindings(s).length ? '<ul class="find">' + list(HousePdf.newFindings(s), function (f) { return '<li>' + esc(f.text) + (f.source ? ' <span class="src">(' + esc(f.source) + ')</span>' : '') + '</li>'; }) + '</ul>' : '') + rooms +
           (s.title === 'Layout and floor plan' ? shotsHtml(pics.floorplan, 'Floor plan') : s.title === 'Energy and construction' ? shotsHtml(pics.epc, 'EPC') : '') +
-          (s.title === 'Crime' && d && d.crime ? '<h3>The figures</h3>' + crimeHtml(d.crime) : '') + '</div></details>';
+          (s.title === 'Crime' && d && d.crime ? '<h3>The figures</h3>' + crimeHtml(d.crime) : '') + (s.title === 'Amenities nearby' && d && d.amenities ? '<h3>The figures</h3>' + amenityTable(d.amenities) : '') + '</div></details>';
       });
       var q = r.questions;
       [['Questions for the agent or seller', q.agent], ['Questions for your solicitor', q.solicitor], ['Questions for your surveyor', q.surveyor]].forEach(function (g) {
@@ -1114,6 +1114,13 @@
   }
 
   /** The crime figures and every crime recorded near the house. */
+  /** Everyday amenities near the house: the walkability line and the nearest of each. */
+  function amenityTable(am) {
+    var aml = Checks.amenityLines(am);
+    return '<p><b class="' + (am.walkable >= 4 ? 'hz-good' : am.walkable >= 1 ? 'hz-warn' : 'hz-bad') + '">' + esc(aml.head) + '</b></p><table class="t"><tr><th>Amenity</th><th>Nearest</th><th class="n">In 10 min</th></tr>' +
+      aml.rows.map(function (r) { return '<tr><td>' + esc(r[0]) + '</td><td>' + esc(r[1]) + (r[2] ? '<div class="src">' + esc(r[2]) + '</div>' : '') + '</td><td class="n">' + r[3] + '</td></tr>'; }).join('') +
+      '</table><p class="src">' + esc(aml.note) + '</p>';
+  }
   function crimeHtml(cr) {
     var crl = cr.rate ? Checks.crimeRateLines(cr.rate) : null, cls = function (c) { return c === 'Low' || c === 'Below average' ? 'hz-good' : c === 'Above average' ? 'hz-warn' : c ? 'hz-bad' : ''; };
     var h = crl ? '<p><b class="' + cls(crl.rating) + '">' + esc(crl.head) + '</b></p>' +
@@ -1152,6 +1159,7 @@
       body += '<p class="small">Catchment areas are set by the council and change every year: check the council\'s admissions pages for each school\'s last allocation distance. <a href="' + esc(sc.admissionsUrl) + '">How school places are given</a>.</p><p class="src">' + esc(SCHOOL_SOURCE[d.nation] || SCHOOL_SOURCE.England) + (sc.built ? ' (' + esc(sc.built) + ')' : '') + '. Distances are in a straight line.</p>';
       h += sec('Schools', (sc.primary.length + sc.secondary.length) + ' nearby', body);
     } else if (d.steps && d.steps.schools && d.steps.schools.state === 'fail') h += sec('Schools', 'not checked', '<p class="small muted">' + esc(d.steps.schools.text) + '</p>');
+    if (d.amenities && !(saved.report && (saved.report.sections || []).some(function (s) { return s.title === 'Amenities nearby'; }))) h += sec('Amenities', d.amenities.walkable + ' of ' + d.amenities.items.length + ' in 10 min', amenityTable(d.amenities));
     // crime: inside the report's own Crime section when there is one, so it appears once
     var crimeInReport = saved.report && (saved.report.sections || []).some(function (s) { return s.title === 'Crime'; });
     if (d.crime && !crimeInReport) h += sec('Crime', d.crime.total + ' in a year', crimeHtml(d.crime));

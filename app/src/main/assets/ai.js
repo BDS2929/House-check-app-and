@@ -36,6 +36,7 @@
     'Designations',
     'Crime',
     'Schools',
+    'Amenities nearby',
     'Broadband and mobile',
     'Running costs and insurance',
     'Market evidence'
@@ -277,6 +278,9 @@
       if (fl.pastFlood) out.push('PAST FLOODING (Environment Agency recorded flood outlines within 250 m): ' + (fl.pastFlood.count ? fl.pastFlood.count + ' recorded' + (fl.pastFlood.atHouse ? ', one covers the house itself' : ', nearest ' + fl.pastFlood.nearestM + ' m') + ': ' + fl.pastFlood.floods.slice(0, 8).map(function (f) { return [f.name, f.start, f.source, f.cause, f.at ? 'at the house' : f.distanceM + ' m'].filter(Boolean).join(', '); }).join('; ') : 'none recorded'));
       else if (fl.pastFloodNote) out.push('PAST FLOODING: not open data here. ' + fl.pastFloodNote);
     }
+
+    var aml = data.amenities && Checks && Checks.amenityLines ? Checks.amenityLines(data.amenities) : null;
+    if (aml) out.push('AMENITIES (OpenStreetMap, straight-line distance; a place can be missing): ' + aml.head + ' ' + aml.rows.map(function (r) { return r[0] + ': ' + (r[2] ? r[1] + ' ' + r[2] + ', ' + r[3] + ' within 10 min' : r[1]); }).join('; ') + '.');
 
     var failed = Object.keys(data.steps || {}).filter(function (k) { return data.steps[k].state === 'fail'; });
     if (failed.length) {

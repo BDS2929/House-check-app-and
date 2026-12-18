@@ -1359,6 +1359,52 @@
       note: 'Crimes per 1,000 residents in a year, without anti-social behaviour. The rating compares the rate near the house with each area: Low is under 70% of that area\'s rate, Below average 70 to 100%, Above average 100 to 140%, High over 140%. Near the house: the last 12 months of street-level police data and Census 2021 residents. Areas: police recorded crime excluding fraud' + (r.period ? ', year ending ' + r.period : '') + '. The county figure is the police force area, the nearest county-level figure published. Shops, stations and town centres raise a rate because their visitors are not residents.' };
   }
 
+  /* ------------------------------------------------------------------ amenities (OpenStreetMap, one query) */
+  var AMENITIES = [
+    { key: 'supermarket', label: 'Supermarket', tag: 'shop', values: ['supermarket'] },
+    { key: 'shop', label: 'Convenience shop', tag: 'shop', values: ['convenience'] },
+    { key: 'gp', label: 'GP surgery', tag: 'amenity', values: ['doctors'] },
+    { key: 'pharmacy', label: 'Pharmacy', tag: 'amenity', values: ['pharmacy'] },
+    { key: 'post', label: 'Post office', tag: 'amenity', values: ['post_office'] },
+    { key: 'cafe', label: 'Café', tag: 'amenity', values: ['cafe'] },
+    { key: 'pub', label: 'Pub', tag: 'amenity', values: ['pub'] },
+    { key: 'restaurant', label: 'Restaurant or takeaway', tag: 'amenity', values: ['restaurant', 'fast_food'] },
+    { key: 'library', label: 'Library', tag: 'amenity', values: ['library'] }
+  ];
+  var WALK_M = 800;           // about 10 minutes on foot (straight line × 1.25 at 80 m a minute)
+  function walkMin(m) { return Math.max(1, Math.round(m * 1.25 / 80)); }
+  /** The nearest of each everyday amenity within 1.5 km, and how many are within a 10-minute walk. */
+  async function amenitiesAt(net, lat, lng) {
+    var R = 1500, q = '[out:json][timeout:25];(' + AMENITIES.map(function (a) {
+      return 'nwr["' + a.tag + '"~"^(' + a.values.join('|') + ')$"](around:' + R + ',' + lat.toFixed(6) + ',' + lng.toFixed(6) + ');';
+    }).join('') + ');out tags center;';
+    var res = await net({ url: 'https://overpass-api.de/api/interpreter?data=' + encodeURIComponent(q), timeout: 45 });
+    var els = parseJson(res, 'OpenStreetMap').elements || [];
+    var out = { radiusM: R, walkM: WALK_M, items: [] };
+    AMENITIES.forEach(function (a) {
+      var found = els.map(function (e) {
+        var t = e.tags || {}, la = e.lat != null ? e.lat : e.center && e.center.lat, lo = e.lon != null ? e.lon : e.center && e.center.lon;
+        if (la == null || a.values.indexOf(t[a.tag]) < 0) return null;
+        return { name: t.name || t.brand || '', distanceM: Math.round(distanceM(lat, lng, la, lo)) };
+      }).filter(Boolean).sort(function (x, y) { return x.distanceM - y.distanceM; });
+      out.items.push({ key: a.key, label: a.label, count: found.length, within: found.filter(function (x) { return x.distanceM <= WALK_M; }).length,
+        nearest: found[0] ? { name: found[0].name, distanceM: found[0].distanceM, walkMin: walkMin(found[0].distanceM) } : null });
+    });
+    out.walkable = out.items.filter(function (x) { return x.within > 0; }).length;
+    return out;
+  }
+  /** The amenities as words, for the screen, the PDF and the AI. */
+  function amenityLines(am) {
+    if (!am) return null;
+    var n = am.walkable, of = am.items.length;
+    var rating = n >= 7 ? 'Very walkable' : n >= 4 ? 'Walkable' : n >= 1 ? 'Some within walking distance' : 'Car needed';
+    return { rating: rating, head: rating + ': ' + n + ' of ' + of + ' everyday amenities within about a 10-minute walk.',
+      rows: am.items.map(function (x) {
+        return [x.label, x.nearest ? (x.nearest.name || 'Unnamed') : 'None within 1.5 km', x.nearest ? x.nearest.distanceM + ' m, about ' + x.nearest.walkMin + ' min' : '', x.within ? String(x.within) : '0'];
+      }),
+      note: 'From OpenStreetMap (© OpenStreetMap contributors, ODbL), mapped by volunteers: a place can be missing or closed. Distances are in a straight line; walking times allow a quarter more for the route.' };
+  }
+
   /* ------------------------------------------------------------------ council tax (each council's Band D, built monthly from public data into the app's data branch) */
 
   var COUNCIL_TAX_URL = 'https://raw.githubusercontent.com/BDS2929/House-check-app-and/data/counciltax.json';
@@ -1422,7 +1468,7 @@
     year = year || new Date().getFullYear();
     return 'Public data used under the Open Government Licence v3.0. Contains HM Land Registry data © Crown copyright and database right ' + year +
       '. © Environment Agency copyright and/or database right ' + year + '. Contains Natural Resources Wales information © Natural Resources Wales and database right. © SEPA. ' +
-      'Contains public sector information on energy certificates, planning, crime, schools, council tax, broadband and mobile coverage. Map data © Google.';
+      'Contains public sector information on energy certificates, planning, crime, schools, council tax, broadband and mobile coverage. Map data © Google. Amenities © OpenStreetMap contributors, available under the Open Database Licence (ODbL).';
   }
 
   /** The council tax as words, for the report, the PDF and the AI. */
@@ -1836,6 +1882,12 @@
       return sc;
     });
 
+    data.amenities = await attempt('amenities', 'Shops, GP and cafés nearby…', async function () {
+      var am = await amenitiesAt(net, lat, lng);
+      note('amenities', 'ok', am.walkable + ' of ' + am.items.length + ' everyday amenities within a 10-minute walk');
+      return am;
+    });
+
     if (nation === 'Northern Ireland') data.councilTax = notHere('counciltax', 'counciltax');
     else data.councilTax = await attempt('counciltax', 'Council tax for this council…', async function () {
       var t = await councilTaxTable(net, nation, data.location.districtCode, data.location.district);
@@ -1860,7 +1912,7 @@
     links: links, runAll: runAll, lookupPostcode: lookupPostcode, UA_NOTE: UA_NOTE, titleCase: titleCase, isMajor: isMajor,
     epcRecords: epcRecords, cleanEpc: cleanEpc, epcLookup: epcLookup, bandOf: bandOf, epcBreakdown: epcBreakdown, ratingWord: ratingWord,
     googleSearch: googleSearch, registerOf: registerOf,
-    parseHouse: parseHouse, geocodeHouse: geocodeHouse, floorsText: floorsText, completeEpc: completeEpc, pdSignals: pdSignals, crimeClass: crimeClass, crimeRateOf: crimeRateOf, crimeRateLines: crimeRateLines, residentsWithin: residentsWithin, radonAt: radonAt, clayAt: clayAt, coalAt: coalAt, pastFloods: pastFloods, streetFrom: streetFrom, pickStreet: pickStreet, broadbandSummary: broadbandSummary, mobileSummary: mobileSummary,
+    parseHouse: parseHouse, geocodeHouse: geocodeHouse, floorsText: floorsText, completeEpc: completeEpc, pdSignals: pdSignals, crimeClass: crimeClass, amenitiesAt: amenitiesAt, amenityLines: amenityLines, crimeRateOf: crimeRateOf, crimeRateLines: crimeRateLines, residentsWithin: residentsWithin, radonAt: radonAt, clayAt: clayAt, coalAt: coalAt, pastFloods: pastFloods, streetFrom: streetFrom, pickStreet: pickStreet, broadbandSummary: broadbandSummary, mobileSummary: mobileSummary,
     polygonAround: polygonAround, crime: crime, schools: schools, schoolCells: schoolCells, insuranceFactors: insuranceFactors, INSURANCE_AVERAGE: INSURANCE_AVERAGE,
     NATIONS: NATIONS, ELSEWHERE: ELSEWHERE, nationOf: nationOf, floodSources: floodSources, NRW: NRW, SEPA: SEPA, mapUrl: mapUrl, landfillWales: landfillWales, floodSource: floodSource,
     merc: merc, tileBox: tileBox, staticBox: staticBox, unmerc: unmerc, wmsBox: wmsBox, legendUrl: legendUrl

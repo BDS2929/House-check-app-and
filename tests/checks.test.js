@@ -342,7 +342,7 @@ test('the PDF adds what the app found, and works for a data-only check', () => {
   for (const t of ['(Summary)', '(PRICE AND SALES)', '(See section', '/Dest [', '(THIS HOUSE)', '(22/01903/F)', 'Littlebrook Bridge', 'Not checked in this report: Historic landfill \\(error 500\\)', '/URI (https://planning.example-council.gov.uk/Planning/Display/22/01903/F)']) assert.ok(only.includes(t), t);
   const full = pdf(AI.tidyReport({ verdict: 'Looks good', headline: 'h', pros: [{ title: 'Big garden', detail: 'd' }] }));
   assert.ok(full.includes('(Big garden)') && full.includes('(1. Price and sales)') && !full.includes('What the app found'));
-  assert.equal((full.match(/\(\d+\. [A-Z][^)]*\) Tj/g) || []).length, 11, 'each topic once');
+  assert.equal((full.match(/\(\d+\. [A-Z][^)]*\) Tj/g) || []).length, 12, 'each topic once');
 });
 
 const JPEG_40x20 = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAoHBwgHBgoICAgLCgoLDhgQDg0NDh0VFhEYIx8lJCIfIiEmKzcvJik0KSEiMEExNDk7Pj4+JS5ESUM8SDc9Pjv/2wBDAQoLCw4NDhwQEBw7KCIoOzs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozv/wgARCAAUACgDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAL/xAAVAQEBAAAAAAAAAAAAAAAAAAAABf/aAAwDAQACEAMQAAABsSqYAAAAH//EABQQAQAAAAAAAAAAAAAAAAAAADD/2gAIAQEAAQUCf//EABQRAQAAAAAAAAAAAAAAAAAAACD/2gAIAQMBAT8BX//EABQRAQAAAAAAAAAAAAAAAAAAACD/2gAIAQIBAT8BX//EABQQAQAAAAAAAAAAAAAAAAAAADD/2gAIAQEABj8Cf//EABQQAQAAAAAAAAAAAAAAAAAAADD/2gAIAQEAAT8hf//aAAwDAQACAAMAAAAQAAAAAA//xAAUEQEAAAAAAAAAAAAAAAAAAAAg/9oACAEDAQE/EF//xAAUEQEAAAAAAAAAAAAAAAAAAAAg/9oACAECAQE/EF//xAAUEAEAAAAAAAAAAAAAAAAAAAAw/9oACAEBAAE/EH//2Q==';
@@ -700,8 +700,8 @@ test('the full check: street found, planning by coordinates, 5 years for the pos
   assert.match(pdf, /Permitted development rights removed/);
   assert.match(pdf, /Breakdown of the property/i);
   assert.match(pdf, /\(8\. Crime\)/);
-  assert.match(pdf, /\(10\. Broadband and mobile\)/);
-  assert.match(pdf, /\(11\. Running costs\)/);
+  assert.match(pdf, /\(11\. Broadband and mobile\)/);
+  assert.match(pdf, /\(12\. Running costs\)/);
   assert.match(pdf, /Band F: \\243?3,250 a year|Band F: .3,250 a year/);
   const named = pdf.match(/.{0,60}(PlanIt|police\.uk|Ofcom Connected|planning\.data|report by Gemini).{0,60}/);
   assert.equal(named && named[0], null, 'no service names in the PDF body');
@@ -1082,4 +1082,26 @@ test('failed checks print a clean reason in the PDF, never a server reply', () =
   assert.doesNotMatch(P.cleanReason('advert', adv), /429|quota|https/);
   assert.match(P.cleanReason('ai', 'refused with 429 (You exceeded your current quota)'), /busy or its free limit/);
   assert.strictEqual(P.cleanReason('epc', 'EPC register: not found (HTTP 404 {"error":1})'), 'EPC register: not found');
+});
+
+test('amenities: nearest of each and how many within a 10-minute walk, from one OpenStreetMap query', async () => {
+  const C = require('../app/src/main/assets/checks.js');
+  let url = '';
+  const net = async (o) => { url = o.url; return { status: 200, body: JSON.stringify({ elements: [
+    { type: 'node', lat: 51.8355, lon: -1.2963, tags: { shop: 'supermarket', name: 'Co-op' } },
+    { type: 'way', center: { lat: 51.8450, lon: -1.2963 }, tags: { amenity: 'doctors', name: 'Health Centre' } },
+    { type: 'node', lat: 51.8352, lon: -1.2963, tags: { amenity: 'cafe' } },
+    { type: 'node', lat: 51.8352, lon: -1.2963, tags: { amenity: 'fast_food', name: 'Chips' } }] }) }; };
+  const am = await C.amenitiesAt(net, 51.8350, -1.2963);
+  assert.match(decodeURIComponent(url), /overpass-api\.de.*"shop"~"\^\(supermarket\)\$"\]\(around:1500,51\.835000,-1\.296300\)/);
+  const by = Object.fromEntries(am.items.map((x) => [x.key, x]));
+  assert.strictEqual(by.supermarket.nearest.name, 'Co-op');
+  assert.strictEqual(by.supermarket.within, 1);
+  assert.strictEqual(by.gp.within, 0);
+  assert.ok(by.gp.nearest.distanceM > 500);
+  assert.strictEqual(by.restaurant.count, 1);
+  assert.strictEqual(am.walkable, 3);
+  const l = C.amenityLines(am);
+  assert.match(l.head, /^Some within walking distance: 3 of 9/);
+  assert.strictEqual(l.rows.find((r) => r[0] === 'Pub')[1], 'None within 1.5 km');
 });

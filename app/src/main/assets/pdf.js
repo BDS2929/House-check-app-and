@@ -424,7 +424,7 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
     this.y += 6;
   };
 
-  var STEP = { postcode: 'Postcode', sales: 'Sale history', advert: 'Advert search', agent: 'Estate agent\'s page', broadband: 'Broadband', mobile: 'Mobile coverage', crime: 'Crime', schools: 'Schools', epc: 'EPC', planning: 'Planning applications', designations: 'Designations', flood: 'Flood risk', landfill: 'Historic landfill', hazards: 'Radon, subsidence and coal mining' };
+  var STEP = { postcode: 'Postcode', sales: 'Sale history', advert: 'Advert search', agent: 'Estate agent\'s page', broadband: 'Broadband', mobile: 'Mobile coverage', crime: 'Crime', schools: 'Schools', amenities: 'Amenities', epc: 'EPC', planning: 'Planning applications', designations: 'Designations', flood: 'Flood risk', landfill: 'Historic landfill', hazards: 'Radon, subsidence and coal mining' };
   var EPC_COL = { A: '#008054', B: '#19B459', C: '#8DCE46', D: '#FFD500', E: '#FCAA65', F: '#EF8023', G: '#E9153B' };
 
   /* An EPC rating chart like the certificate's: bands A to G, with the current and potential ratings. */
@@ -766,6 +766,14 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
       }
     }
   }
+  /** Everyday amenities: nearest of each, and how many within a 10-minute walk. */
+  function amenitiesData(d, aml) {
+    d.para(aml.head, { size: 10, bold: true });
+    d.table([{ title: 'Amenity', w: 0.24 }, { title: 'Nearest', w: 0.38 }, { title: 'Distance', w: 0.24 }, { title: 'In 10 min', w: 0.14, align: 'right' }],
+      aml.rows.map(function (r) { return [{ text: r[0], color: GREY }, r[1], r[2], { text: r[3], bold: true }]; }));
+    d.para(aml.note, { size: 8, color: GREY });
+  }
+
   /** A failed check's reason in plain words: no server replies, codes or web addresses in the report. */
   function cleanReason(step, text) {
     var t = String(text || '');
@@ -841,6 +849,7 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
     function ratingOf(t) { var a = aiFor(t); if (!a.length) return null; return a.slice().sort(function (x, y) { return (WORST[y.rating] || 0) - (WORST[x.rating] || 0); })[0].rating; }
     function firstSentence(x) { var m = /^(.{20,120}?[.!?])\s/.exec(String(x || '') + ' '); return m ? m[1] : String(x || ''); }
     var hz = data && data.hazards, cr = data && data.crime, sc = data && data.schools, bb = data && data.broadband, rl = restrictionsList(r, data);
+    var am = data && data.amenities, aml = am && Checks.amenityLines ? Checks.amenityLines(am) : null, amNear = am && am.items.filter(function (x) { return (x.key === 'supermarket' || x.key === 'shop') && x.nearest; }).sort(function (a, b) { return a.nearest.distanceM - b.nearest.distanceM; })[0];
     var ctl = data && data.location ? Checks.councilTaxLines(Checks.councilTaxView(data, meta.input || {})) : null, epcL = data && data.epc && data.epc.latest;
     var TOPICS = [
       { id: 'price', title: 'Price and sales', ai: ['Listing and sale history', 'Market evidence'], tile: tileOf('Last sold'),
@@ -874,6 +883,8 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
         data: function () { if (cr) crimePdf(d, cr); } },
       { id: 'schools', title: 'Schools', ai: ['Schools'], tile: sc && (sc.primary[0] || sc.secondary[0]) ? (function (o) { return { value: o.ofsted ? cap(o.ofsted, 24) : (o.distanceM >= 1000 ? (o.distanceM / 1000).toFixed(1) + ' km' : o.distanceM + ' m'), sub: 'Nearest: ' + cap(o.name, 60) + ' (' + (o.distanceM >= 1000 ? (o.distanceM / 1000).toFixed(1) + ' km' : o.distanceM + ' m') + ')', color: BLUE }; })(sc.primary[0] || sc.secondary[0]) : null,
         data: function () { if (sc) schoolsData(d, data); } },
+      { id: 'amenities', title: 'Amenities', ai: ['Amenities nearby'], tile: aml ? { value: aml.rating, sub: am.walkable + ' of ' + am.items.length + ' within a 10-minute walk' + (amNear ? ' · nearest shop ' + amNear.nearest.distanceM + ' m' : ''), color: am.walkable >= 4 ? GOOD : am.walkable >= 1 ? WARN : BAD } : null,
+        data: function () { if (aml) amenitiesData(d, aml); } },
       { id: 'broadband', title: 'Broadband and mobile', ai: ['Broadband and mobile'], tile: bb ? { value: 'Up to ' + (bb.house ? bb.house.down : bb.postcodeBest) + ' Mbit/s', sub: bb.house ? bb.house.tier : 'Best in the postcode', color: BLUE } : null,
         data: function () { if (data && (data.broadband || data.mobile)) broadbandData(d, data); } },
       { id: 'costs', title: 'Running costs', ai: ['Running costs and insurance'], tile: ctl ? { value: ctl.value, sub: 'Council tax · ' + cap(ctl.detail, 80), color: BLUE } : null,
