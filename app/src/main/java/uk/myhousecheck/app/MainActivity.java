@@ -855,6 +855,15 @@ public class MainActivity extends Activity {
             });
         }
 
+        /** Opens the advert the buyer gave and reads it once it has loaded; the page shows and then closes by itself. */
+        @JavascriptInterface
+        public void browseRead(final String url) {
+            if (url == null || !(url.startsWith("https://") || url.startsWith("http://"))) return;
+            runOnUiThread(() -> {
+                if (browser != null) browser.open(url, barTopPx, barBottomPx, true);
+            });
+        }
+
         /** The report id from a tapped notification, once. */
         @JavascriptInterface
         public String takeOpenReport() {

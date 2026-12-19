@@ -112,6 +112,11 @@
   /** Opens a page in the app's browser (with capture buttons), or outside the app if that is not available. */
   var browseFor = null;   // where pictures read from an advert go: the form, or a saved report
   function browse(url, forReport) { browseFor = forReport || null; if (canBrowse()) A.browse(url); else openLink(url); }
+  /** The advert the buyer gave: it opens on screen, is read as soon as it has loaded, and closes by itself. */
+  function readAdvertAt(url, forReport) {
+    browseFor = forReport || null;
+    if (A && A.browseRead) A.browseRead(url); else if (canBrowse()) A.browse(url); else openLink(url);
+  }
   function say(msg) { if (A && A.say) A.say(msg); else toast(msg, 5000); }
   document.addEventListener('click', function (e) {
     var a = e.target.closest && e.target.closest('a[href^="https://"]');
@@ -345,7 +350,7 @@
     if (!imgs.length && !text) return;
     if (!input || !$('#form').classList.contains('on')) openForm(null);
     var url = (/https?:\/\/\S+/.exec(text) || [])[0];
-    if (url) { input.link = url; $('#fLink').value = url; browse(url); }
+    if (url) { input.link = url; $('#fLink').value = url; readAdvertAt(url); }
     if (!imgs.length) { if (!url) toast('Only links and screenshots can be shared into the app.'); return; }
     sheet('<h2 style="margin:0">' + imgs.length + ' screenshot' + (imgs.length > 1 ? 's' : '') + ' received</h2><p class="muted small" style="margin:6px 0 0">What do they show?</p>' +
       '<div class="grid">' + KINDS.map(function (k) { return '<button class="btn" data-kind="' + k + '">' + KIND_NAME[k] + '</button>'; }).join('') + '</div>');
@@ -699,12 +704,12 @@
     var link = saved.input && saved.input.link;
     if (link) h += '<div class="row" style="margin-top:10px"><button class="btn small" data-open-advert="' + esc(link) + '">Open the advert</button><span class="small muted" style="align-self:center">' + esc(link.replace(/^https?:\/\/(www\.)?/, '').slice(0, 40)) + '…</span></div>';
     else if (!adv) h += '<div class="small muted" style="margin:8px 0">No advert link given. Tap Update this check and paste the Rightmove or Zoopla link to add its floor plan and photos.</div>';
-    if (!adv && link) h += '<div class="hint" style="margin-top:10px">In the advert, tap <b>Take photos, floor plan and price from this advert</b> at the bottom. They are added to this check and the report is rewritten with them.</div>';
+    if (!adv && link) h += '<div class="hint" style="margin-top:10px">Tap <b>Open the advert</b>: its price, photos and floor plan are taken, it closes by itself, and the report is rewritten with them.</div>';
     h += searchLinks(saved.address, (saved.input && saved.input.postcode) || d.postcode || '');
     return h + '</div>';
   }
   function wireAdvertCard(saved) {
-    $$('#advertCard [data-open-advert]').forEach(function (b) { b.addEventListener('click', function () { browse(b.getAttribute('data-open-advert'), saved.id); }); });
+    $$('#advertCard [data-open-advert]').forEach(function (b) { b.addEventListener('click', function () { readAdvertAt(b.getAttribute('data-open-advert'), saved.id); }); });
     $$('#advertCard [data-browse]').forEach(function (b) { b.addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation(); browse(b.getAttribute('href'), saved.id); }, true); });
     var a = null;
     if (a && a.searchHtml) showSearchChips($('#advertCard .gchips'), a.searchHtml);
@@ -744,7 +749,7 @@
     if (!inp) return;
     say('Getting the pictures from ' + (a.site || 'the advert') + '…');
     var got = await addAdvertPictures(a, inp, false);
-    say('Added from the advert: ' + got + (/no floor plan/.test(got) ? ' (open the floor plan and tap Floor plan below)' : '') + '. Tap Done when finished.');
+    say('Added from the advert: ' + got + (/no floor plan/.test(got) ? '. No floor plan found: open the advert again, open its floor plan and tap Floor plan' : '') + '.');
     if (target) {
       store.save(target.id, target);
       pendingRewrite = target.id;
@@ -766,7 +771,7 @@
     if (!isPortal(url)) out.innerHTML = '<div class="warn" style="margin:8px 0 0">This is not a Rightmove, Zoopla or OnTheMarket link: it opens, but the photos may not be readable.</div>';
     input.link = url;
     $('#fLink').value = url;
-    browse(url);
+    readAdvertAt(url);
   });
 
   /* ------------------------------------------------------------------ flood map on Google Maps */

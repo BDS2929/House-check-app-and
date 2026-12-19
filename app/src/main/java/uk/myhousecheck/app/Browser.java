@@ -47,6 +47,11 @@ final class Browser {
     private WebView view;
     private TextView title;
     private final Handler main = new Handler(Looper.getMainLooper());
+    // Automatic reading of the advert the buyer opened: the page stays on screen, is read once it has loaded,
+    // and closes by itself when its price, photos or floor plan were found.
+    private boolean auto;
+    private boolean autoStarted;
+    private int autoTries;
 
     Browser(MainActivity activity, FrameLayout root, Sink sink) {
         this.activity = activity;
@@ -79,6 +84,14 @@ final class Browser {
 
     /** Opens the page; insets are the status and navigation bar heights in pixels. */
     void open(String url, int topInset, int bottomInset) {
+        open(url, topInset, bottomInset, false);
+    }
+
+    /** As open, and with auto the advert is read as soon as it has loaded, then the page closes by itself. */
+    void open(String url, int topInset, int bottomInset, boolean readItself) {
+        auto = readItself;
+        autoStarted = false;
+        autoTries = 0;
         if (box != null) {
             view.loadUrl(url);
             return;
@@ -126,6 +139,15 @@ final class Browser {
 
             @Override
             public void onPageFinished(WebView v, String u) {
+                if (auto) {
+                    if (title != null) title.setText("Reading the advert… it closes by itself");
+                    if (!autoStarted) {
+                        autoStarted = true;
+                        // listings finish drawing their photos and floor plan a moment after the page loads
+                        main.postDelayed(() -> readAdvert(true), 2500);
+                    }
+                    return;
+                }
                 if (title != null) title.setText(v.getTitle() == null || v.getTitle().isEmpty() ? u : v.getTitle());
             }
         });
@@ -135,7 +157,7 @@ final class Browser {
         LinearLayout advertRow = new LinearLayout(activity);
         advertRow.setBackgroundColor(BAR);
         advertRow.setPadding(dp(8), dp(8), dp(8), 0);
-        advertRow.addView(button("Take photos, floor plan and price from this advert", true, v -> readAdvert()),
+        advertRow.addView(button("Take photos, floor plan and price from this advert", true, v -> readAdvert(false)),
                 new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         box.addView(advertRow, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         TextView hint = new TextView(activity);
@@ -183,9 +205,9 @@ final class Browser {
     }
 
     /** Reads the open advert (photos, floor plans, price, description) with advert-reader.js. */
-    private void readAdvert() {
+    private void readAdvert(final boolean itself) {
         final WebView v = view;
-        if (v == null) return;
+        if (v == null || (itself && !auto)) return;
         String script;
         try (java.io.InputStream in = activity.getAssets().open("advert-reader.js")) {
             java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
@@ -197,14 +219,39 @@ final class Browser {
             Toast.makeText(activity, "Could not read the advert", Toast.LENGTH_SHORT).show();
             return;
         }
-        Toast.makeText(activity, "Reading the advert…", Toast.LENGTH_SHORT).show();
+        if (!itself) Toast.makeText(activity, "Reading the advert…", Toast.LENGTH_SHORT).show();
         v.evaluateJavascript(script, value -> {
+            boolean found = found(value);
+            if (itself && !found) {
+                // tried again while the page draws; then the buyer takes over with the buttons
+                if (++autoTries < 4 && view == v) { main.postDelayed(() -> readAdvert(true), 2000); return; }
+                auto = false;
+                if (title != null) title.setText("Not read automatically: tap the yellow button, or keep what is on screen");
+                return;
+            }
             if (value == null || "null".equals(value) || value.length() < 4) {
                 Toast.makeText(activity, "Nothing could be read from this page. Use the buttons below to keep what is on screen.", Toast.LENGTH_LONG).show();
                 return;
             }
             sink.advert(value);
+            if (itself) {
+                auto = false;
+                if (title != null) title.setText("Advert read: closing…");
+                main.postDelayed(() -> { if (view == v) close(); }, 1200);
+            }
         });
+    }
+
+    /** Whether advert-reader.js found a price, a photo or a floor plan (its answer is a JSON text in a JS string). */
+    private static boolean found(String value) {
+        if (value == null || "null".equals(value) || value.length() < 4) return false;
+        try {
+            org.json.JSONObject a = new org.json.JSONObject(new org.json.JSONArray("[" + value + "]").getString(0));
+            org.json.JSONArray photos = a.optJSONArray("photos"), plans = a.optJSONArray("plans");
+            return (photos != null && photos.length() > 0) || (plans != null && plans.length() > 0) || a.optString("price", "").length() > 0;
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     /** Keeps exactly what is on screen in the page area, like a screenshot of it. */
