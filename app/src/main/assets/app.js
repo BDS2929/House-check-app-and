@@ -372,7 +372,7 @@
   var STEP_LABELS = {
     postcode: 'Postcode', sales: 'Sale history', epc: 'Energy certificate (EPC)', broadband: 'Broadband', mobile: '4G and 5G',
     advert: 'The advert', position: 'The house on the map', agent: 'The estate agent\'s advert (photos, floor plan)', planning: 'Planning applications', designations: 'Designations',
-    flood: 'Flood risk', landfill: 'Historic landfill', hazards: 'Radon, subsidence, coal mining', crime: 'Crime', schools: 'Schools', amenities: 'Shops, GP and cafés', transport: 'Stations and bus stops', green: 'Parks and green space', noise: 'Road noise', neighbourhood: 'The neighbourhood', counciltax: 'Council tax', ai: 'Writing the report'
+    flood: 'Flood risk', landfill: 'Historic landfill', hazards: 'Radon, subsidence, coal mining', crime: 'Crime', schools: 'Schools', amenities: 'Shops, GP and cafés', transport: 'Stations and bus stops', green: 'Parks and green space', noise: 'Road, rail and aircraft noise', neighbourhood: 'The neighbourhood', counciltax: 'Council tax', ai: 'Writing the report'
   };
 
   function setStep(id, state, text) {
@@ -414,9 +414,10 @@
     var key = useAi ? aiKey() : '';
     var epcKey = getPref('epcKey');
     var searchOpts = advertSearchOpts(), bbKey = getPref('broadbandKey'), mobKey = getPref('mobileKey');
-    $('#steps').innerHTML = Object.keys(STEP_LABELS).filter(function (k) {
+    var shown = Object.keys(STEP_LABELS).filter(function (k) {
       return (k !== 'ai' || key) && (k !== 'epc' || epcKey) && (k !== 'advert' && k !== 'agent' || searchOpts) && (k !== 'broadband' || bbKey) && (k !== 'mobile' || mobKey);
-    }).map(function (k) {
+    });
+    $('#steps').innerHTML = shown.map(function (k) {
       return '<li id="st-' + k + '"><span class="ic"></span><div><div class="lbl">' + STEP_LABELS[k] + '</div><div class="txt"></div></div></li>';
     }).join('');
     $('#runAddr').textContent = addressOf(input);
@@ -431,7 +432,6 @@
     var data = null, result = null, aiError = '';
     // Progress: the data checks take the first 38% (40% before the AI), the AI the rest
     var dataEnd = key ? 38 : 100, pct = 0, lastSent = -1, lastTime = 0, label = 'Starting…';
-    var WEIGHT = { postcode: 2, sales: 7, epc: 10, broadband: 11, mobile: 12, advert: 16, position: 17, planning: 23, designations: 26, flood: 31, landfill: 32, hazards: 33, crime: 35, schools: 37, amenities: 38, transport: 38.3, green: 38.5, noise: 38.7, neighbourhood: 38.9, counciltax: 39 };
     function setPct(n, text) {
       pct = Math.max(pct, Math.min(100, Math.round(n)));
       if (text) label = text;
@@ -444,10 +444,15 @@
     bg('askNotify');
     bg('bgStart', 'Checking ' + addressOf(input));
     pct = 0; setPct(0, 'Starting…');
+    // several checks run at once: progress is the share of checks finished, the label what is still running
+    var dataSteps = shown.filter(function (k) { return k !== 'ai'; }), busy = {}, finished = {};
     function onStep(id, state, text) {
       setStep(id, state, text);
-      if (state === 'run') setPct(pct, (STEP_LABELS[id] || '') + '…');
-      else if (WEIGHT[id]) setPct(WEIGHT[id] * dataEnd / 38);
+      if (id === 'ai') return;
+      if (state === 'run') busy[id] = 1; else { delete busy[id]; finished[id] = 1; }
+      var now = Object.keys(busy), names = now.map(function (k) { return STEP_LABELS[k] || k; });
+      var label = !now.length ? 'Checking…' : names.length === 1 ? names[0] + '…' : names[0] + ' and ' + (names.length - 1) + ' more…';
+      setPct(Object.keys(finished).filter(function (k) { return dataSteps.indexOf(k) >= 0; }).length / Math.max(1, dataSteps.length) * (dataEnd - 2), label);
     }
     try {
       var findAdvert = null;
@@ -1123,7 +1128,7 @@
     };
     var g = d.green ? Checks.greenLines(d.green) : null, n = d.noise ? Checks.noiseLines(d.noise) : null, nb = d.neighbourhood ? Checks.nhoodLines(d.neighbourhood) : null;
     return amenityTable(d.amenities) + transportTable(d.transport) + part('Parks and green space', g, g && g.rating !== 'Little mapped nearby' && g.rating !== 'A walk away') +
-      part('Road noise', n, n && (n.rating === 'Quiet' || n.rating === 'Moderate')) + part('The neighbourhood', nb, null);
+      part('Noise', n, n && (n.rating === 'Quiet' || n.rating === 'Moderate')) + part('The neighbourhood', nb, null);
   }
   /** Stations and bus stops near the house. */
   function transportTable(tr) {

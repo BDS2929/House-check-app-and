@@ -424,7 +424,7 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
     this.y += 6;
   };
 
-  var STEP = { postcode: 'Postcode', sales: 'Sale history', advert: 'Advert search', agent: 'Estate agent\'s page', broadband: 'Broadband', mobile: 'Mobile coverage', crime: 'Crime', schools: 'Schools', amenities: 'Amenities', transport: 'Transport', green: 'Green space', noise: 'Road noise', neighbourhood: 'Neighbourhood', epc: 'EPC', planning: 'Planning applications', designations: 'Designations', flood: 'Flood risk', landfill: 'Historic landfill', hazards: 'Radon, subsidence and coal mining' };
+  var STEP = { postcode: 'Postcode', sales: 'Sale history', advert: 'Advert search', agent: 'Estate agent\'s page', broadband: 'Broadband', mobile: 'Mobile coverage', crime: 'Crime', schools: 'Schools', amenities: 'Amenities', transport: 'Transport', green: 'Green space', noise: 'Noise', neighbourhood: 'Neighbourhood', epc: 'EPC', planning: 'Planning applications', designations: 'Designations', flood: 'Flood risk', landfill: 'Historic landfill', hazards: 'Radon, subsidence and coal mining' };
   var EPC_COL = { A: '#008054', B: '#19B459', C: '#8DCE46', D: '#FFD500', E: '#FCAA65', F: '#EF8023', G: '#E9153B' };
 
   /* An EPC rating chart like the certificate's: bands A to G, with the current and potential ratings. */
@@ -903,7 +903,7 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
           value: aml ? aml.rating : trl ? trl.rating + ' transport' : grl ? grl.rating : nol ? nol.rating + ' road noise' : nbl.rating,
           sub: [aml && am.walkable + '/' + am.items.length + ' amenities in 10 min', trl && trl.short, grl && grl.short, nol && nol.short, nbl && nbl.d && 'deprivation ' + data.neighbourhood.d + '/10'].filter(Boolean).join(' · '),
           color: aml ? (am.walkable >= 4 ? GOOD : am.walkable >= 1 ? WARN : BAD) : BLUE } : null,
-        data: function () { if (aml) amenitiesData(d, aml); if (trl) transportData(d, trl); if (grl) livingTable(d, 'Parks and green space', grl); if (nol) livingTable(d, 'Road noise', nol); if (nbl) livingTable(d, 'The neighbourhood', nbl); } },
+        data: function () { if (aml) amenitiesData(d, aml); if (trl) transportData(d, trl); if (grl) livingTable(d, 'Parks and green space', grl); if (nol) livingTable(d, 'Noise', nol); if (nbl) livingTable(d, 'The neighbourhood', nbl); } },
       { id: 'broadband', title: 'Broadband and mobile', ai: ['Broadband and mobile'], tile: bb ? { value: 'Up to ' + (bb.house ? bb.house.down : bb.postcodeBest) + ' Mbit/s', sub: bb.house ? bb.house.tier : 'Best in the postcode', color: BLUE } : null,
         data: function () { if (data && (data.broadband || data.mobile)) broadbandData(d, data); } },
       { id: 'costs', title: 'Running costs', ai: ['Running costs and insurance'], tile: ctl ? { value: ctl.value, sub: 'Council tax · ' + cap(ctl.detail, 80), color: BLUE } : null,

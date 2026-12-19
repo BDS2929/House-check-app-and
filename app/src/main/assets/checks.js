@@ -198,7 +198,9 @@
       county: r.admin_county || '', region: r.region || '', country: r.country || '',
       constituency: r.parliamentary_constituency || '', districtCode: (r.codes && r.codes.admin_district) || '',
       pfa: r.pfa || '', pfaCode: (r.codes && r.codes.pfa) || '',
-      lsoa: (r.codes && (r.codes.lsoa21 || r.codes.lsoa)) || '', lsoaName: r.lsoa21 || r.lsoa || ''
+      lsoa: (r.codes && (r.codes.lsoa21 || r.codes.lsoa)) || '', lsoaName: r.lsoa21 || r.lsoa || '',
+      // Scotland's deprivation index uses the 2011 data zones, Northern Ireland's the 2001 super output areas
+      lsoa11: (r.codes && (r.codes.lsoa11 || r.codes.lsoa)) || ''
     };
   }
 
@@ -1503,7 +1505,11 @@
   }
 
   /* ------------------------------------------------------------------ road noise (Defra strategic noise maps, England) */
-  var NOISE = { base: 'https://environment.data.gov.uk/spatialdata/road-noise-all-metrics-england-round-4/wms', day: 'Road_Noise_LAeq16hr_England_Round_4_All', night: 'Road_Noise_Lnight_England_Round_4_All' };
+  var NOISE = [
+    { key: 'road', name: 'Road traffic', base: 'https://environment.data.gov.uk/spatialdata/road-noise-all-metrics-england-round-4/wms', day: 'Road_Noise_LAeq16hr_England_Round_4_All', night: 'Road_Noise_Lnight_England_Round_4_All' },
+    { key: 'rail', name: 'Railways', base: 'https://environment.data.gov.uk/spatialdata/noise-data/wms', day: 'Rail_Noise_LAeq16hr_England_Round_4_All', night: 'Rail_Noise_Lnight_England_Round_4_All' },
+    { key: 'air', name: 'Aircraft (major airports)', base: 'https://environment.data.gov.uk/spatialdata/airport-noise-all-metrics-england-round-4/wms', day: 'Airport_Noise_ALL_LAeq16hr', night: 'Airport_Noise_ALL_Lnight' }
+  ];
   /** The noise level (dB) in a GetFeatureInfo answer: a band such as "55.0-59.9" or a number. */
   function noiseValue(j) {
     var best = null;
@@ -1517,32 +1523,47 @@
     });
     return best;
   }
+  /** Road, rail and aircraft noise at the house, day and night (all six questions at once). */
   async function noiseAt(net, lat, lng) {
-    var box = boxAround(lat, lng, 25), out = {};
-    for (var k of ['day', 'night']) {
-      var src = { base: NOISE.base, layer: NOISE[k] };
-      var j = parseJson(await net({ url: wmsUrl(src, 'GetFeatureInfo', box, 51, '&query_layers=' + src.layer + '&i=25&j=25&info_format=application/json&feature_count=5'), timeout: 40 }), 'Road noise map');
-      out[k] = noiseValue(j);
-      // a map answer we cannot read is "not checked", never "quiet"
-      if (out[k] == null && ((j && j.features) || []).length) throw new Error('Road noise map: level not read (' + JSON.stringify(j.features[0].properties || {}).slice(0, 120) + ')');
-    }
+    var box = boxAround(lat, lng, 25), out = {}, errors = [];
+    await Promise.all(NOISE.reduce(function (list, src) {
+      return list.concat(['day', 'night'].map(function (when) {
+        var q = { base: src.base, layer: src[when] };
+        return net({ url: wmsUrl(q, 'GetFeatureInfo', box, 51, '&query_layers=' + q.layer + '&i=25&j=25&info_format=application/json&feature_count=5'), timeout: 40 }).then(function (res) {
+          var j = parseJson(res, src.name + ' noise map'), v = noiseValue(j);
+          // a map answer we cannot read is "not checked", never "quiet"
+          if (v == null && ((j && j.features) || []).length) throw new Error('level not read (' + JSON.stringify(j.features[0].properties || {}).slice(0, 100) + ')');
+          out[src.key + (when === 'day' ? 'Day' : 'Night')] = v;
+        }).catch(function (e) { errors.push(src.name + ' ' + when + ': ' + (e.message || e)); out[src.key + (when === 'day' ? 'Day' : 'Night')] = undefined; });
+      }));
+    }, []));
+    if (errors.length === 6) throw new Error(errors[0]);
+    out.errors = errors;
     return out;
   }
   function noiseLines(n) {
     if (!n) return null;
-    var d = n.day, rating = d == null ? 'Quiet' : d < 60 ? 'Moderate' : d < 65 ? 'Noisy' : 'Very noisy';
-    var lvl = function (v, floor) { return v == null ? 'below ' + floor + ' dB (outside the mapped noise bands)' : 'about ' + Math.round(v) + ' dB'; };
-    return { rating: rating,
-      head: rating + ' road traffic: ' + (d == null ? 'the house is outside the mapped road noise bands' : lvl(d) + ' on average from 7 am to 11 pm') + '.',
-      rows: [['Daytime average (7 am to 11 pm)', lvl(n.day, 50)], ['Night (11 pm to 7 am)', lvl(n.night, 45)]],
-      short: d == null ? 'road noise: quiet' : 'road noise ' + Math.round(d) + ' dB',
-      note: 'Defra strategic noise maps (2022, England): modelled road traffic noise outside the building, not measured. For scale: 55 dB is where the World Health Organization says road noise starts to harm health; a busy main road is 70 dB or more. Rail and aircraft noise are not included.' };
+    // older checks kept road noise as day and night
+    if (n.day !== undefined && n.roadDay === undefined) { n = { roadDay: n.day, roadNight: n.night }; }
+    var lvl = function (v, floor) { return v === undefined ? 'not checked' : v == null ? 'below ' + floor + ' dB' : 'about ' + Math.round(v) + ' dB'; };
+    var loudest = Math.max.apply(null, NOISE.map(function (s) { return n[s.key + 'Day'] || 0; }));
+    var rating = !loudest ? 'Quiet' : loudest < 60 ? 'Moderate' : loudest < 65 ? 'Noisy' : 'Very noisy';
+    var heard = NOISE.filter(function (s) { return n[s.key + 'Day'] || n[s.key + 'Night']; });
+    var rows = NOISE.map(function (s) {
+      return [s.name, n[s.key + 'Day'] === undefined && n[s.key + 'Night'] === undefined ? 'not checked' : 'day ' + lvl(n[s.key + 'Day'], 50) + ', night ' + lvl(n[s.key + 'Night'], 45)];
+    });
+    return { rating: rating, rows: rows,
+      head: rating + ': ' + (heard.length ? heard.map(function (s) { return s.name.toLowerCase().replace(/ \(.*\)/, '') + ' ' + (n[s.key + 'Day'] ? 'about ' + Math.round(n[s.key + 'Day']) + ' dB by day' : 'audible at night'); }).join(', ') : 'outside the mapped road, rail and aircraft noise bands') + '.',
+      short: !loudest ? 'quiet' : 'noise ' + Math.round(loudest) + ' dB',
+      note: 'Defra strategic noise maps (2022, England): modelled noise outside the building at 4 m height, not measured; day is the 7 am to 11 pm average. Below 50 dB by day (45 at night) is not mapped. For scale: 55 dB is where the World Health Organization says road noise starts to harm health; a busy main road is 70 dB or more. Airports: the major ones mapped (such as Heathrow, Gatwick, Manchester, Birmingham and Bristol).' };
   }
 
   /* ------------------------------------------------------------------ the neighbourhood (deprivation and Census 2021) */
-  function nhoodShard(code) { return code.slice(0, 3) + Math.floor(parseInt(code.slice(3), 10) / 1000); }
+  function nhoodShard(code) { return /^[EWS]01\d{6}$/.test(code) ? code.slice(0, 3) + Math.floor(parseInt(code.slice(3), 10) / 1000) : 'NI'; }
+  /** The area code each nation's figures are kept under. */
+  function nhoodCode(loc, nation) { return nation === 'Scotland' || nation === 'Northern Ireland' ? loc.lsoa11 || loc.lsoa : loc.lsoa; }
   async function nhoodAt(net, lsoa) {
-    if (!/^[EW]01\d{6}$/.test(lsoa || '')) return null;
+    if (!/^[EWS]01\d{6}$|^95[A-Z]{2}\d{2}/.test(lsoa || '')) return null;
     var res = await net({ url: DATA_URL + 'nhood/' + nhoodShard(lsoa) + '.json', timeout: 40 });
     if (res.status === 404) return null;
     var row = parseJson(res, 'Neighbourhood figures')[lsoa];
@@ -1555,8 +1576,11 @@
   function nhoodLines(nb) {
     if (!nb) return null;
     var rows = [], n = nb.national || {};
-    var dep = nb.d ? (nb.d <= 2 ? 'Among the most deprived 20% of neighbourhoods in England' : nb.d <= 4 ? 'More deprived than average' : nb.d <= 6 ? 'Around the middle' : nb.d <= 8 ? 'Less deprived than average' : 'Among the least deprived 20% in England') : '';
-    if (nb.d) rows.push(['Deprivation (2025)', 'Decile ' + nb.d + ' of 10: ' + dep.charAt(0).toLowerCase() + dep.slice(1) + ' (1 is the most deprived tenth, 10 the least)']);
+    // each nation ranks its own areas: the decile compares with that nation only
+    var c = String(nb.lsoa || ''), where = /^W/.test(c) ? 'Wales' : /^S/.test(c) ? 'Scotland' : /^95/.test(c) ? 'Northern Ireland' : 'England';
+    var index = { England: 'English Indices of Deprivation 2025', Wales: 'Welsh Index of Multiple Deprivation 2025', Scotland: 'Scottish Index of Multiple Deprivation 2020', 'Northern Ireland': 'Northern Ireland Multiple Deprivation Measure 2017' }[where];
+    var dep = nb.d ? (nb.d <= 2 ? 'Among the most deprived 20% of neighbourhoods in ' + where : nb.d <= 4 ? 'More deprived than average for ' + where : nb.d <= 6 ? 'Around the middle for ' + where : nb.d <= 8 ? 'Less deprived than average for ' + where : 'Among the least deprived 20% in ' + where) : '';
+    if (nb.d) rows.push(['Deprivation (' + index.replace(/.* (\d{4})$/, '$1') + ')', 'Decile ' + nb.d + ' of 10: ' + dep.charAt(0).toLowerCase() + dep.slice(1) + ' (1 is the most deprived tenth, 10 the least)']);
     if (nb.a) {
       var at = nb.a.reduce(function (x, y) { return x + y; }, 0), nt = n.a ? n.a.reduce(function (x, y) { return x + y; }, 0) : 0;
       var cmp = function (i) { return pct(nb.a[i], at) + '%' + (nt ? ' (England and Wales ' + pct(n.a[i], nt) + '%)' : ''); };
@@ -1577,7 +1601,7 @@
     return { rating: nb.d ? 'Decile ' + nb.d + ' of 10' : 'Census 2021', dep: dep, rows: rows,
       head: (dep ? dep + ' (deprivation decile ' + nb.d + ' of 10). ' : '') + (bits.length ? 'The neighbourhood: ' + bits.join(', ') + '.' : ''),
       short: (nb.d ? 'deprivation ' + nb.d + '/10 · ' : '') + bits.slice(0, 2).join(' · '),
-      note: 'The neighbourhood is the Census area (LSOA) around the postcode, about 1,500 people. Deprivation: English Indices of Deprivation 2025 (income, jobs, health, education, crime, housing and living environment; England only). People and homes: Census 2021.' };
+      note: 'The neighbourhood is the small statistical area around the postcode (about 1,500 people; 800 in Scotland). Deprivation: ' + index + ' (income, jobs, health, education, crime, housing and access to services), compared with ' + where + ' only' + (nb.a || nb.t || nb.h ? '. People and homes: Census 2021 (England and Wales).' : '; Census figures for the neighbourhood are not included for ' + where + '.') };
   }
 
   /* ------------------------------------------------------------------ council tax (each council's Band D, built monthly from public data into the app's data branch) */
@@ -1854,8 +1878,10 @@
       }).slice(0, 6);
     }
 
+    // Stage 1, together: the records that also tell the street
+    var early = [];
     if (!has.sales) data.sales = notHere('sales', 'sales');
-    else data.sales = await attempt('sales', 'Sale history…', async function () {
+    else early.push(attempt('sales', 'Sale history…', async function () {
       var subject = await landRegistry(net, [data.postcode]);
       addressBook = addressBook.concat(subject.map(saleAddress));
       learnStreet('HM Land Registry');
@@ -1878,11 +1904,11 @@
       note('sales', 'ok', (s.house.length ? s.house.length + ' sale' + (s.house.length > 1 ? 's' : '') + ' of this house, ' : 'No sale of this house found, ') +
         (s.postcode.length - s.house.length) + ' others in the postcode in 10 years, ' + (near.length ? near.length + ' nearby in 3 years' : 'nearby sales not available' + (nearError ? ' (' + nearError + ')' : '')));
       return s;
-    });
+    }).then(function (v) { data.sales = v; }));
 
     if (opts.epcKey && !has.epc) data.epc = notHere('epc', 'epc');
     else if (opts.epcKey) {
-      data.epc = await attempt('epc', 'Energy certificate (EPC)…', async function () {
+      early.push(attempt('epc', 'Energy certificate (EPC)…', async function () {
         var e = await epcLookup(net, opts.epcKey, data.postcode, house);
         if (e.addresses) { addressBook = addressBook.concat(e.addresses); learnStreet('EPC register'); }
         diag('EPC: ' + e.count + ' certificates in the postcode; matched: ' + (e.latest ? e.latest.address : 'none') + '; features read: ' + (e.latest && e.latest.features ? e.latest.features.length : 0) + '; insulation parts: ' + (e.latest && e.latest.insulation ? e.latest.insulation.length : 0) + '; improvements: ' + (e.latest && e.latest.recommendations ? e.latest.recommendations.length : 0) +
@@ -1893,42 +1919,46 @@
         if (e.raw) note('epc', 'fail', 'answer not understood');
         else note('epc', 'ok', e.latest ? 'Rated ' + (e.latest.band || '?') + (e.latest.score != null ? ' (' + e.latest.score + ')' : '') + (e.latest.date ? ', ' + e.latest.date.slice(0, 4) : '') + (e.latest.floorArea ? ', ' + e.latest.floorArea + ' m²' : '') + (e.latest.features && e.latest.features.length ? ', ' + e.latest.features.length + ' parts rated' : '') + (e.latest.insulation && e.latest.insulation.length ? ', insulation read' : '') + (e.latest.recommendations ? ', ' + e.latest.recommendations.length + ' improvement' + (e.latest.recommendations.length === 1 ? '' : 's') + ' recommended' : '') : 'No certificate matched this house (' + e.count + ' in the postcode)');
         return e;
-      });
+      }).then(function (v) { data.epc = v; }));
     }
 
     if (opts.broadbandKey) {
-      data.broadband = await attempt('broadband', 'Broadband speeds…', async function () {
+      early.push(attempt('broadband', 'Broadband speeds…', async function () {
         var entries = await ofcom(net, 'broadband', opts.broadbandKey, data.postcode);
         addressBook = addressBook.concat(entries.map(function (e) { return lowerKeys(e).addressshortdescription || ''; }));
         learnStreet('Ofcom');
         var b = broadbandSummary(entries, house);
         note('broadband', 'ok', b.house ? b.tier + ', up to ' + b.house.down + ' Mbit/s download' : entries.length ? 'Up to ' + b.postcodeBest + ' Mbit/s in the postcode (house not matched)' : 'No data for this postcode');
         return b;
-      });
+      }).then(function (v) { data.broadband = v; }));
     }
     if (opts.mobileKey) {
-      data.mobile = await attempt('mobile', '4G and 5G coverage…', async function () {
+      early.push(attempt('mobile', '4G and 5G coverage…', async function () {
         var m = mobileSummary(await ofcom(net, 'mobile', opts.mobileKey, data.postcode), house);
         if (!m) { note('mobile', 'ok', 'No data for this postcode'); return null; }
         var good5 = Object.keys(m.operators).filter(function (o) { return /Likely/.test(m.operators[o]['5G outdoor'] || ''); });
         var good4 = Object.keys(m.operators).filter(function (o) { return /Likely/.test(m.operators[o]['4G indoor'] || m.operators[o]['Data indoor'] || ''); });
         note('mobile', 'ok', '4G indoors: ' + (good4.join(', ') || 'none likely') + '; 5G outdoors: ' + (good5.join(', ') || 'none likely'));
         return m;
-      });
+      }).then(function (v) { data.mobile = v; }));
     }
+
+    await Promise.all(early);
 
     if (!data.address && (house.street || house.name)) {
       data.address = { line1: [house.name, [house.number, house.street].filter(Boolean).join(' ')].filter(Boolean).join(', '), town: data.location.town || data.location.parish || data.location.district || '' };
     }
 
+    // Stage 2: the advert search runs on while the house is placed on the map and the area is checked
+    var advertDone = Promise.resolve();
     if (opts.findAdvert) {
-      data.advert = await attempt('advert', 'Looking for the advert…', async function () {
+      advertDone = attempt('advert', 'Looking for the advert…', async function () {
         var a = await opts.findAdvert(data);
         var l = (a.listings || [])[0];
         note('advert', 'ok', (l ? [l.site, l.price ? money(l.price) : l.priceText, l.status].filter(Boolean).join(' · ') + (a.listings.length > 1 ? ' (+' + (a.listings.length - 1) + ' more)' : '') : 'No advert found for this house') +
           (a.councilTax && a.councilTax.band ? '; council tax band ' + a.councilTax.band : ''));
         return a;
-      });
+      }).then(function (v) { data.advert = v; });
     }
 
     // the house's exact position from its full address, when a Google Maps key is set; else the postcode's centre
@@ -1947,7 +1977,9 @@
       });
     } else data.position.why = 'no Google Maps key';
 
-    data.planning = await attempt('planning', 'Planning applications…', async function () {
+    // Stage 3, together: every check by the house's position
+    var area = [];
+    area.push(attempt('planning', 'Planning applications…', async function () {
       // Searched by the postcode's coordinates: PlanIt does not know new postcodes (new-build estates)
       var where = { lat: lat.toFixed(6), lng: lng.toFixed(6) };
       var near = await planitSearch(net, Object.assign({ krad: '0.35', pg_sz: '100', compress: '1' }, where), 6, pause);
@@ -1981,18 +2013,18 @@
       g.register = registerOf(near.apps);
       note('planning', 'ok', g.house.length + ' for this house, ' + g.postcode.length + ' elsewhere in the postcode since ' + since.slice(0, 4) + ', ' + (g.major || []).length + ' larger developments');
       return g;
-    });
+    }).then(function (v) { data.planning = v; }));
 
     if (!has.designations) data.designations = notHere('designations', 'designations');
-    else data.designations = await attempt('designations', 'Conservation area, listed buildings, green belt…', async function () {
+    else area.push(attempt('designations', 'Conservation area, listed buildings, green belt…', async function () {
       var d = await designations(net, lat, lng);
       note('designations', 'ok', d.here.length ? d.here.map(function (x) { return x.label; }).filter(function (v, i, a) { return a.indexOf(v) === i; }).join(', ') : 'None at the house; ' + d.near.length + ' within 250 m');
       return d;
-    });
+    }).then(function (v) { data.designations = v; }));
 
     var fsrc = floodSources(nation);
     if (!fsrc) data.flood = notHere('flood', 'flood');
-    else data.flood = await attempt('flood', 'Flood risk (' + fsrc.rivers.by + ')…', async function () {
+    else area.push(attempt('flood', 'Flood risk (' + fsrc.rivers.by + ')…', async function () {
       var f = { rivers: null, surface: null, areas: [], by: fsrc.rivers.by, nation: nation };
       var errs = [];
       try { f.rivers = await floodSource(net, fsrc.rivers, lat, lng, opts.readPixels); } catch (e) { errs.push(String(e.message || e)); }
@@ -2007,18 +2039,18 @@
       note('flood', 'ok', 'Rivers and sea: ' + (f.rivers ? f.rivers.band : '?') + '; surface water: ' + (f.surface ? f.surface.band : '?') +
         (f.pastFlood ? '; ' + (f.pastFlood.count ? f.pastFlood.count + ' past flood' + (f.pastFlood.count > 1 ? 's' : '') + ' within 250 m' : 'no past floods within 250 m') : ''));
       return f;
-    });
+    }).then(function (v) { data.flood = v; }));
 
     if (!has.landfill) data.landfill = notHere('landfill', 'landfill');
-    else data.landfill = await attempt('landfill', 'Historic landfill within 1 km…', async function () {
+    else area.push(attempt('landfill', 'Historic landfill within 1 km…', async function () {
       var l = has.landfill === 'nrw' ? await landfillWales(net, lat, lng) : await landfill(net, lat, lng);
       note('landfill', 'ok', l.length ? l.length + ' site' + (l.length > 1 ? 's' : '') + ', nearest ' + (l[0].distanceM != null ? l[0].distanceM + ' m' : 'nearby') : 'None found within 1 km');
       return l;
-    });
+    }).then(function (v) { data.landfill = v; }));
 
     // ground hazards (Great Britain) and past flooding (England)
     if (nation === 'Northern Ireland') data.hazards = notHere('hazards', 'hazards');
-    else data.hazards = await attempt('hazards', 'Radon, clay subsidence and coal mining…', async function () {
+    else area.push(attempt('hazards', 'Radon, clay subsidence and coal mining…', async function () {
       var hz = { errors: [] };
       async function one(key, fn) { try { hz[key] = await fn(net, lat, lng); } catch (e) { hz[key] = null; hz.errors.push(key + ': ' + (e.message || e)); } }
       await one('radon', radonAt); await one('clay', clayAt); await one('coal', coalAt);
@@ -2026,10 +2058,10 @@
       if (hz.errors.length) diag('Ground hazards: ' + hz.errors.join('; '));
       note('hazards', 'ok', [hz.radon ? 'radon band ' + hz.radon.band + ' of 6' : '', hz.clay ? 'clay ' + hz.clay.class.toLowerCase() : '', hz.coal ? (hz.coal.reporting ? 'coal mining area' : 'outside the coalfield') : ''].filter(Boolean).join(', '));
       return hz;
-    });
+    }).then(function (v) { data.hazards = v; }));
 
     if (!has.crime) data.crime = notHere('crime', 'crime');
-    else data.crime = await attempt('crime', 'Crime in the last 12 months…', async function () {
+    else area.push(attempt('crime', 'Crime in the last 12 months…', async function () {
       var c = await crime(net, lat, lng, pause);
       if (nation === 'England' || nation === 'Wales') {
         try {
@@ -2049,53 +2081,58 @@
       note('crime', 'ok', c.total + ' crimes within 500 m in ' + c.months + ' months; ' + c.burglary + ' burglaries' +
         (c.rate && c.rate.local != null ? '; ' + c.rate.local + ' per 1,000 residents a year, ' + c.rate.rating : ''));
       return c;
-    });
+    }).then(function (v) { data.crime = v; }));
 
-    data.schools = await attempt('schools', 'Schools nearby…', async function () {
+    area.push(attempt('schools', 'Schools nearby…', async function () {
       var sc = await schools(net, lat, lng, nation);
       note('schools', 'ok', sc.primary.length + ' primary and ' + sc.secondary.length + ' secondary schools within 5 km' + (sc.primary[0] ? '; nearest primary ' + sc.primary[0].distanceM + ' m' : ''));
       return sc;
-    });
+    }).then(function (v) { data.schools = v; }));
 
-    data.amenities = await attempt('amenities', 'Shops, GP and cafés nearby…', async function () {
-      var am = await amenitiesAt(net, lat, lng);
-      note('amenities', 'ok', am.walkable + ' of ' + am.items.length + ' everyday amenities within a 10-minute walk');
-      return am;
-    });
+    // OpenStreetMap answers one question at a time per user: these three follow each other
+    area.push((async function () {
+      data.amenities = await attempt('amenities', 'Shops, GP and cafés nearby…', async function () {
+        var am = await amenitiesAt(net, lat, lng);
+        note('amenities', 'ok', am.walkable + ' of ' + am.items.length + ' everyday amenities within a 10-minute walk');
+        return am;
+      });
 
-    data.transport = await attempt('transport', 'Stations and bus stops nearby…', async function () {
-      var tr = await transportAt(net, lat, lng), l = transportLines(tr);
-      note('transport', 'ok', l.head);
-      return tr;
-    });
+      data.transport = await attempt('transport', 'Stations and bus stops nearby…', async function () {
+        var tr = await transportAt(net, lat, lng), l = transportLines(tr);
+        note('transport', 'ok', l.head);
+        return tr;
+      });
 
-    data.green = await attempt('green', 'Parks and green space nearby…', async function () {
-      var g = await greenAt(net, lat, lng);
-      note('green', 'ok', greenLines(g).head);
-      return g;
-    });
+      data.green = await attempt('green', 'Parks and green space nearby…', async function () {
+        var g = await greenAt(net, lat, lng);
+        note('green', 'ok', greenLines(g).head);
+        return g;
+      });
+    })());
 
-    if (nation === 'England') data.noise = await attempt('noise', 'Road noise at the house…', async function () {
+    if (nation === 'England') area.push(attempt('noise', 'Road, rail and aircraft noise…', async function () {
       var n = await noiseAt(net, lat, lng);
       note('noise', 'ok', noiseLines(n).head);
       return n;
-    });
+    }).then(function (v) { data.noise = v; }));
 
-    if (nation === 'England' || nation === 'Wales') data.neighbourhood = await attempt('neighbourhood', 'The neighbourhood: deprivation and Census…', async function () {
-      var nb = await nhoodAt(net, data.location.lsoa);
+    area.push(attempt('neighbourhood', 'The neighbourhood: deprivation and Census…', async function () {
+      var nb = await nhoodAt(net, nhoodCode(data.location, nation));
       if (!nb) { note('neighbourhood', 'ok', 'No neighbourhood figures for this postcode'); return null; }
       note('neighbourhood', 'ok', nhoodLines(nb).head);
       return nb;
-    });
+    }).then(function (v) { data.neighbourhood = v; }));
 
     if (nation === 'Northern Ireland') data.councilTax = notHere('counciltax', 'counciltax');
-    else data.councilTax = await attempt('counciltax', 'Council tax for this council…', async function () {
+    else area.push(advertDone.then(function () { return attempt('counciltax', 'Council tax for this council…', async function () {
       var t = await councilTaxTable(net, nation, data.location.districtCode, data.location.district);
       if (!t) { note('counciltax', 'ok', 'No figures for ' + (data.location.district || 'this council') + ' yet: check the band and the council\'s charges by hand'); return null; }
       var v = councilTaxView(data, input);
       note('counciltax', 'ok', t.council + ' ' + t.year + ': Band D ' + money(t.bandD) + ' a year' + (v.band ? '; band ' + v.band + ' (from ' + v.from + ') ' + money(v.annual) : ''));
       return t;
-    });
+    }); }).then(function (v) { data.councilTax = v; }));
+
+    await Promise.all(area.concat([advertDone]));
 
     data.insurance = insuranceFactors(data);
 

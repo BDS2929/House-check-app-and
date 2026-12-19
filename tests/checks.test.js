@@ -1164,3 +1164,46 @@ test('neighbourhood: deprivation decile and Census shares against England and Wa
   assert.ok(l.rows.some((r) => r[0] === 'Homes owned' && r[1] === '80% (England and Wales 61%)'));
   assert.strictEqual(await C.nhoodAt(net, 'S01000001'), null);
 });
+
+test('checks run in stages: records together, then the position, then the area checks together', async () => {
+  const C = require('../app/src/main/assets/checks.js');
+  let inFlight = 0, maxArea = 0, lrDone = 0, geocodeAt = -1, calls = 0;
+  const net = async (o) => {
+    const u = o.url, n = ++calls;
+    inFlight++;
+    await new Promise((r) => setTimeout(r, 15));
+    inFlight--;
+    if (/postcodes\.io\/postcodes\/[A-Z0-9]+$/.test(u)) return { status: 200, body: JSON.stringify({ result: { postcode: 'OX5 1AA', latitude: 51.83, longitude: -1.29, country: 'England', admin_district: 'Cherwell', codes: {} } }) };
+    if (/landregistry/.test(u)) { lrDone = n; return { status: 200, body: JSON.stringify({ results: { bindings: [] } }) }; }
+    if (/geocode/.test(u)) { geocodeAt = n; return { status: 200, body: JSON.stringify({ status: 'ZERO_RESULTS', results: [] }) }; }
+    if (/planit|police|overpass|bgs|environment\.data|planning\.data|raw\.githubusercontent/.test(u)) maxArea = Math.max(maxArea, inFlight + 1);
+    return { status: 404, body: '' };
+  };
+  const d = await C.runAll({ house: { number: '1' }, postcode: 'OX5 1AA' }, { net, googleKey: 'k', pause: async () => {} });
+  assert.ok(d.location);
+  assert.ok(geocodeAt > lrDone, 'the position is looked up after the sale records');
+  assert.ok(maxArea >= 3, 'area checks overlap (' + maxArea + ' at once)');
+});
+
+test('deprivation in Scotland and Northern Ireland, compared with that nation only', async () => {
+  const C = require('../app/src/main/assets/checks.js');
+  assert.strictEqual(C.nhoodShard('S01012345'), 'S0112');
+  assert.strictEqual(C.nhoodShard('95AA02W1'), 'NI');
+  const net = async (o) => o.url.endsWith('index.json') ? { status: 200, body: '{"national":null}' }
+    : { status: 200, body: JSON.stringify({ '95AA02W1': { d: 2, r: 150 }, S01012345: { d: 7, r: 4800 } }) };
+  const ni = C.nhoodLines(await C.nhoodAt(net, '95AA02W1'));
+  assert.match(ni.head, /^Among the most deprived 20% of neighbourhoods in Northern Ireland/);
+  assert.match(ni.note, /Northern Ireland Multiple Deprivation Measure 2017/);
+  const sc = C.nhoodLines(await C.nhoodAt(net, 'S01012345'));
+  assert.match(sc.rows[0][0], /\(2020\)/);
+  assert.match(sc.head, /Less deprived than average for Scotland/);
+});
+
+test('noise: road, rail and aircraft together; unread answers are not checked, not quiet', () => {
+  const C = require('../app/src/main/assets/checks.js');
+  const l = C.noiseLines({ roadDay: null, roadNight: null, railDay: 62, railNight: 55, airDay: null, airNight: undefined });
+  assert.strictEqual(l.rating, 'Noisy');
+  assert.match(l.head, /railways about 62 dB by day/);
+  assert.match(l.rows[2][1], /night not checked/);
+  assert.strictEqual(C.noiseLines({ day: null, night: null }).rating, 'Quiet');
+});
