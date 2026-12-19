@@ -1054,8 +1054,10 @@ test('neighbourhood: deprivation decile and Census shares against England and Wa
   const nb = await C.nhoodAt(net, 'E01028521');
   assert.match(urls[0], /\/data\/nhood\/E0128\.json$/);
   const l = C.nhoodLines(nb);
-  assert.match(l.head, /^Among the least deprived 20% in England \(deprivation decile 9 of 10\)\. The neighbourhood: 80% owner-occupied, 40% families with children, 20% aged 65\+\./);
-  assert.ok(l.rows.some((r) => r[0] === 'Homes owned' && r[1] === '80% (England and Wales 61%)'));
+  assert.strictEqual(l.rows.length, 2, 'two short lines');
+  assert.strictEqual(l.rows[0][1], 'Decile 9 of 10: among the least deprived 20% in England');
+  assert.match(l.rows[1][1], /^80% \(61%\) owned · 20% \(19%\) aged 65\+ · 40% \(28%\) families with children/);
+  assert.ok(l.detail.some((r) => r[0] === 'Homes owned' && r[1] === '80% (England and Wales 61%)'), 'every figure still goes to the AI');
   assert.strictEqual(await C.nhoodAt(net, 'S01000001'), null);
 });
 
@@ -1086,11 +1088,11 @@ test('deprivation in Scotland and Northern Ireland, compared with that nation on
   const net = async (o) => o.url.endsWith('index.json') ? { status: 200, body: '{"national":null}' }
     : { status: 200, body: JSON.stringify({ '95AA02W1': { d: 2, r: 150 }, S01012345: { d: 7, r: 4800 } }) };
   const ni = C.nhoodLines(await C.nhoodAt(net, '95AA02W1'));
-  assert.match(ni.head, /^Among the most deprived 20% of neighbourhoods in Northern Ireland/);
+  assert.match(ni.rows[0][1], /among the most deprived 20% of neighbourhoods in Northern Ireland/);
   assert.match(ni.note, /Northern Ireland Multiple Deprivation Measure 2017/);
   const sc = C.nhoodLines(await C.nhoodAt(net, 'S01012345'));
-  assert.match(sc.rows[0][0], /\(2020\)/);
-  assert.match(sc.head, /Less deprived than average for Scotland/);
+  assert.match(sc.note, /2020/);
+  assert.match(sc.rows[0][1], /less deprived than average for Scotland/);
 });
 
 test('noise: road, rail and aircraft together; unread answers are not checked, not quiet', () => {

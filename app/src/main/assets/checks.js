@@ -1611,14 +1611,19 @@
       var hc = function (i) { return pct(nb.h[i], nb.h[2]) + '%' + (n.h && n.h[2] ? ' (England and Wales ' + pct(n.h[i], n.h[2]) + '%)' : ''); };
       rows.push(['Households with dependent children', hc(1)]); rows.push(['People living alone', hc(0)]);
     }
+    // short in the report: deprivation and one line on people and homes; every figure still goes to the AI (detail)
+    var tot = function (arr) { return arr.reduce(function (x, y) { return x + y; }, 0); };
+    var vs = function (x, natX) { return natX == null ? x + '%' : x + '% (' + natX + '%)'; };
     var bits = [];
-    if (nb.t && nb.t[3]) bits.push(pct(nb.t[0], nb.t[3]) + '% owner-occupied');
-    if (nb.h && nb.h[2]) bits.push(pct(nb.h[1], nb.h[2]) + '% families with children');
-    if (nb.a) bits.push(pct(nb.a[3], nb.a.reduce(function (x, y) { return x + y; }, 0)) + '% aged 65+');
-    return { rating: nb.d ? 'Decile ' + nb.d + ' of 10' : 'Census 2021', dep: dep, rows: rows,
-      head: (dep ? dep + ' (deprivation decile ' + nb.d + ' of 10). ' : '') + (bits.length ? 'The neighbourhood: ' + bits.join(', ') + '.' : ''),
-      short: (nb.d ? 'deprivation ' + nb.d + '/10 · ' : '') + bits.slice(0, 2).join(' · '),
-      note: 'The neighbourhood is the small statistical area around the postcode (about 1,500 people; 800 in Scotland). Deprivation: ' + index + ' (income, jobs, health, education, crime, housing and access to services), compared with ' + where + ' only' + (nb.a || nb.t || nb.h ? '. People and homes: Census 2021 (England and Wales).' : '; Census figures for the neighbourhood are not included for ' + where + '.') };
+    if (nb.t && nb.t[3]) bits.push(vs(pct(nb.t[0], nb.t[3]), n.t && n.t[3] ? pct(n.t[0], n.t[3]) : null) + ' owned');
+    if (nb.a) bits.push(vs(pct(nb.a[3], tot(nb.a)), n.a ? pct(n.a[3], tot(n.a)) : null) + ' aged 65+');
+    if (nb.h && nb.h[2]) bits.push(vs(pct(nb.h[1], nb.h[2]), n.h && n.h[2] ? pct(n.h[1], n.h[2]) : null) + ' families with children');
+    var short = [];
+    if (nb.d) short.push(['Deprivation', 'Decile ' + nb.d + ' of 10: ' + dep.charAt(0).toLowerCase() + dep.slice(1)]);
+    if (bits.length) short.push(['People and homes', bits.join(' · ') + (n.t ? ' (national average in brackets)' : '')]);
+    return { rating: nb.d ? 'Decile ' + nb.d + ' of 10' : 'Census 2021', dep: dep, rows: short, detail: rows, head: '',
+      short: (nb.d ? 'deprivation ' + nb.d + '/10 · ' : '') + bits.slice(0, 1).join(''),
+      note: index + (bits.length ? '; Census 2021' : '') + '. Decile 1 is the most deprived tenth of ' + where + ', 10 the least.' };
   }
 
   /* ------------------------------------------------------------------ council tax (each council's Band D, built monthly from public data into the app's data branch) */
