@@ -523,8 +523,24 @@ def dep_ni(data):
 
 def ukds_rows(resource_id):
     """A Scotland's Census 2022 table by data zone: (header, rows)."""
-    meta = json.loads(get('https://statistics.ukdataservice.ac.uk/api/3/action/resource_show?id=' + resource_id, binary=False))
-    url = meta['result']['url']
+    url = None
+    try:
+        meta = json.loads(get('https://statistics.ukdataservice.ac.uk/api/3/action/resource_show?id=' + resource_id, binary=False))
+        url = meta['result']['url']
+    except Exception as e:  # noqa: BLE001
+        print('  resource_show refused:', repr(e))
+        # the dataset page links the file itself
+        for pkg in ['scotland-s-census-2022-uv102b-age-20-categories-by-sex', 'scotland-s-census-2022-uv404-tenure-households', 'scotland-s-census-2022-uv113-household-composition-households']:
+            try:
+                found = links_in('https://statistics.ukdataservice.ac.uk/dataset/' + pkg + '/resource/' + resource_id, r'download|\.csv')
+                print('  links on the resource page', found[:5])
+                url = next((u for t, u in found if u.lower().endswith('.csv')), None)
+                if url:
+                    break
+            except Exception as e2:  # noqa: BLE001
+                print('  resource page refused:', repr(e2))
+    if not url:
+        raise SystemExit('no file for ' + resource_id)
     path = get_to_file(url)
     with open(path, encoding='utf-8-sig', errors='replace') as f:
         rows = list(csv.reader(f))
@@ -638,7 +654,8 @@ def nhood(out_dir):
         try:
             fn()
         except Exception as e:  # noqa: BLE001 - the rest is still built
-            print('  ', part, 'FAILED:', repr(e))
+            import traceback
+            print('  ', part, 'FAILED:', repr(e), traceback.format_exc()[-700:].replace('\n', ' | '))
     if len(data) < 30000:
         raise SystemExit('too few neighbourhoods')
     shards = {}
