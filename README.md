@@ -1,0 +1,1 @@
+Data for My House Check, built automatically. Schools: Department for Education, Get Information about Schools, 2026-12-17. Contains public sector information licensed under the Open Government Licence v3.0.
