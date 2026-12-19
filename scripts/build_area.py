@@ -403,9 +403,105 @@ def voa(out_dir):
         write_json(os.path.join(out_dir, 'voa', la + '.json'), {'year': m.group(1) if m else '', 'lsoa': lsoas})
 
 
+# ------------------------------------------------------------------ neighbourhood (deprivation and Census 2021)
+
+IMD_CSV = 'https://assets.publishing.service.gov.uk/media/691ded56d140bbbaa59a2a7d/File_7_IoD2025_All_Ranks_Scores_Deciles_Population_Denominators.csv'
+CENSUS_ZIP = 'https://www.nomisweb.co.uk/output/census/2021/census2021-{}.zip'
+
+
+def shard(code):
+    """The file a neighbourhood (LSOA) is kept in: E0128 holds E01028000 to E01028999."""
+    return code[:3] + str(int(code[3:]) // 1000)
+
+
+def census_lsoa(table):
+    """Rows of a Census 2021 bulk table for each LSOA: (header, {lsoa: [values]})."""
+    path = get_to_file(CENSUS_ZIP.format(table))
+    members = [m for m in csv_members(path) if re.search(r'-lsoa\.csv$', m[0], re.I)]
+    if not members:
+        raise SystemExit(table + ': no LSOA file in ' + str([m[0] for m in csv_members(path)]))
+    rows = {}
+    with members[0][1]() as raw:
+        r = csv.reader(io.TextIOWrapper(raw, encoding='utf-8-sig', errors='replace'))
+        head = [h.strip() for h in next(r)]
+        ci = next(i for i, h in enumerate(head) if h.lower() == 'geography code')
+        print('  ', table, 'columns', head[ci + 1:])
+        for row in r:
+            if len(row) > ci and re.match(r'^[EW]01\d{6}$', row[ci]):
+                rows[row[ci]] = [num(x) or 0 for x in row]
+    return head, rows
+
+
+def pick(head, pattern, required=True):
+    idx = [i for i, h in enumerate(head) if re.search(pattern, h, re.I)]
+    if not idx and required:
+        raise SystemExit('no column matches ' + pattern)
+    return idx
+
+
+def nhood(out_dir):
+    """nhood/<shard>.json {lsoa: {d: IMD decile (England), a: ages, t: tenure, h: households}} and nhood/index.json."""
+    data = {}
+    # deprivation (England, 2025): 1 = most deprived tenth of neighbourhoods
+    path = get_to_file(IMD_CSV)
+    with open(path, encoding='utf-8-sig', errors='replace') as f:
+        r = csv.reader(f)
+        head = [h.strip() for h in next(r)]
+        print('  IMD columns', head[:8])
+        ci = next(i for i, h in enumerate(head) if re.search(r'LSOA code', h, re.I))
+        di = next(i for i, h in enumerate(head) if re.search(r'Index of Multiple Deprivation.*Decile', h, re.I))
+        ri = next(i for i, h in enumerate(head) if re.search(r'Index of Multiple Deprivation.*Rank', h, re.I))
+        for row in r:
+            if len(row) > max(ci, di) and row[ci].startswith('E01'):
+                data.setdefault(row[ci], {})['d'] = int(num(row[di]) or 0)
+                data[row[ci]]['r'] = int(num(row[ri]) or 0)
+    print('  deprivation for', len(data), 'neighbourhoods')
+    nat = {'a': [0, 0, 0, 0], 't': [0, 0, 0, 0], 'h': [0, 0, 0]}
+    # ages: 0-14, 15-29, 30-64, 65 and over (five-year bands)
+    head, rows = census_lsoa('ts007a')
+    bands = [(lo, pick(head, r'Aged (%s)' % '|'.join(pat))) for lo, pat in [
+        (0, ['4 years and under', '5 to 9 years', '10 to 14 years']),
+        (1, ['15 to 19 years', '20 to 24 years', '25 to 29 years']),
+        (2, ['30 to 34', '35 to 39', '40 to 44', '45 to 49', '50 to 54', '55 to 59', '60 to 64']),
+        (3, ['65 to 69', '70 to 74', '75 to 79', '80 to 84', '85 years and over'])]]
+    for code, v in rows.items():
+        a = [int(sum(v[i] for i in idx)) for _, idx in bands]
+        data.setdefault(code, {})['a'] = a
+        nat['a'] = [x + y for x, y in zip(nat['a'], a)]
+    # tenure of households: owned, social rented, private rented, all
+    head, rows = census_lsoa('ts054')
+    own = pick(head, r'Tenure of household: Owned$')
+    soc = pick(head, r'Tenure of household: Social rented$')
+    pri = pick(head, r'Tenure of household: Private rented$')
+    tot = pick(head, r'Tenure of household: Total')
+    for code, v in rows.items():
+        t = [int(v[own[0]]), int(v[soc[0]]), int(v[pri[0]]), int(v[tot[0]])]
+        data.setdefault(code, {})['t'] = t
+        nat['t'] = [x + y for x, y in zip(nat['t'], t)]
+    # households: one person, with dependent children, all
+    head, rows = census_lsoa('ts003')
+    one = pick(head, r'One person household$')
+    kids = pick(head, r': Dependent children$')
+    tot = pick(head, r'Household composition: Total')
+    print('  one-person', [head[i] for i in one], '; dependent children', [head[i] for i in kids])
+    for code, v in rows.items():
+        h = [int(v[one[0]]), int(sum(v[i] for i in kids)), int(v[tot[0]])]
+        data.setdefault(code, {})['h'] = h
+        nat['h'] = [x + y for x, y in zip(nat['h'], h)]
+    print('  neighbourhoods', len(data), '; England and Wales', nat)
+    if len(data) < 30000:
+        raise SystemExit('too few neighbourhoods')
+    shards = {}
+    for code, v in data.items():
+        shards.setdefault(shard(code), {})[code] = v
+    for k, v in shards.items():
+        write_json(os.path.join(out_dir, 'nhood', k + '.json'), v)
+    write_json(os.path.join(out_dir, 'nhood', 'index.json'), {'national': nat, 'imd': 'English Indices of Deprivation 2025', 'census': 'Census 2021', 'built': time.strftime('%Y-%m-%d')})
+
+
 def main():
     out_dir = sys.argv[1] if len(sys.argv) > 1 else 'out'
-    parts = sys.argv[2:] or ['broadband', 'pop', 'crime', 'voa']
+    parts = sys.argv[2:] or ['broadband', 'pop', 'crime', 'voa', 'nhood']
     failed = []
     for p in parts:
         t = time.time()
