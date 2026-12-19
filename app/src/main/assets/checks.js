@@ -699,13 +699,48 @@
     return { class: c, period: '2030s', meaning: MEANING[c] || String(f[0].LEGEND || f[0].legend || '') };
   }
   /** Coal mining: inside the Coal Mining Reporting Area, and in a Development High Risk Area. */
+  /*
+   * Coal mining: the Coal Authority's maps on the BGS server. The service has moved before, so each official
+   * route is tried in turn: the reporting areas service, the planning constraints service, then its WMS.
+   */
+  var COAL = 'https://map.bgs.ac.uk/arcgis/rest/services/CoalAuthority/';
+  var COAL_WMS = 'https://map.bgs.ac.uk/arcgis/services/CoalAuthority/coalauthority_planning_policy_constraints/MapServer/WMSServer';
+  async function coalWms(net, lat, lng, layer) {
+    var box = boxAround(lat, lng, 10);
+    var res = await net({ url: COAL_WMS + '?service=WMS&version=1.3.0&request=GetFeatureInfo&layers=' + layer + '&query_layers=' + layer + '&styles=&crs=CRS:84&bbox=' +
+      [box.w, box.s, box.e, box.n].map(function (x) { return x.toFixed(6); }).join(',') + '&width=21&height=21&i=10&j=10&info_format=text/xml', timeout: 40 });
+    if (res.status !== 200 || !/<(FeatureInfoResponse|FIELDS)/i.test(res.body || '')) throw new Error('Coal mining map: no answer (' + res.status + ')');
+    var m = /<FIELDS\b([^>]*)\/?>/i.exec(res.body);
+    if (!m) return [];
+    var at = {}; m[1].replace(/(\w+)="([^"]*)"/g, function (_, k, v) { at[k] = v; });
+    return [at];
+  }
+  async function coalLayer(net, lat, lng, routes) {
+    var errs = [];
+    for (var i = 0; i < routes.length; i++) {
+      try { var r = await routes[i](); return { rows: r, route: i }; } catch (e) { errs.push(String(e.message || e)); }
+    }
+    throw new Error(errs.join('; '));
+  }
   async function coalAt(net, lat, lng) {
-    var base = 'https://map.bgs.ac.uk/arcgis/rest/services/CoalAuthority/coalauthority_planning_policy_constraints/MapServer/';
-    var rp = await atPoint(net, base + '3', lat, lng, 'Coal mining map'), high = [];
-    if (rp.length) { try { high = await atPoint(net, base + '0', lat, lng, 'Coal mining map'); } catch (e) { high = []; } }
+    var rp = await coalLayer(net, lat, lng, [
+      function () { return atPoint(net, COAL + 'coalauthority_coal_mining_reporting_areas/MapServer/0', lat, lng, 'Coal mining map'); },
+      function () { return atPoint(net, COAL + 'coalauthority_planning_policy_constraints/MapServer/3', lat, lng, 'Coal mining map'); },
+      function () { return coalWms(net, lat, lng, '3'); }
+    ]);
+    var high = [];
+    if (rp.rows.length) {
+      try {
+        high = (await coalLayer(net, lat, lng, [
+          function () { return atPoint(net, COAL + 'coalauthority_planning_policy_constraints/MapServer/0', lat, lng, 'Coal mining map'); },
+          function () { return coalWms(net, lat, lng, '0'); }
+        ])).rows;
+      } catch (e) { high = []; }
+    }
+    var r0 = rp.rows[0] || {};
     return {
-      reporting: rp.length > 0, highRisk: high.length > 0, coalfield: rp[0] ? String(rp[0].NAME || rp[0].name || '') : '',
-      meaning: !rp.length ? 'Outside the coal mining reporting area: no coal mining report is needed' : high.length ? 'In a coal mining Development High Risk Area: past mining near the surface. Get a coal mining report; the surveyor and lender will ask for it' : 'In the coal mining reporting area: your solicitor should order a coal mining report'
+      reporting: rp.rows.length > 0, highRisk: high.length > 0, coalfield: String(r0.NAME || r0.name || r0.COALFIELD || ''), route: rp.route,
+      meaning: !rp.rows.length ? 'Outside the coal mining reporting area: no coal mining report is needed' : high.length ? 'In a coal mining Development High Risk Area: past mining near the surface. Get a coal mining report; the surveyor and lender will ask for it' : 'In the coal mining reporting area: your solicitor should order a coal mining report'
     };
   }
   /** Point in a GeoJSON polygon, and the distance (m) to its nearest edge. */
@@ -1464,8 +1499,10 @@
   function transportLines(tr) {
     if (!tr) return null;
     var r = tr.rail, b = tr.busStops400, m = tr.metro;
+    // Good needs something within walking reach: a station within 1.5 km, or a further station with a bus stop near the house
     var rating = (r && r.distanceM <= 1200 || m && m.distanceM <= 800) && b >= 1 ? 'Excellent' :
-      (r && r.distanceM <= 2500) || (m && m.distanceM <= 1500) || b >= 2 ? 'Good' : tr.bus ? 'Limited' : 'Poor';
+      (r && r.distanceM <= 1500) || (m && m.distanceM <= 1500) || b >= 2 || (r && r.distanceM <= 2500 && tr.bus) ? 'Good' :
+      tr.bus || (r && r.distanceM <= 5000) ? 'Limited' : 'Poor';
     var place = function (x) { return (x.name || 'Unnamed') + ', ' + km(x.distanceM) + (x.distanceM <= 2500 ? ' (about ' + x.walkMin + ' min walk)' : ''); };
     var rows = [];
     rows.push(['Railway station', r ? place(r) : 'None within 8 km']);
@@ -2088,6 +2125,7 @@
       var hz = { errors: [] };
       async function one(key, fn) { try { hz[key] = await fn(net, lat, lng); } catch (e) { hz[key] = null; hz.errors.push(key + ': ' + (e.message || e)); } }
       await one('radon', radonAt); await one('clay', clayAt); await one('coal', coalAt);
+      if (hz.coal) diag('Coal mining map: answered by route ' + (['reporting areas service', 'planning constraints service', 'WMS'][hz.coal.route] || '?'));
       if (!hz.radon && !hz.clay && !hz.coal) throw new Error(hz.errors.join('; ') || 'no answer');
       if (hz.errors.length) diag('Ground hazards: ' + hz.errors.join('; '));
       note('hazards', 'ok', [hz.radon ? 'radon band ' + hz.radon.band + ' of 6' : '', hz.clay ? 'clay ' + hz.clay.class.toLowerCase() : '', hz.coal ? (hz.coal.reporting ? 'coal mining area' : 'outside the coalfield') : ''].filter(Boolean).join(', '));

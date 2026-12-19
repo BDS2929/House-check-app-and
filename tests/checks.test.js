@@ -1141,3 +1141,28 @@ test('the environment data server: two requests at a time, and "too many request
   const other = await net({ url: 'https://data.police.uk/api/x' });
   assert.strictEqual(other.status, 200);
 });
+
+test('coal mining: when one map service is not found, the next official route answers', async () => {
+  const C = require('../app/src/main/assets/checks.js');
+  const urls = [];
+  const net = async (o) => {
+    urls.push(o.url);
+    if (/coal_mining_reporting_areas/.test(o.url)) return { status: 200, body: '{"error":{"code":404,"message":"Service not found","details":[]}}' };
+    if (/planning_policy_constraints\/MapServer\/3\//.test(o.url)) return { status: 200, body: JSON.stringify({ features: [{ attributes: { NAME: 'Leicestershire' } }] }) };
+    if (/planning_policy_constraints\/MapServer\/0\//.test(o.url)) return { status: 200, body: '{"features":[]}' };
+    return { status: 404, body: '' };
+  };
+  const r = await require('../app/src/main/assets/checks.js').coalAt(net, 52.7, -1.4);
+  assert.strictEqual(r.reporting, true);
+  assert.strictEqual(r.route, 1);
+  assert.strictEqual(r.highRisk, false);
+  assert.match(r.meaning, /reporting area/);
+});
+
+test('transport: a station 2.4 km away with no bus stop nearby is Limited, not Good', () => {
+  const C = require('../app/src/main/assets/checks.js');
+  const far = { rail: { name: 'Tackley', distanceM: 2400, walkMin: 38 }, rail2: null, metro: null, bus: null, busStops400: 0, busStops800: 0 };
+  assert.strictEqual(C.transportLines(far).rating, 'Limited');
+  assert.strictEqual(C.transportLines(Object.assign({}, far, { bus: { name: 'Green', distanceM: 600, walkMin: 9 } })).rating, 'Good');
+  assert.strictEqual(C.transportLines(Object.assign({}, far, { rail: { name: 'X', distanceM: 9000, walkMin: 140 } })).rating, 'Poor');
+});
