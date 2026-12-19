@@ -132,7 +132,8 @@
     }
     if (data.location && Checks) {
       var ctv = Checks.councilTaxView(data, input || {}), ctl = Checks.councilTaxLines(ctv);
-      out.push((ctl.label === 'Rates' ? 'RATES (Northern Ireland)' : 'COUNCIL TAX') + ': ' + ctl.value + '. ' + ctl.detail + '.' + (ctl.all ? ' ' + ctl.all + '.' : ''));
+      out.push((ctl.label === 'Rates' ? 'RATES (Northern Ireland)' : 'COUNCIL TAX') + ': ' + ctl.value + '. ' + ctl.detail + '.' + (ctl.all ? ' ' + ctl.all + '.' : '') +
+        (ctv.advertBand && !ctv.band ? ' Do not state the advert\'s band as the house\'s band or work out a bill from it: only the official band search decides the band.' : ''));
     }
     out.push('NATION: ' + (data.nation || 'England'));
     (data.notAvailable || []).forEach(function (x) { out.push('NOT AVAILABLE IN ' + String(data.nation).toUpperCase() + ' (' + x.step + '): ' + x.text + (x.url ? ' Check: ' + x.url : '')); });

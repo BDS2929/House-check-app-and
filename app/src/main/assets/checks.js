@@ -1743,13 +1743,12 @@
     input = input || {};
     var nation = data.nation || 'England', t = data.councilTax || null;
     var valid = t && t.bands ? Object.keys(t.bands) : (nation === 'Wales' ? 'ABCDEFGHI' : 'ABCDEFGH').split('');
-    var band = '', from = '';
-    [[String(input.councilBand || '').toUpperCase(), 'you'], [bandFromText(input.advert && input.advert.text), 'the advert']].some(function (c) {
-      if (c[0] && valid.indexOf(c[0]) >= 0) { band = c[0]; from = c[1]; return true; }
-      return false;
-    });
+    // only the official band counts (entered by the buyer from the official search); an advert's band is a claim to confirm
+    var mine = String(input.councilBand || '').toUpperCase(), band = '', from = '';
+    if (mine && valid.indexOf(mine) >= 0) { band = mine; from = 'you'; }
+    var adv = bandFromText(input.advert && input.advert.text), advertBand = adv && valid.indexOf(adv) >= 0 ? adv : '';
     var annual = band && t && t.bands[band] ? t.bands[band] : null, annualFrom = annual ? 'council' : '';
-    return { nation: nation, band: band, from: from, annual: annual, annualFrom: annualFrom, council: (t && t.council) || (data.location && data.location.district) || '',
+    return { nation: nation, band: band, from: from, advertBand: advertBand, annual: annual, annualFrom: annualFrom, council: (t && t.council) || (data.location && data.location.district) || '',
       year: (t && t.year) || '', bands: (t && t.bands) || null, parishAverage: !!(t && t.parishAverage),
       rates: nation === 'Northern Ireland' ? {} : null,
       lookup: BAND_LOOKUP[nation] || BAND_LOOKUP.England, chimnie: CHIMNIE };
@@ -1774,13 +1773,14 @@
         detail: 'Northern Ireland has domestic rates: the official valuation search gives the yearly bill for each house',
         all: '', short: r.annual ? money(r.annual) + ' a year' : 'Rates' };
     }
-    var value = v.band ? 'Band ' + v.band + (v.annual ? ': ' + money(v.annual) + ' a year' : '') : 'Band not found yet';
+    var value = v.band ? 'Band ' + v.band + (v.annual ? ': ' + money(v.annual) + ' a year' : '') : v.advertBand ? 'Band not confirmed' : 'Band not found yet';
     var detail = [];
-    if (v.band) detail.push('Band from ' + v.from + (v.from === 'you' ? '' : ' (confirm it on the official band search)'));
+    if (v.band) detail.push('Official band, entered from the band search');
+    if (v.advertBand && v.advertBand !== v.band) detail.push(v.band ? 'The advert says band ' + v.advertBand + ': the official band is used' : 'The advert says band ' + v.advertBand + ': not confirmed. The official band search is always right: check it there and add it with "Update this check"');
     if (v.annualFrom === 'council') detail.push(v.council + ' charge for ' + v.year + (v.parishAverage ? ', including the average parish charge' : ''));
-    if (!v.band) detail.push('Look the band up on the official band search or Chimnie, then add it with "Update this check"');
+    if (!v.band && !v.advertBand) detail.push('Look the band up on the official band search, then add it with "Update this check"');
     var all = v.bands ? Object.keys(v.bands).map(function (b) { return b + ' ' + money(v.bands[b]); }).join(' · ') : '';
-    return { label: 'Council tax', value: value, detail: detail.join('; '), all: all ? 'Every band, ' + v.council + ' ' + v.year + ': ' + all : '', short: v.band ? 'Band ' + v.band : '' };
+    return { label: 'Council tax', value: value, detail: detail.join('; '), all: all ? 'Every band, ' + v.council + ' ' + v.year + ': ' + all : '', short: v.band ? 'Band ' + v.band : v.advertBand ? 'Advert says ' + v.advertBand + ' (unconfirmed)' : '' };
   }
 
   /* ------------------------------------------------------------------ schools (Get Information about Schools, built monthly into the app's data branch) */
@@ -2238,7 +2238,7 @@
       var t = await councilTaxTable(net, nation, data.location.districtCode, data.location.district);
       if (!t) { note('counciltax', 'ok', 'No figures for ' + (data.location.district || 'this council') + ' yet: check the band and the council\'s charges by hand'); return null; }
       var v = councilTaxView(data, input);
-      note('counciltax', 'ok', t.council + ' ' + t.year + ': Band D ' + money(t.bandD) + ' a year' + (v.band ? '; band ' + v.band + ' (from ' + v.from + ')' + (v.annual ? ' ' + money(v.annual) + ' a year' : '') : ''));
+      note('counciltax', 'ok', t.council + ' ' + t.year + ': Band D ' + money(t.bandD) + ' a year' + (v.band ? '; band ' + v.band + ' (official, entered)' + (v.annual ? ' ' + money(v.annual) + ' a year' : '') : v.advertBand ? '; the advert says band ' + v.advertBand + ' (not confirmed)' : ''));
       return t;
     }); }).then(function (v) { data.councilTax = v; }));
 

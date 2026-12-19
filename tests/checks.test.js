@@ -745,7 +745,7 @@ test('PlanIt answers are fetched in small pages, and a page that is too big is a
   assert.ok(net.calls.every((c) => /pg_sz=(100|50)&/.test(c.url) || /pg_sz=(100|50)$/.test(c.url) || /pg_sz=\d+/.test(c.url)));
 });
 
-test('council tax: the band from the buyer or the advert they opened (never a web search), and the council\'s charge for it', async () => {
+test('council tax: only the official band entered by the buyer counts; the advert\'s band is shown as unconfirmed', async () => {
   const net = stubNet([[/counciltax\.json/, ok(COUNCIL_TAX)]]);
   const t = await C.councilTaxTable(net, 'England', 'E07000999', 'Mid District');
   assert.equal(t.bands.D, 2250); assert.equal(t.bands.A, 1500); assert.equal(t.bands.H, 4500); assert.equal(t.year, '2026/27');
@@ -759,14 +759,18 @@ test('council tax: the band from the buyer or the advert they opened (never a we
   let v = C.councilTaxView(data, {});
   assert.equal(v.band, '', 'a band from an old web search is not used');
   v = C.councilTaxView(data, { advert: { text: 'Tenure: Freehold\nCouncil Tax Band: E\nEPC: C' } });
-  assert.equal(v.band, 'E'); assert.equal(v.from, 'the advert'); assert.equal(v.annual, 2750);
+  assert.equal(v.band, '', 'the advert alone does not set the band'); assert.equal(v.advertBand, 'E'); assert.equal(v.annual, null);
+  const adv = C.councilTaxLines(v);
+  assert.equal(adv.value, 'Band not confirmed');
+  assert.match(adv.detail, /The advert says band E: not confirmed\. The official band search is always right/);
   v = C.councilTaxView(data, { councilBand: 'g', advert: { text: 'Council tax - band E' } });
-  assert.equal(v.band, 'G'); assert.equal(v.from, 'you');
+  assert.equal(v.band, 'G'); assert.equal(v.from, 'you'); assert.equal(v.annual, 3750);
+  assert.match(C.councilTaxLines(v).detail, /The advert says band E: the official band is used/);
   v = C.councilTaxView(Object.assign({}, data, { advert: null }), { councilBand: 'I' });
   assert.equal(v.band, '', 'no band I in England');
   const lines = C.councilTaxLines(C.councilTaxView(Object.assign({}, data, { advert: null }), {}));
   assert.equal(lines.value, 'Band not found yet');
-  assert.match(lines.detail, /official band search or Chimnie/);
+  assert.match(lines.detail, /official band search/);
   assert.match(lines.all, /^Every band, Mid District 2026\/27: A £1,500 · B £1,750 · C £2,000 · D £2,250/);
   assert.equal(C.bandFromText('Council Tax: Band B'), 'B');
   assert.equal(C.bandFromText('council tax band d.'), 'D');
