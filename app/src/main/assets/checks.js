@@ -1405,6 +1405,54 @@
       note: 'From OpenStreetMap (© OpenStreetMap contributors, ODbL), mapped by volunteers: a place can be missing or closed. Distances are in a straight line; walking times allow a quarter more for the route.' };
   }
 
+  /* ------------------------------------------------------------------ transport (OpenStreetMap, one query) */
+  /** The nearest railway station, tram, metro or underground stop, and the bus stops near the house. */
+  async function transportAt(net, lat, lng) {
+    var ll = lat.toFixed(6) + ',' + lng.toFixed(6);
+    var q = '[out:json][timeout:25];(' +
+      'nwr["railway"="station"](around:8000,' + ll + ');' +
+      'nwr["railway"~"^(tram_stop|halt)$"](around:3000,' + ll + ');' +
+      'node["highway"="bus_stop"](around:800,' + ll + ');' +
+      ');out tags center;';
+    var res = await net({ url: 'https://overpass-api.de/api/interpreter?data=' + encodeURIComponent(q), timeout: 45 });
+    var els = parseJson(res, 'OpenStreetMap').elements || [];
+    var rail = [], metro = [], bus = [];
+    els.forEach(function (e) {
+      var t = e.tags || {}, la = e.lat != null ? e.lat : e.center && e.center.lat, lo = e.lon != null ? e.lon : e.center && e.center.lon;
+      if (la == null) return;
+      // heritage, tourist, disused or proposed lines are not everyday transport
+      if (t.usage === 'tourism' || /^(yes|heritage)$/.test(t['railway:preserved'] || '') || t.tourism || t.disused || t['disused:railway'] || t.historic || t.proposed || t.construction) return;
+      var x = { name: t.name || '', distanceM: Math.round(distanceM(lat, lng, la, lo)) };
+      if (t.highway === 'bus_stop') bus.push(x);
+      else if (t.railway === 'tram_stop' || /^(subway|light_rail|monorail)$/.test(t.station || '') || (t.subway === 'yes' && t.train !== 'yes') || (t.light_rail === 'yes' && t.train !== 'yes')) metro.push(x);
+      else rail.push(x);
+    });
+    var near = function (a) { return a.sort(function (p, q) { return p.distanceM - q.distanceM; }); };
+    near(rail); near(metro); near(bus);
+    // the same stop is often mapped twice (one pole each side of the road): count names once
+    var names = {}, busNear = bus.filter(function (b) { return b.distanceM <= 400; }).filter(function (b) { var k = b.name || b.distanceM; if (names[k]) return false; names[k] = 1; return true; });
+    var withMin = function (x) { return x ? { name: x.name, distanceM: x.distanceM, walkMin: walkMin(x.distanceM) } : null; };
+    return { rail: withMin(rail[0]), rail2: withMin(rail[1]), metro: withMin(metro[0]), bus: withMin(bus[0]), busStops400: busNear.length, busStops800: bus.length };
+  }
+  function km(m) { return m >= 1000 ? (m / 1000).toFixed(1) + ' km' : m + ' m'; }
+  /** Transport as words, for the screen, the PDF and the AI. */
+  function transportLines(tr) {
+    if (!tr) return null;
+    var r = tr.rail, b = tr.busStops400, m = tr.metro;
+    var rating = (r && r.distanceM <= 1200 || m && m.distanceM <= 800) && b >= 1 ? 'Excellent' :
+      (r && r.distanceM <= 2500) || (m && m.distanceM <= 1500) || b >= 2 ? 'Good' : tr.bus ? 'Limited' : 'Poor';
+    var place = function (x) { return (x.name || 'Unnamed') + ', ' + km(x.distanceM) + (x.distanceM <= 2500 ? ' (about ' + x.walkMin + ' min walk)' : ''); };
+    var rows = [];
+    rows.push(['Railway station', r ? place(r) : 'None within 8 km']);
+    if (tr.rail2 && tr.rail2.distanceM <= 5000) rows.push(['Next station', place(tr.rail2)]);
+    if (m) rows.push(['Tram, metro or underground', place(m)]);
+    rows.push(['Bus stops', tr.bus ? b + ' within 400 m (5 min); nearest ' + (tr.bus.name || 'unnamed') + ', ' + tr.bus.distanceM + ' m' : 'None within 800 m']);
+    return { rating: rating, rows: rows,
+      head: rating + ' transport: ' + (r ? 'station ' + km(r.distanceM) : 'no station within 8 km') + (m && m.distanceM <= 1500 ? ', tram or metro ' + km(m.distanceM) : '') + ', ' + (tr.bus ? b + ' bus stop' + (b === 1 ? '' : 's') + ' within a 5-minute walk' : 'no bus stop within 800 m') + '.',
+      short: (r ? 'station ' + km(r.distanceM) : 'no station nearby') + ' · ' + b + ' bus stop' + (b === 1 ? '' : 's') + ' in 5 min',
+      note: 'From OpenStreetMap: stops and stations only, not how often services run; check timetables (Traveline or National Rail). Straight-line distances.' };
+  }
+
   /* ------------------------------------------------------------------ council tax (each council's Band D, built monthly from public data into the app's data branch) */
 
   var COUNCIL_TAX_URL = 'https://raw.githubusercontent.com/BDS2929/House-check-app-and/data/counciltax.json';
@@ -1468,7 +1516,7 @@
     year = year || new Date().getFullYear();
     return 'Public data used under the Open Government Licence v3.0. Contains HM Land Registry data © Crown copyright and database right ' + year +
       '. © Environment Agency copyright and/or database right ' + year + '. Contains Natural Resources Wales information © Natural Resources Wales and database right. © SEPA. ' +
-      'Contains public sector information on energy certificates, planning, crime, schools, council tax, broadband and mobile coverage. Map data © Google. Amenities © OpenStreetMap contributors, available under the Open Database Licence (ODbL).';
+      'Contains public sector information on energy certificates, planning, crime, schools, council tax, broadband and mobile coverage. Map data © Google. Amenities and transport © OpenStreetMap contributors, available under the Open Database Licence (ODbL).';
   }
 
   /** The council tax as words, for the report, the PDF and the AI. */
@@ -1888,6 +1936,12 @@
       return am;
     });
 
+    data.transport = await attempt('transport', 'Stations and bus stops nearby…', async function () {
+      var tr = await transportAt(net, lat, lng), l = transportLines(tr);
+      note('transport', 'ok', l.head);
+      return tr;
+    });
+
     if (nation === 'Northern Ireland') data.councilTax = notHere('counciltax', 'counciltax');
     else data.councilTax = await attempt('counciltax', 'Council tax for this council…', async function () {
       var t = await councilTaxTable(net, nation, data.location.districtCode, data.location.district);
@@ -1912,7 +1966,7 @@
     links: links, runAll: runAll, lookupPostcode: lookupPostcode, UA_NOTE: UA_NOTE, titleCase: titleCase, isMajor: isMajor,
     epcRecords: epcRecords, cleanEpc: cleanEpc, epcLookup: epcLookup, bandOf: bandOf, epcBreakdown: epcBreakdown, ratingWord: ratingWord,
     googleSearch: googleSearch, registerOf: registerOf,
-    parseHouse: parseHouse, geocodeHouse: geocodeHouse, floorsText: floorsText, completeEpc: completeEpc, pdSignals: pdSignals, crimeClass: crimeClass, amenitiesAt: amenitiesAt, amenityLines: amenityLines, crimeRateOf: crimeRateOf, crimeRateLines: crimeRateLines, residentsWithin: residentsWithin, radonAt: radonAt, clayAt: clayAt, coalAt: coalAt, pastFloods: pastFloods, streetFrom: streetFrom, pickStreet: pickStreet, broadbandSummary: broadbandSummary, mobileSummary: mobileSummary,
+    parseHouse: parseHouse, geocodeHouse: geocodeHouse, floorsText: floorsText, completeEpc: completeEpc, pdSignals: pdSignals, crimeClass: crimeClass, amenitiesAt: amenitiesAt, amenityLines: amenityLines, transportAt: transportAt, transportLines: transportLines, crimeRateOf: crimeRateOf, crimeRateLines: crimeRateLines, residentsWithin: residentsWithin, radonAt: radonAt, clayAt: clayAt, coalAt: coalAt, pastFloods: pastFloods, streetFrom: streetFrom, pickStreet: pickStreet, broadbandSummary: broadbandSummary, mobileSummary: mobileSummary,
     polygonAround: polygonAround, crime: crime, schools: schools, schoolCells: schoolCells, insuranceFactors: insuranceFactors, INSURANCE_AVERAGE: INSURANCE_AVERAGE,
     NATIONS: NATIONS, ELSEWHERE: ELSEWHERE, nationOf: nationOf, floodSources: floodSources, NRW: NRW, SEPA: SEPA, mapUrl: mapUrl, landfillWales: landfillWales, floodSource: floodSource,
     merc: merc, tileBox: tileBox, staticBox: staticBox, unmerc: unmerc, wmsBox: wmsBox, legendUrl: legendUrl

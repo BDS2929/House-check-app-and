@@ -36,7 +36,7 @@
     'Designations',
     'Crime',
     'Schools',
-    'Amenities nearby',
+    'Amenities and transport',
     'Broadband and mobile',
     'Running costs and insurance',
     'Market evidence'
@@ -279,6 +279,8 @@
       else if (fl.pastFloodNote) out.push('PAST FLOODING: not open data here. ' + fl.pastFloodNote);
     }
 
+    var trl = data.transport && Checks && Checks.transportLines ? Checks.transportLines(data.transport) : null;
+    if (trl) out.push('TRANSPORT (OpenStreetMap stops and stations, straight-line distance, not service frequency): ' + trl.head + ' ' + trl.rows.map(function (r) { return r[0] + ': ' + r[1]; }).join('; ') + '.');
     var aml = data.amenities && Checks && Checks.amenityLines ? Checks.amenityLines(data.amenities) : null;
     if (aml) out.push('AMENITIES (OpenStreetMap, straight-line distance; a place can be missing): ' + aml.head + ' ' + aml.rows.map(function (r) { return r[0] + ': ' + (r[2] ? r[1] + ' ' + r[2] + ', ' + r[3] + ' within 10 min' : r[1]); }).join('; ') + '.');
 

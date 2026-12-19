@@ -1105,3 +1105,22 @@ test('amenities: nearest of each and how many within a 10-minute walk, from one 
   assert.match(l.head, /^Some within walking distance: 3 of 9/);
   assert.strictEqual(l.rows.find((r) => r[0] === 'Pub')[1], 'None within 1.5 km');
 });
+
+test('transport: nearest station, tram or metro, and bus stops, without heritage lines or duplicate poles', async () => {
+  const C = require('../app/src/main/assets/checks.js');
+  const net = async () => ({ status: 200, body: JSON.stringify({ elements: [
+    { type: 'node', lat: 51.8440, lon: -1.2963, tags: { railway: 'station', name: 'Oxford Parkway' } },
+    { type: 'node', lat: 51.8360, lon: -1.2963, tags: { railway: 'station', name: 'Steam Halt', usage: 'tourism' } },
+    { type: 'node', lat: 51.8700, lon: -1.2963, tags: { railway: 'station', name: 'Tackley' } },
+    { type: 'node', lat: 51.8355, lon: -1.2963, tags: { highway: 'bus_stop', name: 'High Street' } },
+    { type: 'node', lat: 51.8356, lon: -1.2964, tags: { highway: 'bus_stop', name: 'High Street' } },
+    { type: 'node', lat: 51.8370, lon: -1.2963, tags: { highway: 'bus_stop', name: 'Church' } }] }) });
+  const tr = await C.transportAt(net, 51.8350, -1.2963);
+  assert.strictEqual(tr.rail.name, 'Oxford Parkway');
+  assert.strictEqual(tr.busStops400, 2);
+  assert.strictEqual(tr.metro, null);
+  const l = C.transportLines(tr);
+  assert.strictEqual(l.rating, 'Excellent');
+  assert.match(l.head, /station 1\.0 km.*2 bus stops within a 5-minute walk/);
+  assert.match(l.rows[1][1], /^Tackley/);
+});
