@@ -1665,21 +1665,53 @@
     out.errors = errors;
     return out;
   }
+  /*
+   * What a noise level means in daily life. The maps model the average outside the house (day: 7 am to 11 pm).
+   * The comparisons are everyday equivalents for that average; closed windows take off roughly 25 dB, open ones 10 to 15.
+   */
+  var NOISE_DAY = [
+    { max: 50, level: 'Quiet', like: 'like living on a quiet residential street or in a village', life: 'traffic barely heard in the garden' },
+    { max: 55, level: 'Mostly quiet', like: 'like living on a residential street with some passing traffic', life: 'heard in the garden, easy to talk over; quiet indoors' },
+    { max: 60, level: 'Noticeable', like: 'like living near a busy local road', life: 'noticeable in the garden; quiet indoors with windows closed, heard with them open' },
+    { max: 65, level: 'Noisy', like: 'like living on a main road', life: 'voices need raising in the garden; you may keep front windows closed' },
+    { max: 70, level: 'Very noisy', like: 'like living beside a busy main road', life: 'hard to talk in the garden; good double or acoustic glazing matters' },
+    { max: 999, level: 'Extremely noisy', like: 'like living beside a dual carriageway or motorway', life: 'constant noise outdoors; rooms on that side are loud with windows open' }
+  ];
+  var NOISE_NIGHT = [
+    { max: 45, level: 'Quiet at night', life: 'unlikely to disturb sleep' },
+    { max: 50, level: 'Some noise at night', life: 'may be noticed with the bedroom window open' },
+    { max: 55, level: 'Noisy at night', life: 'can disturb light sleepers with the window open' },
+    { max: 999, level: 'Very noisy at night', life: 'likely to disturb sleep unless windows are closed' }
+  ];
+  var NOISE_WORD = { road: 'traffic', rail: 'train', air: 'aircraft' }, NOISE_MANY = { road: 'traffic', rail: 'trains', air: 'aircraft' };
+  function noiseBand(v, scale) { if (v == null) return scale[0]; for (var i = 0; i < scale.length; i++) if (v < scale[i].max) return scale[i]; return scale[scale.length - 1]; }
   function noiseLines(n) {
     if (!n) return null;
     // older checks kept road noise as day and night
     if (n.day !== undefined && n.roadDay === undefined) { n = { roadDay: n.day, roadNight: n.night }; }
-    var lvl = function (v, floor) { return v === undefined ? 'not checked' : v == null ? 'below ' + floor + ' dB' : 'about ' + Math.round(v) + ' dB'; };
-    var loudest = Math.max.apply(null, NOISE.map(function (s) { return n[s.key + 'Day'] || 0; }));
-    var rating = !loudest ? 'Quiet' : loudest < 60 ? 'Moderate' : loudest < 65 ? 'Noisy' : 'Very noisy';
-    var heard = NOISE.filter(function (s) { return n[s.key + 'Day'] || n[s.key + 'Night']; });
-    var rows = NOISE.map(function (s) {
-      return [s.name, n[s.key + 'Day'] === undefined && n[s.key + 'Night'] === undefined ? 'not checked' : 'day ' + lvl(n[s.key + 'Day'], 50) + ', night ' + lvl(n[s.key + 'Night'], 45)];
+    var db = function (v) { return v == null ? '' : ' (about ' + Math.round(v) + ' dB)'; };
+    var loudest = null, loudKey = null;
+    NOISE.forEach(function (src) { var v = n[src.key + 'Day']; if (v != null && (loudest == null || v > loudest)) { loudest = v; loudKey = src.key; } });
+    var day = noiseBand(loudest, NOISE_DAY);
+    var nightMax = Math.max.apply(null, NOISE.map(function (src) { return n[src.key + 'Night'] || 0; })) || null;
+    var night = noiseBand(nightMax, NOISE_NIGHT);
+    var rows = NOISE.map(function (src) {
+      var d = n[src.key + 'Day'], ni = n[src.key + 'Night'];
+      if (d === undefined && ni === undefined) return [src.name, 'Not checked (map service busy)'];
+      if (d === null && ni === null) return [src.name, 'Quiet: below the mapped levels, day and night'];
+      var bd = noiseBand(d, NOISE_DAY), bn = noiseBand(ni, NOISE_NIGHT);
+      var like = src.key === 'road' ? bd.like : bd.like.replace(/^like /, 'as loud on average as ');
+      // the headline explains the loudest source; its row stays short, another source heard gets its own comparison
+      var dayText = d === undefined ? 'Day not checked' : d == null ? 'Quiet by day' : bd.level + ' by day' + db(d) + (src.key === loudKey ? '' : ': ' + like);
+      var nightText = ni === undefined ? 'night not checked' : ni == null ? 'quiet at night' : bn.level.toLowerCase() + db(ni);
+      return [src.name, dayText + ' · ' + nightText];
     });
-    return { rating: rating, rows: rows,
-      head: rating + ': ' + (heard.length ? heard.map(function (s) { return s.name.toLowerCase().replace(/ \(.*\)/, '') + ' ' + (n[s.key + 'Day'] ? 'about ' + Math.round(n[s.key + 'Day']) + ' dB by day' : 'audible at night'); }).join(', ') : 'outside the mapped road, rail and aircraft noise bands') + '.',
-      short: !loudest ? 'quiet' : 'noise ' + Math.round(loudest) + ' dB',
-      note: 'Defra strategic noise maps (2022, England): modelled noise outside the building at 4 m height, not measured; day is the 7 am to 11 pm average. Below 50 dB by day (45 at night) is not mapped. For scale: 55 dB is where the World Health Organization says road noise starts to harm health; a busy main road is 70 dB or more. Airports: the major ones mapped (such as Heathrow, Gatwick, Manchester, Birmingham and Bristol).' };
+    var what = loudKey ? NOISE_WORD[loudKey] : '';
+    return { rating: day.level, rows: rows,
+      head: loudest == null ? 'Quiet: outside the mapped road, rail and aircraft noise, ' + day.like + '.' + (nightMax ? ' ' + night.level + ': ' + night.life + '.' : '')
+        : day.level + ': ' + what + ' noise ' + (loudKey === 'road' ? day.like : day.like.replace(/^like /, 'as loud on average as ')) + '; ' + day.life.replace(/traffic/g, NOISE_MANY[loudKey]) + '. ' + night.level + ': ' + night.life + '.',
+      short: loudest == null ? 'noise: quiet' : what + ' noise: ' + day.level.toLowerCase(),
+      note: 'Defra noise maps (2022, England): modelled outside the house, not measured; day is the 7 am to 11 pm average. Closed windows take off about 25 dB, open ones 10 to 15. The World Health Organization advises road noise below about 53 dB by day and 45 at night for health. Airports: the major ones mapped.' };
   }
 
   /* ------------------------------------------------------------------ the neighbourhood (deprivation and Census 2021) */

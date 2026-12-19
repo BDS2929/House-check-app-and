@@ -1103,8 +1103,13 @@ test('noise: road, rail and aircraft together; unread answers are not checked, n
   const C = require('../app/src/main/assets/checks.js');
   const l = C.noiseLines({ roadDay: null, roadNight: null, railDay: 62, railNight: 55, airDay: null, airNight: undefined });
   assert.strictEqual(l.rating, 'Noisy');
-  assert.match(l.head, /railways about 62 dB by day/);
+  assert.match(l.head, /^Noisy: train noise as loud on average as living on a main road/);
+  assert.match(l.head, /Very noisy at night: likely to disturb sleep/);
+  assert.match(l.rows[1][1], /^Noisy by day \(about 62 dB\) · very noisy at night \(about 55 dB\)$/);
   assert.match(l.rows[2][1], /night not checked/);
+  assert.strictEqual(l.short, 'train noise: noisy');
+  const quiet = C.noiseLines({ roadDay: null, roadNight: null, railDay: null, railNight: null, airDay: null, airNight: null });
+  assert.match(quiet.head, /^Quiet: outside the mapped road, rail and aircraft noise, like living on a quiet residential street/);
   assert.strictEqual(C.noiseLines({ day: null, night: null }).rating, 'Quiet');
 });
 
