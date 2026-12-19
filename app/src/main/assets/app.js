@@ -237,7 +237,7 @@
   /* A capture from the app's browser: the photo replaces the old one, the rest are added. */
   window.__captured = function (kind, dataUrl) {
     if (!input || KINDS.indexOf(kind) < 0) return;
-    if (kind === 'photo') input.images.photo = [{ data: dataUrl }];
+    if (kind === 'photo' || kind === 'floorplan') input.images[kind] = [{ data: dataUrl }];   // one photo and one floor plan only
     else input.images[kind].push({ data: dataUrl });
     renderThumbs();
   };
@@ -286,7 +286,7 @@
     toast('Adding ' + files.length + ' screenshot' + (files.length > 1 ? 's' : '') + '…', 1500);
     Promise.all(files.map(function (f) { return readFileAsDataUrl(f).then(shrink).catch(function () { return null; }); })).then(function (list) {
       list = list.filter(Boolean);
-      if (pickKind === 'photo') input.images.photo = list.slice(0, 1).map(function (d) { return { data: d }; });   // one photo only
+      if (pickKind === 'photo' || pickKind === 'floorplan') input.images[pickKind] = list.slice(0, 1).map(function (d) { return { data: d }; });   // one photo and one floor plan only
       else list.forEach(function (d) { input.images[pickKind].push({ data: d }); });
       renderThumbs();
     });
@@ -358,7 +358,7 @@
     $$('#sheetIn [data-kind]').forEach(function (b) {
       b.addEventListener('click', function () {
         var k = b.getAttribute('data-kind');
-        if (k === 'photo') input.images.photo = [{ data: imgs[0] }];
+        if (k === 'photo' || k === 'floorplan') input.images[k] = [{ data: imgs[0] }];
         else imgs.forEach(function (d) { input.images[k].push({ data: d }); });
         closeSheet();
         renderThumbs();
@@ -479,7 +479,7 @@
         var total = 0;
         for (var k = 0; k < KINDS.length; k++) {
           ai.images[KINDS[k]] = [];
-          for (var i = 0; i < input.images[KINDS[k]].length; i++) {
+          for (var i = 0; i < Math.min(input.images[KINDS[k]].length, KINDS[k] === 'floorplan' ? 1 : 99); i++) {
             var pieces = await piecesForAI(input.images[KINDS[k]][i].data);
             pieces.forEach(function (p, j) {
               if (total >= 30) return;
@@ -744,10 +744,10 @@
     ['photo', 'listing', 'floorplan'].forEach(function (k) { inp.images[k] = inp.images[k].filter(function (x) { return !x.fromAdvert; }); });
     if (photos.length) inp.images.photo = [{ data: photos[0], fromAdvert: true }];
     photos.slice(1).forEach(function (p) { inp.images.listing.push({ data: p, fromAdvert: true }); });
-    plans.forEach(function (p) { inp.images.floorplan.push({ data: p, fromAdvert: true }); });
+    if (!inp.images.floorplan.length && plans.length) inp.images.floorplan = [{ data: plans[0], fromAdvert: true }];   // one floor plan: the buyer's own if they added one
     inp.advert = { url: a.url, link: inp.link || a.url, site: site, title: a.title, price: a.price, text: a.text, photos: photos.length, plans: plans.length, takenAt: new Date().toISOString(), auto: !!auto };
     if (!inp.link) inp.link = a.url;
-    return [a.price && 'price ' + a.price, photos.length ? photos.length + ' photo' + (photos.length > 1 ? 's' : '') : 'no photos', plans.length ? plans.length + ' floor plan' + (plans.length > 1 ? 's' : '') : 'no floor plan'].filter(Boolean).join(', ');
+    return [a.price && 'price ' + a.price, photos.length ? photos.length + ' photo' + (photos.length > 1 ? 's' : '') : 'no photos', plans.length ? '1 floor plan' : 'no floor plan'].filter(Boolean).join(', ');
   }
 
   /** What advert-reader.js read from the advert the buyer opened: the pictures are downloaded and added. */
@@ -939,7 +939,7 @@
   /** The buyer's photo, floor plan and EPC screenshots of a saved check, as data addresses. */
   function picturesOf(saved) {
     var im = (saved.input && saved.input.images) || {}, get = function (k) { return (im[k] || []).map(function (x) { return x.data || x; }).filter(Boolean); };
-    return { photo: get('photo').slice(0, 1), floorplan: get('floorplan'), epc: get('epc') };
+    return { photo: get('photo').slice(0, 1), floorplan: get('floorplan').slice(0, 1), epc: get('epc'), planFromAdvert: !!((im.floorplan || [])[0] || {}).fromAdvert };
   }
   $('#viewer').addEventListener('click', function () { $('#viewer').classList.remove('on'); });
 

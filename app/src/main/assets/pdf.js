@@ -913,7 +913,7 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
       { id: 'layout', title: 'Layout and floor plan', ai: ['Layout and floor plan'],
         tile: epcL && (epcL.floorArea || epcL.rooms) ? { value: [epcL.floorArea && epcL.floorArea + ' m²', epcL.rooms && epcL.rooms + ' rooms'].filter(Boolean).join(', '), sub: 'Floor area from the energy certificate', color: BLUE } : null,
         data: function () { if (r && r.rooms.length) d.table([{ title: 'Room', w: 0.36 }, { title: 'Size', w: 0.22 }, { title: 'Area', w: 0.14, align: 'right' }, { title: 'Note', w: 0.28 }], r.rooms.map(function (x) { return [{ text: x.room, bold: true }, x.size || '', x.area_m2 != null ? x.area_m2 + ' m²' : '', { text: x.note || '', color: GREY }]; }));
-          (pics.floorplan || []).forEach(function (u, i, a) { d.picture(u, W - 2 * M, 560, 'Floor plan, from your screenshot' + (a.length > 1 ? ' (' + (i + 1) + ' of ' + a.length + ')' : '')); }); } },
+          (pics.floorplan || []).slice(0, 1).forEach(function (u) { d.picture(u, W - 2 * M, 560, pics.planFromAdvert ? 'Floor plan, from the advert' : 'Floor plan, from your screenshot'); }); } },
       { id: 'energy', title: 'Energy and construction', ai: ['Energy and construction'], tile: tileOf('EPC'),
         data: function () { if (data && data.epc) { d.y += 4; d.epcSection(data.epc); }
           (pics.epc || []).forEach(function (u, i, a) { d.picture(u, W - 2 * M, 560, 'EPC, from your screenshot' + (a.length > 1 ? ' (' + (i + 1) + ' of ' + a.length + ')' : '')); }); } },
