@@ -423,7 +423,7 @@ def census_lsoa(table):
     rows = {}
     with members[0][1]() as raw:
         r = csv.reader(io.TextIOWrapper(raw, encoding='utf-8-sig', errors='replace'))
-        head = [h.strip() for h in next(r)]
+        head = [re.sub(r';\s*measures:\s*Value$', '', h.strip(), flags=re.I) for h in next(r)]
         ci = next(i for i, h in enumerate(head) if h.lower() == 'geography code')
         print('  ', table, 'columns', head[ci + 1:])
         for row in r:
