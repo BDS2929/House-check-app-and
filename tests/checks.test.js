@@ -648,7 +648,7 @@ test('the full check: street found, planning by coordinates, 5 years for the pos
   const text = AI.compactData(data, { house: data.house, postcode: 'AB1 3FE' });
   assert.match(text, /CRIME \(public street-level data/);
   assert.match(text, /BROADBAND \(predicted\): at the house up to 1000 Mbit\/s/);
-  assert.match(text, /COUNCIL TAX: Band not found yet/);
+  assert.match(text, /COUNCIL TAX: Band not confirmed/);
   assert.doesNotMatch(text, /web search|found online/i);
   assert.match(text, /Every band, Mid District 2026\/27: A £1,500 · B £1,750/);
   assert.equal(data.steps.counciltax.state, 'ok');
@@ -666,7 +666,7 @@ test('the full check: street found, planning by coordinates, 5 years for the pos
   assert.match(pdf, /\(8\. Crime\)/);
   assert.match(pdf, /\(11\. Broadband and mobile\)/);
   assert.match(pdf, /\(12\. Running costs\)/);
-  assert.match(pdf, /Band not found yet/);
+  assert.match(pdf, /Band not confirmed/);
   const named = pdf.match(/.{0,60}(PlanIt|police\.uk|Ofcom Connected|planning\.data|report by Gemini).{0,60}/);
   assert.equal(named && named[0], null, 'no service names in the PDF body');
   assert.doesNotMatch(pdf, /Indicative value/);
@@ -747,7 +747,7 @@ test('PlanIt answers are fetched in small pages, and a page that is too big is a
   assert.ok(net.calls.every((c) => /pg_sz=(100|50)&/.test(c.url) || /pg_sz=(100|50)$/.test(c.url) || /pg_sz=\d+/.test(c.url)));
 });
 
-test('council tax: only the official band entered by the buyer counts; the advert\'s band is shown as unconfirmed', async () => {
+test('council tax: only the official band entered by the buyer counts; the advert\'s band is ignored', async () => {
   const net = stubNet([[/counciltax\.json/, ok(COUNCIL_TAX)]]);
   const t = await C.councilTaxTable(net, 'England', 'E07000999', 'Mid District');
   assert.equal(t.bands.D, 2250); assert.equal(t.bands.A, 1500); assert.equal(t.bands.H, 4500); assert.equal(t.year, '2026/27');
@@ -761,17 +761,18 @@ test('council tax: only the official band entered by the buyer counts; the adver
   let v = C.councilTaxView(data, {});
   assert.equal(v.band, '', 'a band from an old web search is not used');
   v = C.councilTaxView(data, { advert: { text: 'Tenure: Freehold\nCouncil Tax Band: E\nEPC: C' } });
-  assert.equal(v.band, '', 'the advert alone does not set the band'); assert.equal(v.advertBand, 'E'); assert.equal(v.annual, null);
+  assert.equal(v.band, '', 'the advert does not set the band'); assert.equal(v.advertBand, '', 'the advert band is ignored'); assert.equal(v.annual, null);
   const adv = C.councilTaxLines(v);
   assert.equal(adv.value, 'Band not confirmed');
-  assert.match(adv.detail, /The advert says band E: not confirmed\. The official band search is always right/);
+  assert.doesNotMatch(adv.detail, /advert/);
+  assert.match(adv.detail, /official band search \(always right\)/);
   v = C.councilTaxView(data, { councilBand: 'g', advert: { text: 'Council tax - band E' } });
   assert.equal(v.band, 'G'); assert.equal(v.from, 'you'); assert.equal(v.annual, 3750);
-  assert.match(C.councilTaxLines(v).detail, /The advert says band E: the official band is used/);
+  assert.doesNotMatch(C.councilTaxLines(v).detail, /advert/);
   v = C.councilTaxView(Object.assign({}, data, { advert: null }), { councilBand: 'I' });
   assert.equal(v.band, '', 'no band I in England');
   const lines = C.councilTaxLines(C.councilTaxView(Object.assign({}, data, { advert: null }), {}));
-  assert.equal(lines.value, 'Band not found yet');
+  assert.equal(lines.value, 'Band not confirmed');
   assert.match(lines.detail, /official band search/);
   assert.match(lines.all, /^Every band, Mid District 2026\/27: A £1,500 · B £1,750 · C £2,000 · D £2,250/);
   assert.equal(C.bandFromText('Council Tax: Band B'), 'B');
@@ -1258,21 +1259,22 @@ test('parks: measured to the real boundary, not the outline box (a big park besi
   assert.ok(g.nearest.distanceM > 150, 'no more "0 m" from the box');
 });
 
-test('council tax: an advert giving two bands is not confirmed, and every council tax line comes from the app', () => {
+test('council tax: the advert band is ignored, and every council tax line comes from the app', () => {
   const C = require('../app/src/main/assets/checks.js');
   const P = require('../app/src/main/assets/pdf.js');
-  assert.deepStrictEqual(C.bandsFromText('Council Tax Band: A\nTenure: Freehold\n... the house is in council tax band F with West Oxfordshire'), ['A', 'F']);
-  assert.strictEqual(C.bandFromText('Council Tax Band: A ... council tax band F'), '', 'two bands: neither is taken');
   const t = { council: 'West Oxfordshire', year: '2026/27', bandD: 2567, bands: { A: 1711, B: 1997, C: 2282, D: 2567, E: 3137, F: 3708, G: 4278, H: 5134 } };
   const data = { nation: 'England', councilTax: t, location: { district: 'West Oxfordshire' } };
-  const two = C.councilTaxLines(C.councilTaxView(data, { advert: { text: 'Council Tax Band: A ... council tax band F' } }));
+  const v = C.councilTaxView(data, { advert: { text: 'Council Tax Band: A ... council tax band F' } });
+  const two = C.councilTaxLines(v);
   assert.strictEqual(two.value, 'Band not confirmed');
-  assert.match(two.detail, /^The advert gives two different bands \(A and F\): not confirmed/);
+  assert.doesNotMatch(two.detail, /advert/);
+  assert.strictEqual(C.councilTaxNote(t, v), "West Oxfordshire 2026/27: this house's band is not known: check the official band search. Council average (Band D, not this house's band): £2,567 a year");
   const facts = [{ label: 'Council Tax Band', value: 'Band F (£3,708/yr 2026/27)', source: 'the advert text' }, { label: 'Tenure', value: 'Freehold', source: 'the advert' }];
   const fixed = P.councilFacts(facts, two);
   assert.deepStrictEqual(fixed[0], { label: 'Council tax', value: 'Band not confirmed', source: 'not confirmed: official band search' });
   assert.strictEqual(fixed[1].value, 'Freehold');
-  const mine = C.councilTaxLines(C.councilTaxView(data, { councilBand: 'F', advert: { text: 'Council Tax Band: A ... council tax band F' } }));
+  const mine = C.councilTaxLines(C.councilTaxView(data, { councilBand: 'F', advert: { text: 'Council Tax Band: A' } }));
   assert.strictEqual(P.councilFacts(facts, mine)[0].value, 'Band F: £3,708 a year');
   assert.strictEqual(P.councilFacts(facts, mine)[0].source, 'official band, entered');
 });
+
