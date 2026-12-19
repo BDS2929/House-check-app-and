@@ -475,7 +475,7 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
     if (c.recommendations && c.recommendations.length) {
       this.sub('Improvements recommended on the EPC', 'in the order given');
       this.table([{ title: 'Improvement', w: 0.44 }, { title: 'Cost', w: 0.22 }, { title: 'Saving a year', w: 0.17, align: 'right' }, { title: 'Rating after', w: 0.17, align: 'right' }],
-        c.recommendations.map(function (x, i) { return [(i + 1) + '. ' + x.title, x.cost || '', x.saving || '', { text: x.ratingAfter || '', bold: true }]; }));
+        c.recommendations.map(function (x, i) { return [(i + 1) + '. ' + x.title, okMoney(x.cost), okMoney(x.saving), { text: x.ratingAfter || '', bold: true }]; }));
     } else if (c.features && c.features.length) this.para('The certificate lists no recommended improvements.', { size: 9, color: GREY });
     var rows = [['Certificate date', c.date && day(c.date)], ['Total floor area', c.floorArea && c.floorArea + ' m²'], ['Property', [c.builtForm, c.propertyType].filter(Boolean).join(' ')], ['Built', c.ageBand], ['Main fuel', c.fuelName || c.fuel], ['Habitable rooms', c.rooms], ['Heated rooms', c.heatedRooms], ['Storeys', c.storeys], ['Extensions', c.extensions], ['Open fireplaces', c.fireplaces], ['Floor of the flat', c.flatLevel], ['Floors measured', Checks.floorsText(c)]];
     if (!(c.features && c.features.length)) rows = rows.concat([['Walls', c.walls], ['Roof', c.roof], ['Floor', c.floor], ['Windows', c.windows], ['Heating', c.heating], ['Hot water', c.hotWater]]);
@@ -698,11 +698,16 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
       d.para('Flood warning or alert areas within 1.5 km: ' + (f.areas.length ? f.areas.map(function (a) { return a.name; }).join('; ') : 'none.'), { size: 8.5, color: GREY });
     }
   }
-  function groundData(d, data) {
+  function groundData(d, data, pics) {
     if (data.landfill) {
       d.sub('Historic landfill within 1 km');
-      if (data.landfill.length) d.table([{ title: 'Site', w: 0.75 }, { title: 'Distance', w: 0.25, align: 'right' }], data.landfill.slice(0, 10).map(function (l) { return [tc(l.name), l.distanceM != null ? l.distanceM + ' m' : '-']; }));
-      else d.para('None found.', { color: GREY, size: 9 });
+      if (data.landfill.length) {
+        var map = pics && pics.landfill;
+        if (map && map.data) d.picture(map.data, W - 2 * M, 470, map.label);
+        d.table([{ title: 'No.', w: 0.08 }, { title: 'Site', w: 0.34 }, { title: 'Distance', w: 0.14, align: 'right' }, { title: 'Waste', w: 0.28 }, { title: 'Years used', w: 0.16 }],
+          data.landfill.slice(0, 10).map(function (l, i) { return [{ text: String(i + 1), bold: true }, tc(l.name), { text: l.distanceM != null ? (l.distanceM === 0 ? 'Under the house' : l.distanceM + ' m') : '-', bold: true, color: l.distanceM != null && l.distanceM < 250 ? WARN : INK }, { text: l.waste || 'Not recorded', color: GREY }, { text: l.years || 'Not recorded', color: GREY }]; }));
+        d.para('Distances are in a straight line from the house to the nearest edge of each site. Environment Agency historic landfill records (Natural Resources Wales in Wales). A site under about 250 m away is worth asking your solicitor about (an environmental search).', { size: 7.8, color: GREY, after: 6 });
+      } else d.para('None found.', { color: GREY, size: 9 });
     }
   }
   /** Radon, clay subsidence and coal mining (ground); floods recorded within 250 m (flood). */
@@ -812,6 +817,86 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
     });
   }
 
+  /* ------------------------------------------------------------------ room sizes from the floor plan */
+
+  /** The area of a room in m²: the AI's figure, else worked out from "4.2 x 3.1 m" or "13'9" x 10'2"". Also the two sides in metres. */
+  function roomSize(x) {
+    var t = String((x && x.size) || ''), m, a = null, b = null;
+    if ((m = /(\d+(?:[.,]\d+)?)\s*m?\s*[x×by]+\s*(\d+(?:[.,]\d+)?)\s*m\b/i.exec(t))) { a = parseFloat(m[1].replace(',', '.')); b = parseFloat(m[2].replace(',', '.')); }
+    else if ((m = /(\d+)\s*['’]\s*(?:(\d+)\s*(?:"|”|''))?\s*[x×by]+\s*(\d+)\s*['’]\s*(?:(\d+)\s*(?:"|”|''))?/i.exec(t))) {
+      a = (+m[1] + (+m[2] || 0) / 12) * 0.3048; b = (+m[3] + (+m[4] || 0) / 12) * 0.3048;
+    }
+    var area = x && typeof x.area_m2 === 'number' && x.area_m2 > 0 ? x.area_m2 : a && b ? a * b : null;
+    return { area: area == null ? null : Math.round(area * 10) / 10, short: a && b ? Math.min(a, b) : null };
+  }
+
+  /** What kind of room it is, from its name. */
+  function roomKind(name) {
+    var n = String(name || '').toLowerCase();
+    if (/garage|car ?port/.test(n)) return 'garage';
+    if (/en[\s-]?suite|bath|shower|wet ?room/.test(n)) return 'bathroom';
+    if (/\bw\.?c\b|cloak|toilet/.test(n)) return 'wc';
+    if (/kitchen/.test(n)) return /din|family|breakfast|living|open/.test(n) ? 'kitchendiner' : 'kitchen';
+    if (/bed|principal|master|nursery|box ?room/.test(n)) return 'bedroom';
+    if (/study|office|den\b/.test(n)) return 'study';
+    if (/dining/.test(n)) return 'dining';
+    if (/living|sitting|lounge|reception|family|snug|drawing|garden room|conservatory/.test(n)) return 'living';
+    if (/hall|landing|utility|store|boot|porch|cupboard|loft|stairs|lobby/.test(n)) return 'other';
+    return 'other';
+  }
+
+  // [below this: compact, below this: good, else large] in m²
+  var ROOM_SCALE = {
+    living: [12, 20, 'Compact living room', 'Good-sized living room', 'Spacious living room'],
+    kitchen: [7, 12, 'Compact kitchen', 'Good-sized kitchen', 'Large kitchen'],
+    kitchendiner: [15, 25, 'Compact kitchen diner', 'Good-sized kitchen diner', 'Large kitchen diner'],
+    dining: [9, 14, 'Compact dining room', 'Good-sized dining room', 'Large dining room'],
+    bathroom: [3.5, 6, 'Compact bathroom', 'Good-sized bathroom', 'Large bathroom'],
+    study: [5, 9, 'Small study (desk only)', 'Good-sized study', 'Large study, could be a bedroom']
+  };
+
+  /** One room judged for its type; bedrooms against the national space standard (single 7.5 m², double 11.5 m²). */
+  function judgeRoom(x) {
+    var k = roomKind(x.room), sz = roomSize(x), a = sz.area, v = { kind: k, area: a, verdict: '', level: '' };
+    if (a == null) return v;
+    if (k === 'bedroom') {
+      if (a < 7.5) { v.verdict = 'Below the single bedroom standard'; v.level = 'bad'; }
+      else if (a < 11.5) { v.verdict = 'Single bedroom'; v.level = 'ok'; v.bed = 'single'; }
+      else if (a < 15) { v.verdict = 'Double bedroom'; v.level = 'good'; v.bed = 'double'; }
+      else { v.verdict = 'Large double bedroom'; v.level = 'good'; v.bed = 'double'; }
+      if (a < 7.5) v.bed = 'small';
+      if (sz.short != null && sz.short < 2.15) { v.verdict += ', narrow (under 2.15 m)'; v.level = 'bad'; }
+      else if (v.bed === 'double' && sz.short != null && sz.short < 2.55) v.verdict += ', narrow for a double (under 2.55 m)';
+    } else if (k === 'garage') {
+      v.verdict = sz.short == null ? 'Garage' : sz.short >= 3 ? 'Room for a car and to open its doors' : sz.short >= 2.6 ? 'Fits a car, tight to open doors' : 'Too narrow for most cars';
+      v.level = sz.short == null || sz.short >= 2.6 ? 'ok' : 'bad';
+    } else if (ROOM_SCALE[k]) {
+      var sc = ROOM_SCALE[k];
+      v.verdict = a < sc[0] ? sc[2] : a < sc[1] ? sc[3] : sc[4]; v.level = a < sc[0] ? 'ok' : 'good';
+    }
+    return v;
+  }
+
+  /** The room table with a verdict for each room, and a summary: bedrooms by size and the rooms' total against the EPC floor area. */
+  function roomAnalysis(rooms, epcArea) {
+    rooms = rooms || [];
+    var rows = rooms.map(function (x) { var j = judgeRoom(x); return { room: x.room, size: x.size || '', area: j.area, kind: j.kind, verdict: j.verdict, level: j.level, bed: j.bed, note: x.note || '' }; });
+    var beds = rows.filter(function (x) { return x.kind === 'bedroom'; }), sum = 0, measured = 0;
+    rows.forEach(function (x) { if (x.area != null && x.kind !== 'garage') { sum += x.area; measured++; } });
+    var lines = [];
+    if (beds.length) {
+      var dbl = beds.filter(function (x) { return x.bed === 'double'; }).length, sgl = beds.filter(function (x) { return x.bed === 'single'; }).length,
+        small = beds.filter(function (x) { return x.bed === 'small'; }).length, unk = beds.length - dbl - sgl - small;
+      lines.push(beds.length + ' bedroom' + (beds.length > 1 ? 's' : '') + ' on the plan: ' + [dbl && dbl + ' double', sgl && sgl + ' single', small && small + ' below the single standard', unk && unk + ' not measured'].filter(Boolean).join(', ') +
+        ' (national space standard: single at least 7.5 m², double at least 11.5 m²).');
+    }
+    if (measured) lines.push('The ' + measured + ' measured room' + (measured > 1 ? 's' : '') + ' add up to ' + Math.round(sum) + ' m²' + (epcArea ? ' of the ' + epcArea + ' m² on the energy certificate' + (sum <= epcArea ? ' (halls, landings, stairs and cupboards make up the rest)' : '') : '') + '; the garage is not counted.');
+    return { rows: rows, lines: lines };
+  }
+
+  /** A money cell, blank when an older check saved it unreadable. */
+  function okMoney(v) { var t = v == null ? '' : String(v); return /object Object/.test(t) ? '' : t; }
+
   /** Key facts with the council tax row from the app (the official band or "not confirmed"), never the AI's own reading. */
   function councilFacts(facts, ctl) {
     if (!ctl || ctl.label !== 'Council tax') return facts || [];
@@ -912,7 +997,13 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
           if (data) salesData(d, data); } },
       { id: 'layout', title: 'Layout and floor plan', ai: ['Layout and floor plan'],
         tile: epcL && (epcL.floorArea || epcL.rooms) ? { value: [epcL.floorArea && epcL.floorArea + ' m²', epcL.rooms && epcL.rooms + ' rooms'].filter(Boolean).join(', '), sub: 'Floor area from the energy certificate', color: BLUE } : null,
-        data: function () { if (r && r.rooms.length) d.table([{ title: 'Room', w: 0.36 }, { title: 'Size', w: 0.22 }, { title: 'Area', w: 0.14, align: 'right' }, { title: 'Note', w: 0.28 }], r.rooms.map(function (x) { return [{ text: x.room, bold: true }, x.size || '', x.area_m2 != null ? x.area_m2 + ' m²' : '', { text: x.note || '', color: GREY }]; }));
+        data: function () {
+          if (r && r.rooms.length) {
+            var ra = roomAnalysis(r.rooms, epcL && epcL.floorArea), lvl = { bad: BAD, ok: WARN, good: GOOD };
+            d.table([{ title: 'Room', w: 0.25 }, { title: 'Size', w: 0.17 }, { title: 'Area', w: 0.1, align: 'right' }, { title: 'For its type', w: 0.24 }, { title: 'Note', w: 0.24 }], ra.rows.map(function (x) {
+              return [{ text: x.room, bold: true }, x.size, x.area != null ? x.area + ' m²' : '', { text: x.verdict, color: lvl[x.level] || GREY, bold: !!x.verdict }, { text: x.note, color: GREY }]; }));
+            ra.lines.forEach(function (l) { d.para(l, { size: 9, color: GREY }); });
+          }
           (pics.floorplan || []).slice(0, 1).forEach(function (u) { d.picture(u, W - 2 * M, 560, pics.planFromAdvert ? 'Floor plan, from the advert' : 'Floor plan, from your screenshot'); }); } },
       { id: 'energy', title: 'Energy and construction', ai: ['Energy and construction'], tile: tileOf('EPC'),
         data: function () { if (data && data.epc) { d.y += 4; d.epcSection(data.epc); }
@@ -925,7 +1016,7 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
         data: function () { if (data && data.flood) floodData(d, data, pics); pastFloodData(d, data && data.flood); } },
       { id: 'ground', title: 'Ground and environment', ai: ['Ground and environment'],
         tile: hz && (hz.radon || hz.clay || hz.coal) ? { value: [hz.radon ? 'Radon ' + hz.radon.band + '/6' : '', hz.clay ? 'Clay ' + hz.clay.class.toLowerCase() : ''].filter(Boolean).join(', '), sub: [hz.coal ? (hz.coal.reporting ? 'coal mining area' : 'outside the coalfield') : '', data.landfill ? (data.landfill.length ? data.landfill.length + ' landfill site' + (data.landfill.length > 1 ? 's' : '') + ' within 1 km' : 'no landfill within 1 km') : ''].filter(Boolean).join(' · '), color: (hz.radon && hz.radon.band >= 4) || (hz.clay && hz.clay.class === 'Probable') || (hz.coal && hz.coal.highRisk) ? BAD : (hz.radon && hz.radon.band >= 2) || (hz.clay && hz.clay.class === 'Possible') || (hz.coal && hz.coal.reporting) || (data.landfill && data.landfill.length) ? WARN : GOOD } : tileOf('Historic landfill'),
-        data: function () { var rows = hz ? hazardRows(hz) : []; if (rows.length) { d.sub('Radon, subsidence and mining'); d.table([{ title: 'Check', w: 0.25 }, { title: 'Result', w: 0.22 }, { title: 'What it means', w: 0.53 }], rows); } if (data && data.landfill) groundData(d, data); } },
+        data: function () { var rows = hz ? hazardRows(hz) : []; if (rows.length) { d.sub('Radon, subsidence and mining'); d.table([{ title: 'Check', w: 0.25 }, { title: 'Result', w: 0.22 }, { title: 'What it means', w: 0.53 }], rows); } if (data && data.landfill) groundData(d, data, pics); } },
       { id: 'crime', title: 'Crime', ai: ['Crime'], tile: cr ? (function (rt) {
           var rate = rt && rt.local != null;
           return { value: rate ? rt.rating : cr.total + ' in ' + cr.months + ' months',
@@ -1020,7 +1111,7 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
     return p.base64();
   }
 
-  var api = { Pdf: Pdf, housePdf: housePdf, newFindings: newFindings, cleanReason: cleanReason, otherPriceEvents: otherPriceEvents, councilFacts: councilFacts, widthOf: widthOf, jpegSize: jpegSize };
+  var api = { Pdf: Pdf, housePdf: housePdf, newFindings: newFindings, cleanReason: cleanReason, otherPriceEvents: otherPriceEvents, councilFacts: councilFacts, okMoney: okMoney, roomAnalysis: roomAnalysis, roomSize: roomSize, roomKind: roomKind, widthOf: widthOf, jpegSize: jpegSize };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else window.HousePdf = api;
 })();

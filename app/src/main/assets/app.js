@@ -600,9 +600,10 @@
       }
       html += restrictionsCard(r, d);
       html += list(r.sections, function (s) {
-        var rooms = s.title === 'Layout and floor plan' && r.rooms.length ? '<table class="t" style="margin-top:8px"><tr><th>Room</th><th>Size</th><th class="n">m²</th></tr>' + list(r.rooms, function (x) {
-          return '<tr><td>' + esc(x.room) + (x.note ? '<div class="src">' + esc(x.note) + '</div>' : '') + '</td><td>' + esc(x.size || '') + '</td><td class="n">' + (x.area_m2 != null ? esc(x.area_m2) : '') + '</td></tr>';
-        }) + '</table>' : '';
+        var ra = s.title === 'Layout and floor plan' && r.rooms.length ? HousePdf.roomAnalysis(r.rooms, d.epc && d.epc.latest && d.epc.latest.floorArea) : null;
+        var rooms = ra ? '<table class="t" style="margin-top:8px"><tr><th>Room</th><th>Size</th><th class="n">m²</th><th>For its type</th></tr>' + list(ra.rows, function (x) {
+          return '<tr><td>' + esc(x.room) + (x.note ? '<div class="src">' + esc(x.note) + '</div>' : '') + '</td><td>' + esc(x.size) + '</td><td class="n">' + (x.area != null ? esc(x.area) : '') + '</td><td class="' + ({ bad: 'hz-bad', ok: 'hz-warn', good: 'hz-good' }[x.level] || '') + '">' + esc(x.verdict) + '</td></tr>';
+        }) + '</table>' + list(ra.lines, function (l) { return '<p class="small muted" style="margin:6px 0 0">' + esc(l) + '</p>'; }) : '';
         return '<details class="sec"><summary><span class="ttl">' + esc(s.title) + '</span><span class="chip ' + chipClass(s.rating) + '">' + esc(s.rating) + '</span></summary><div class="body"><p>' + esc(s.summary) + '</p>' +
           (HousePdf.newFindings(s).length ? '<ul class="find">' + list(HousePdf.newFindings(s), function (f) { return '<li>' + esc(f.text) + (f.source ? ' <span class="src">(' + esc(f.source) + ')</span>' : '') + '</li>'; }) + '</ul>' : '') + rooms +
           (s.title === 'Layout and floor plan' ? shotsHtml(pics.floorplan, 'Floor plan') : s.title === 'Energy and construction' ? shotsHtml(pics.epc, 'EPC') : '') +
@@ -890,6 +891,52 @@
     return out;
   }
 
+  /** For the PDF: a Google satellite map with each historic landfill site outlined and numbered, the house and a 1 km ring, as JPEG. */
+  async function googleLandfillPic(saved) {
+    var key = getPref('googleKey'), d = saved.data;
+    if (!key || !d || !d.location || !d.landfill || !d.landfill.length) return null;
+    var sites = d.landfill.slice(0, 10), lat = d.location.lat, lng = d.location.lng, w = 640, h = 480;
+    var far = 0;
+    sites.forEach(function (l) { (l.outline || []).forEach(function (r) { r.forEach(function (p) { far = Math.max(far, Checks.distanceM(lat, lng, p[1], p[0])); }); }); });
+    var z = far && far < 220 ? 16 : far && far < 480 ? 15 : 14;
+    var base = await net({ url: 'https://maps.googleapis.com/maps/api/staticmap?center=' + lat.toFixed(6) + ',' + lng.toFixed(6) + '&zoom=' + z + '&size=' + w + 'x' + h + '&scale=2&maptype=hybrid&key=' + encodeURIComponent(key), binary: true, headers: { Referer: 'https://appassets.androidplatform.net/' } });
+    if (base.status !== 200 || !base.base64) throw new Error('Google static map: ' + base.status);
+    var img = await loadImage('data:' + (base.type || 'image/png').split(';')[0] + ';base64,' + base.base64);
+    var box = Checks.staticBox(lat, lng, z, w, h), mPerPx = box.res * Math.cos(lat * Math.PI / 180) / 2;
+    var c = document.createElement('canvas'), g = c.getContext('2d');
+    c.width = w * 2; c.height = h * 2;
+    g.drawImage(img, 0, 0, c.width, c.height);
+    var cx = c.width / 2, cy = c.height / 2;
+    // the 1 km ring (and 250 m, the distance worth asking about)
+    g.setLineDash([14, 10]); g.lineWidth = 3; g.strokeStyle = '#FACC15'; g.beginPath(); g.arc(cx, cy, 1000 / mPerPx, 0, 2 * Math.PI); g.stroke();
+    g.strokeStyle = '#FFFFFF'; g.beginPath(); g.arc(cx, cy, 250 / mPerPx, 0, 2 * Math.PI); g.stroke(); g.setLineDash([]);
+    sites.forEach(function (l, i) {
+      var sx = 0, sy = 0, n = 0;
+      (l.outline || []).forEach(function (ring) {
+        var pts = ring.map(function (p) { return Checks.staticPixel(box, p[1], p[0], 2); });
+        if (pts.length === 1) { g.fillStyle = 'rgba(234,88,12,0.75)'; g.beginPath(); g.arc(pts[0].x, pts[0].y, 14, 0, 2 * Math.PI); g.fill(); }
+        else {
+          g.beginPath(); pts.forEach(function (p, k) { if (k) g.lineTo(p.x, p.y); else g.moveTo(p.x, p.y); }); g.closePath();
+          g.fillStyle = 'rgba(234,88,12,0.38)'; g.fill(); g.lineWidth = 4; g.strokeStyle = '#EA580C'; g.stroke();
+        }
+        pts.forEach(function (p) { sx += p.x; sy += p.y; n++; });
+      });
+      if (!n) return;
+      // the number, kept on the picture even for a site partly off the edge
+      var x = Math.max(26, Math.min(c.width - 26, sx / n)), y = Math.max(26, Math.min(c.height - 26, sy / n));
+      g.fillStyle = '#EA580C'; g.strokeStyle = '#FFFFFF'; g.lineWidth = 4; g.beginPath(); g.arc(x, y, 22, 0, 2 * Math.PI); g.fill(); g.stroke();
+      g.fillStyle = '#FFFFFF'; g.font = 'bold 26px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(String(i + 1), x, y + 1);
+    });
+    g.textAlign = 'left'; g.textBaseline = 'alphabetic';
+    g.fillStyle = '#E0313B'; g.strokeStyle = '#FFFFFF'; g.lineWidth = 4; g.beginPath(); g.arc(cx, cy, 11, 0, 2 * Math.PI); g.fill(); g.stroke();
+    var note = 'Historic landfill: ' + sites.length + ' site' + (sites.length > 1 ? 's' : '') + ' within 1 km';
+    g.font = 'bold 26px sans-serif';
+    var tw = g.measureText(note).width;
+    g.fillStyle = 'rgba(13,19,33,0.82)'; g.fillRect(16, c.height - 62, tw + 32, 46);
+    g.fillStyle = '#FFFFFF'; g.fillText(note, 32, c.height - 30);
+    return { data: c.toDataURL('image/jpeg', 0.88), label: 'Historic landfill sites (orange, numbered as in the table) and the house (red dot). Yellow dashed ring 1 km, white dashed ring 250 m. Map data © Google; landfill from public records.' };
+  }
+
   /** For the PDF: a Google satellite map with each flood layer, the house and the rings, as JPEG. */
   async function googleFloodPics(saved) {
     var key = getPref('googleKey'), d = saved.data;
@@ -1009,7 +1056,7 @@
     }
     if (d.hazards) h += hazardsHtml(d.hazards);
     if (d.landfill) {
-      h += '<h3>Historic landfill within 1 km</h3>' + (d.landfill.length ? '<ul class="find">' + list(d.landfill.slice(0, 10), function (l) { return '<li>' + esc(l.name) + (l.distanceM != null ? ' <span class="src">' + l.distanceM + ' m</span>' : '') + '</li>'; }) + '</ul>' : '<p class="small muted">None found.</p>');
+      h += '<h3>Historic landfill within 1 km</h3>' + (d.landfill.length ? '<ul class="find">' + list(d.landfill.slice(0, 10), function (l, i) { return '<li><b>' + (i + 1) + '.</b> ' + esc(l.name) + (l.distanceM != null ? ' <b class="' + (l.distanceM < 250 ? 'hz-warn' : '') + '">' + (l.distanceM === 0 ? 'under the house' : l.distanceM + ' m') + '</b>' : '') + ([l.waste, l.years].filter(Boolean).length ? '<div class="src">' + esc([l.waste && 'Waste: ' + l.waste, l.years && 'used ' + l.years].filter(Boolean).join(' · ')) + '</div>' : '') + '</li>'; }) + '</ul><p class="small muted">The PDF shows these sites on a Google map, numbered the same way.</p>' : '<p class="small muted">None found.</p>');
     }
     if (d.links) {
       h += '<h3>Official sites for screenshots</h3><div class="links"><a href="' + d.links.rightmoveSold + '">Rightmove sold prices</a><a href="' + d.links.epc + '">EPC register</a><a href="' + d.links.flood + '">Flood risk (official)</a><a href="' + d.links.radon + '">Radon map</a><a href="' + d.links.title + '">Title register (£)</a></div>';
@@ -1054,7 +1101,7 @@
     }
     if (c.recommendations && c.recommendations.length) {
       h += '<h3>Improvements recommended on the EPC</h3><table class="t"><tr><th>In this order</th><th>Cost</th><th class="n">Saving a year</th><th class="n">Rating after</th></tr>' + c.recommendations.map(function (r, n) {
-        return '<tr><td>' + (n + 1) + '. ' + esc(r.title) + '</td><td>' + esc(r.cost || '') + '</td><td class="n">' + esc(r.saving || '') + '</td><td class="n"><b>' + esc(r.ratingAfter || '') + '</b></td></tr>';
+        return '<tr><td>' + (n + 1) + '. ' + esc(r.title) + '</td><td>' + esc(HousePdf.okMoney(r.cost)) + '</td><td class="n">' + esc(HousePdf.okMoney(r.saving)) + '</td><td class="n"><b>' + esc(r.ratingAfter || '') + '</b></td></tr>';
       }).join('') + '</table>';
     } else if (c.features && c.features.length) h += '<p class="small muted">The certificate lists no recommended improvements.</p>';
     if (!(c.features && c.features.length) && c.certSample) h += '<p class="small muted">The breakdown could not be read from the certificate. Copy the check log (below) and send it.</p>';
@@ -1280,6 +1327,10 @@
       try { await call('freeze', { text: 'Export in progress\nFlood map…' }); } catch (e) { /* not in the app */ }
       try { pics.flood = await googleFloodPics(saved); } catch (e) { why = e.message || String(e); pics.flood = []; }
       if (!pics.flood.length) { try { pics.flood = await liveFloodPics(saved); } catch (e) { pics.flood = []; } }
+    }
+    if (saved.data && saved.data.landfill && saved.data.landfill.length && getPref('googleKey')) {
+      try { await call('freeze', { text: 'Export in progress\nLandfill map…' }); } catch (e) { /* not in the app */ }
+      try { pics.landfill = await googleLandfillPic(saved); } catch (e) { pics.landfill = null; log('note: landfill map not drawn: ' + (e.message || e)); }
     }
     try { await call('freeze', { text: 'Export in progress\nWriting the PDF…' }); } catch (e) { /* not in the app */ }
     if (fl && !pics.flood.length) toast('The flood map could not be put on the Google map in the PDF (' + why + '). The PDF has the flood maps on their own.', 7000);

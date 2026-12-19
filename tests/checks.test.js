@@ -1278,3 +1278,21 @@ test('council tax: the advert band is ignored, and every council tax line comes 
   assert.strictEqual(P.councilFacts(facts, mine)[0].source, 'official band, entered');
 });
 
+
+test('rooms are judged for their type, money given as an object reads, and landfill sites are numbered with waste and years', () => {
+  const P = require('../app/src/main/assets/pdf.js');
+  const C = require('../app/src/main/assets/checks.js');
+  const ra = P.roomAnalysis([{ room: 'Bedroom 3', size: '3.68 x 2.64 m' }, { room: 'Principal Bedroom', size: '3.60 x 3.53 m' }, { room: 'Box room', size: '2.0 x 2.4 m' }, { room: 'Bedroom 4', size: "11'9\" x 9'7\"" },
+    { room: 'Kitchen / Dining Room', size: '8.25 x 4.40 m', area_m2: 36.3 }, { room: 'Garage', size: '5.90 x 2.40 m' }, { room: 'Hall', size: '' }], 139);
+  assert.deepStrictEqual(ra.rows.map((x) => x.verdict), ['Single bedroom', 'Double bedroom', 'Below the single bedroom standard, narrow (under 2.15 m)', 'Single bedroom', 'Large kitchen diner', 'Too narrow for most cars', '']);
+  assert.match(ra.lines[0], /^4 bedrooms on the plan: 1 double, 2 single, 1 below the single standard/);
+  assert.match(ra.lines[1], /add up to 74 m² of the 139 m² on the energy certificate/);
+  assert.strictEqual(P.roomKind('Box room'), 'bedroom'); assert.strictEqual(P.roomKind('Utility'), 'other');
+  assert.strictEqual(C.pounds({ value: 123, currency: 'GBP' }), '£123');
+  assert.strictEqual(P.okMoney('[object Object]'), '');
+  const l = C.parseLandfill({ features: [{ properties: { site_name: 'Old Tip', firstinput: '1937-01-01Z', lastinput: '1978-01-01Z', inert: 'Yes', household: 'Yes', special: null },
+    geometry: { type: 'Polygon', coordinates: [[[-1.401, 51.801], [-1.399, 51.801], [-1.399, 51.803], [-1.401, 51.801]]] } }] }, 51.8, -1.4);
+  assert.strictEqual(l[0].years, '1937 to 1978'); assert.strictEqual(l[0].waste, 'inert, household'); assert.strictEqual(l[0].outline[0].length, 4);
+  const box = C.staticBox(51.8, -1.4, 14, 640, 480), px = C.staticPixel(box, 51.8, -1.4, 2);
+  assert.ok(Math.abs(px.x - 640) < 0.01 && Math.abs(px.y - 480) < 0.01, 'the house is at the centre of the picture');
+});

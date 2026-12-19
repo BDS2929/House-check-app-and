@@ -809,6 +809,24 @@
     return parseLandfill(parseJson(await net({ url: url, timeout: 60 }), 'Historic landfill (NRW)'), lat, lng);
   }
 
+  /** A site's outer outlines as [[lng, lat], ...] rings, thinned to at most 80 points each, for drawing on a map. */
+  function siteOutline(geom) {
+    if (!geom || !geom.coordinates) return [];
+    if (geom.type === 'Point') return [[[+geom.coordinates[0].toFixed(6), +geom.coordinates[1].toFixed(6)]]];
+    var polys = geom.type === 'Polygon' ? [geom.coordinates] : geom.type === 'MultiPolygon' ? geom.coordinates : [];
+    return polys.slice(0, 6).map(function (poly) {
+      var ring = poly[0] || [], step = Math.max(1, Math.ceil(ring.length / 80)), out = [];
+      for (var i = 0; i < ring.length; i += step) out.push([+(+ring[i][0]).toFixed(6), +(+ring[i][1]).toFixed(6)]);
+      return out;
+    }).filter(function (r) { return r.length; });
+  }
+
+  /** Where a point falls on a Google static map picture (box from staticBox, picture scale 1 or 2). */
+  function staticPixel(box, lat, lng, scale) {
+    var c = merc(lat, lng), k = (scale || 1) / box.res;
+    return { x: (c.x - box.minx) * k, y: (box.maxy - c.y) * k };
+  }
+
   function parseLandfill(j, lat, lng) {
     return ((j && j.features) || []).map(function (f) {
       var p = f.properties || {}, info = {};
@@ -820,7 +838,14 @@
       var name = '';
       Object.keys(p).forEach(function (k) { if (!name && /name/i.test(k) && p[k]) name = String(p[k]); });
       var d = polygonDistance(f.geometry, lat, lng);
-      return { name: name || 'Unnamed site', distanceM: d == null ? null : Math.round(d), info: info };
+      var low = {}; Object.keys(p).forEach(function (k) { low[k.toLowerCase()] = p[k]; });
+      var yr = function (k) { var m = /^(\d{4})/.exec(String(low[k] || '')); return m ? m[1] : ''; };
+      var first = yr('firstinput'), last = yr('lastinput');
+      var KINDS = [['inert', 'inert'], ['industrial', 'industrial'], ['commercial', 'commercial'], ['household', 'household'], ['special', 'special (hazardous)'], ['liqsludge', 'liquid sludge'], ['wasteunk', 'unknown']];
+      var waste = KINDS.filter(function (w) { return /^y/i.test(String(low[w[0]] || '')); }).map(function (w) { return w[1]; });
+      return { name: name || 'Unnamed site', distanceM: d == null ? null : Math.round(d), info: info,
+        years: first && last ? (first === last ? first : first + ' to ' + last) : first ? 'from ' + first : last ? 'until ' + last : '',
+        waste: waste.join(', '), outline: siteOutline(f.geometry) };
     }).sort(function (a, b) { return (a.distanceM == null ? 9e9 : a.distanceM) - (b.distanceM == null ? 9e9 : b.distanceM); });
   }
 
@@ -938,6 +963,13 @@
     return '';
   }
   function pounds(v) {
+    // the certificate can give a money field as an object (for example {"value": 123, "currency": "GBP"})
+    if (v && typeof v === 'object') {
+      var keys = Object.keys(v), num = null;
+      ['value', 'amount', 'saving', 'typical', 'gbp', 'pounds'].some(function (k) { var hit = keys.filter(function (x) { return x.toLowerCase() === k; })[0]; if (hit && v[hit] != null && typeof v[hit] !== 'object') { num = v[hit]; return true; } return false; });
+      if (num == null) keys.some(function (k) { if (typeof v[k] === 'number' || /^\d+(\.\d+)?$/.test(String(v[k]))) { num = v[k]; return true; } return false; });
+      v = num;
+    }
     var t = String(v == null ? '' : v).trim();
     if (!t || /^none$/i.test(t)) return '';
     return /^\d+(\.\d+)?$/.test(t) ? '£' + Math.round(parseFloat(t)).toLocaleString('en-GB') : t;
@@ -2337,14 +2369,14 @@
     sparqlSales: sparqlSales, parseSales: parseSales, saleAddress: saleAddress, summariseSales: summariseSales, median: median,
     cleanApp: cleanApp, planitSearch: planitSearch, groupPlanning: groupPlanning, planitUrl: planitUrl, cleanEntity: cleanEntity, LABELS: LABELS,
     bandFrom: bandFrom, parseFloodInfo: parseFloodInfo, parseLandfill: parseLandfill, wmsUrl: wmsUrl, EA: EA,
-    licences: licences, councilTaxTable: councilTaxTable, councilTaxView: councilTaxView, councilTaxNote: councilTaxNote, councilTaxLines: councilTaxLines, bandFromText: bandFromText, bandsFromText: bandsFromText,
+    licences: licences, pounds: pounds, councilTaxTable: councilTaxTable, councilTaxView: councilTaxView, councilTaxNote: councilTaxNote, councilTaxLines: councilTaxLines, bandFromText: bandFromText, bandsFromText: bandsFromText,
     links: links, runAll: runAll, lookupPostcode: lookupPostcode, UA_NOTE: UA_NOTE, titleCase: titleCase, isMajor: isMajor,
     epcRecords: epcRecords, cleanEpc: cleanEpc, epcLookup: epcLookup, bandOf: bandOf, epcBreakdown: epcBreakdown, ratingWord: ratingWord,
     googleSearch: googleSearch, registerOf: registerOf,
     parseHouse: parseHouse, geocodeHouse: geocodeHouse, floorsText: floorsText, completeEpc: completeEpc, pdSignals: pdSignals, crimeClass: crimeClass, edgeDistance: edgeDistance, amenitiesAt: amenitiesAt, osmArea: osmArea, politeNet: politeNet, amenityLines: amenityLines, transportAt: transportAt, transportLines: transportLines, greenAt: greenAt, greenLines: greenLines, noiseAt: noiseAt, noiseValue: noiseValue, noiseLines: noiseLines, nhoodAt: nhoodAt, nhoodShard: nhoodShard, nhoodLines: nhoodLines, crimeRateOf: crimeRateOf, crimeRateLines: crimeRateLines, residentsWithin: residentsWithin, radonAt: radonAt, clayAt: clayAt, coalAt: coalAt, pastFloods: pastFloods, streetFrom: streetFrom, pickStreet: pickStreet, broadbandSummary: broadbandSummary, mobileSummary: mobileSummary,
     polygonAround: polygonAround, crime: crime, schools: schools, schoolCells: schoolCells, insuranceFactors: insuranceFactors, INSURANCE_AVERAGE: INSURANCE_AVERAGE,
     NATIONS: NATIONS, ELSEWHERE: ELSEWHERE, nationOf: nationOf, floodSources: floodSources, NRW: NRW, SEPA: SEPA, mapUrl: mapUrl, landfillWales: landfillWales, floodSource: floodSource,
-    merc: merc, tileBox: tileBox, staticBox: staticBox, unmerc: unmerc, wmsBox: wmsBox, legendUrl: legendUrl
+    merc: merc, siteOutline: siteOutline, staticPixel: staticPixel, tileBox: tileBox, staticBox: staticBox, unmerc: unmerc, wmsBox: wmsBox, legendUrl: legendUrl
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Checks = api;
