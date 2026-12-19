@@ -584,8 +584,9 @@
           return '<div class="fact"><div class="l">' + esc(f.label) + '</div><div class="v">' + esc(f.value) + '</div>' + (f.source ? '<div class="src">' + esc(f.source) + '</div>' : '') + '</div>';
         }) + '</div></div>';
       }
-      if (r.price_history.length) {
-        html += '<div class="card"><h2>Price history</h2><ul class="tl">' + list(r.price_history, function (h) {
+      var hist = HousePdf.otherPriceEvents(r.price_history, d.sales);   // sales are in the Land Registry tables
+      if (hist.length) {
+        html += '<div class="card"><h2>Advert history</h2><ul class="tl">' + list(hist, function (h) {
           return '<li><div class="d">' + esc(h.date) + (h.source ? ' · ' + esc(h.source) : '') + '</div><div><b>' + esc(h.price || '') + '</b> ' + esc(h.event) + '</div></li>';
         }) + '</ul></div>';
       }

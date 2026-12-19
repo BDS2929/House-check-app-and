@@ -791,15 +791,24 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
     d.para(aml.note, { size: 8, color: GREY });
   }
 
-  /** The AI's price history without the sales the HM Land Registry table already shows (same month and price, or any "sold"). */
+  /**
+   * The AI's history kept to this house's advert events (listed, reduced, under offer, withdrawn).
+   * The HM Land Registry tables show every sale (this house, the postcode, nearby), so sales are
+   * dropped here even when none matched this house: the AI sometimes lists the neighbours' sales.
+   * Without sale records (that check failed) the AI history is shown whole.
+   */
   function otherPriceEvents(history, sales) {
+    if (!sales) return history || [];
     var digits = function (x) { return String(x || '').replace(/[^0-9]/g, ''); };
-    var sold = ((sales && sales.house) || []).map(function (x) { return { price: String(x.price), month: String(x.date || '').slice(0, 7) }; });
+    var paid = {};
+    ['house', 'postcode', 'nearby'].forEach(function (k) { (sales[k] || []).forEach(function (x) { paid[digits(x.price)] = true; }); });
     return (history || []).filter(function (h) {
-      if (!sold.length) return true;
-      if (/\bsold\b|completion|completed/i.test(h.event || '')) return false;
-      var p = digits(h.price);
-      return !sold.some(function (x) { return p && p === x.price; });
+      var ev = String(h.event || '');
+      if (/sale records|land registry|price paid|public records/i.test(h.source || '')) return false;
+      if (/list|reduc|price (change|cut|drop|increase|rise)|under offer|\bstc\b|agreed|withdrawn|back on|for sale|marketed|added/i.test(ev)) return true;
+      if (/\bsales?\b|\bsold\b|completion|completed|transfer/i.test(ev)) return false;
+      var pr = digits(h.price);
+      return !(pr && paid[pr]);
     });
   }
 

@@ -1203,3 +1203,16 @@ test('price and sales: each sale once (no repeat of the Land Registry sales in t
   assert.deepStrictEqual(left.map((h) => h.event), ['Listed for sale']);
   assert.strictEqual(P.otherPriceEvents(hist, null).length, 3, 'without sale records the AI history is shown whole');
 });
+
+test('advert history: no neighbours\' sales when no sale matched this house; listing events stay', () => {
+  const P = require('../app/src/main/assets/pdf.js');
+  const sales = { house: [], postcode: [{ date: '2018-01-10', price: 440000 }, { date: '2025-08-22', price: 780000 }], nearby: [{ date: '2024-05-01', price: 610000 }] };
+  const hist = [
+    { date: '2018-01-10', event: 'Sale of 9 The Homestead', price: '£440,000', source: 'public sale records' },
+    { date: '2025-08-22', event: 'Sale of 1 The Homestead', price: '£780,000', source: 'the advert' },
+    { date: '2024-05-01', event: 'Neighbour', price: '£610,000', source: '' },
+    { date: 'Oct 2026', event: 'Listed for sale', price: '£780,000', source: 'the advert' },
+    { date: 'Nov 2026', event: 'Price reduced', price: '£750,000', source: 'the advert' },
+    { date: 'Dec 2026', event: 'Sold STC', price: '£750,000', source: 'the advert' }];
+  assert.deepStrictEqual(P.otherPriceEvents(hist, sales).map((h) => h.event), ['Listed for sale', 'Price reduced', 'Sold STC']);
+});
