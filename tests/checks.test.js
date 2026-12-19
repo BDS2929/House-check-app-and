@@ -1121,3 +1121,23 @@ test('shops, stations and parks: one OpenStreetMap request, each check takes onl
   assert.strictEqual(g.nearest.name, 'Pocket Park');
   assert.ok(!g.play, 'a shop or station is never a park');
 });
+
+test('the environment data server: two requests at a time, and "too many requests" tried again', async () => {
+  const C = require('../app/src/main/assets/checks.js');
+  let inFlight = 0, most = 0, refusals = 0;
+  const raw = async (o) => {
+    inFlight++; most = Math.max(most, inFlight);
+    await new Promise((r) => setTimeout(r, 10));
+    inFlight--;
+    if (/surface/.test(o.url) && refusals < 2) { refusals++; return { status: 429, body: 'You are making too many requests.' }; }
+    return { status: 200, body: '{}' };
+  };
+  const net = C.politeNet(raw, async () => {});
+  const urls = ['rivers', 'surface', 'noise1', 'noise2', 'noise3', 'noise4', 'landfill'].map((k) => 'https://environment.data.gov.uk/x/' + k);
+  const res = await Promise.all(urls.map((url) => net({ url })));
+  assert.ok(most <= 2, 'at most two at once (' + most + ')');
+  assert.ok(res.every((r) => r.status === 200), 'the refused surface water map was tried again');
+  assert.strictEqual(refusals, 2);
+  const other = await net({ url: 'https://data.police.uk/api/x' });
+  assert.strictEqual(other.status, 200);
+});

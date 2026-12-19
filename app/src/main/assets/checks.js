@@ -1769,7 +1769,7 @@
     var f = [], epc = data.epc && data.epc.latest, fl = data.flood || {};
     function band(x) { return x && x.band || ''; }
     var worst = [band(fl.rivers), band(fl.surface)].filter(Boolean);
-    if (worst.some(function (b) { return /high|medium/i.test(b); })) f.push({ factor: 'Flood risk', effect: 'Raises the price', detail: 'Rivers and sea: ' + (band(fl.rivers) || '?') + '; surface water: ' + (band(fl.surface) || '?') + '.' });
+    if (worst.some(function (b) { return /high|medium/i.test(b); })) f.push({ factor: 'Flood risk', effect: 'Raises the price', detail: 'Rivers and sea: ' + (band(fl.rivers) || 'not checked') + '; surface water: ' + (band(fl.surface) || 'not checked') + '.' });
     else if (worst.length) f.push({ factor: 'Flood risk', effect: 'Neutral', detail: 'Rivers and sea: ' + (band(fl.rivers) || '?') + '; surface water: ' + (band(fl.surface) || '?') + '.' });
     var age = epc && epc.ageBand || '';
     var yr = parseInt((/(\d{4})\D*$/.exec(age) || [])[1] || (/(\d{4})/.exec(age) || [])[1], 10);
@@ -1851,6 +1851,26 @@
    * input: {house: {number, name, street}, postcode}. opts: {net, readPixels, onStep(id, state, text)}.
    * Every check is tried; one that fails is reported and the others carry on.
    */
+  /** Requests to busy public servers: at most two at a time each, and a refusal for too many requests tried again. */
+  var POLITE = [/^https:\/\/environment\.data\.gov\.uk\//];
+  function politeNet(net, pause) {
+    var busy = {}, waiting = {};
+    function hostOf(u) { for (var i = 0; i < POLITE.length; i++) if (POLITE[i].test(u)) return String(i); return null; }
+    function take(h) { return new Promise(function (r) { busy[h] = busy[h] || 0; if (busy[h] < 2) { busy[h]++; r(); } else (waiting[h] = waiting[h] || []).push(r); }); }
+    function give(h) { var next = (waiting[h] || []).shift(); if (next) next(); else busy[h]--; }
+    return async function (o) {
+      var h = hostOf(o.url || '');
+      if (h == null) return net(o);
+      for (var t = 0; ; t++) {
+        await take(h);
+        var res;
+        try { res = await net(o); } finally { give(h); }
+        if (!res || res.status !== 429 || t >= 3) return res;
+        await pause(1500 * (t + 1));
+      }
+    };
+  }
+
   async function runAll(input, opts) {
     var net = opts.net, step = opts.onStep || function () {}, now = opts.now || Date.now();
     var data = { postcode: normPostcode(input.postcode), house: input.house, checkedAt: new Date(now).toISOString(), steps: {} };
@@ -1860,6 +1880,9 @@
       try { return await fn(); } catch (e) { note(id, 'fail', String(e && e.message || e)); return null; }
     }
     var pause = opts.pause || function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
+    // The environment data server (flood, noise, landfill, past floods) refuses more than a few requests at once from
+    // one user: its requests queue two at a time, and a "too many requests" answer is tried again after a pause.
+    net = politeNet(opts.net, pause);
 
     data.location = await attempt('postcode', 'Finding the postcode…', async function () {
       var loc = await lookupPostcode(net, input.postcode);
@@ -2047,7 +2070,7 @@
       // floods recorded within 250 m (England); elsewhere, where to look
       if (nation === 'England') { try { f.pastFlood = await pastFloods(net, lat, lng); } catch (e) { f.pastFlood = null; diag('Past floods: ' + (e.message || e)); } }
       else f.pastFloodNote = nation === 'Wales' ? 'Recorded flood extents in Wales: Natural Resources Wales flood maps.' : 'Past flooding in Scotland: SEPA flood maps.';
-      note('flood', 'ok', 'Rivers and sea: ' + (f.rivers ? f.rivers.band : '?') + '; surface water: ' + (f.surface ? f.surface.band : '?') +
+      note('flood', 'ok', 'Rivers and sea: ' + (f.rivers ? f.rivers.band : 'not checked (map service busy)') + '; surface water: ' + (f.surface ? f.surface.band : 'not checked (map service busy)') +
         (f.pastFlood ? '; ' + (f.pastFlood.count ? f.pastFlood.count + ' past flood' + (f.pastFlood.count > 1 ? 's' : '') + ' within 250 m' : 'no past floods within 250 m') : ''));
       return f;
     }).then(function (v) { data.flood = v; }));
@@ -2158,7 +2181,7 @@
     links: links, runAll: runAll, lookupPostcode: lookupPostcode, UA_NOTE: UA_NOTE, titleCase: titleCase, isMajor: isMajor,
     epcRecords: epcRecords, cleanEpc: cleanEpc, epcLookup: epcLookup, bandOf: bandOf, epcBreakdown: epcBreakdown, ratingWord: ratingWord,
     googleSearch: googleSearch, registerOf: registerOf,
-    parseHouse: parseHouse, geocodeHouse: geocodeHouse, floorsText: floorsText, completeEpc: completeEpc, pdSignals: pdSignals, crimeClass: crimeClass, amenitiesAt: amenitiesAt, osmArea: osmArea, amenityLines: amenityLines, transportAt: transportAt, transportLines: transportLines, greenAt: greenAt, greenLines: greenLines, noiseAt: noiseAt, noiseValue: noiseValue, noiseLines: noiseLines, nhoodAt: nhoodAt, nhoodShard: nhoodShard, nhoodLines: nhoodLines, crimeRateOf: crimeRateOf, crimeRateLines: crimeRateLines, residentsWithin: residentsWithin, radonAt: radonAt, clayAt: clayAt, coalAt: coalAt, pastFloods: pastFloods, streetFrom: streetFrom, pickStreet: pickStreet, broadbandSummary: broadbandSummary, mobileSummary: mobileSummary,
+    parseHouse: parseHouse, geocodeHouse: geocodeHouse, floorsText: floorsText, completeEpc: completeEpc, pdSignals: pdSignals, crimeClass: crimeClass, amenitiesAt: amenitiesAt, osmArea: osmArea, politeNet: politeNet, amenityLines: amenityLines, transportAt: transportAt, transportLines: transportLines, greenAt: greenAt, greenLines: greenLines, noiseAt: noiseAt, noiseValue: noiseValue, noiseLines: noiseLines, nhoodAt: nhoodAt, nhoodShard: nhoodShard, nhoodLines: nhoodLines, crimeRateOf: crimeRateOf, crimeRateLines: crimeRateLines, residentsWithin: residentsWithin, radonAt: radonAt, clayAt: clayAt, coalAt: coalAt, pastFloods: pastFloods, streetFrom: streetFrom, pickStreet: pickStreet, broadbandSummary: broadbandSummary, mobileSummary: mobileSummary,
     polygonAround: polygonAround, crime: crime, schools: schools, schoolCells: schoolCells, insuranceFactors: insuranceFactors, INSURANCE_AVERAGE: INSURANCE_AVERAGE,
     NATIONS: NATIONS, ELSEWHERE: ELSEWHERE, nationOf: nationOf, floodSources: floodSources, NRW: NRW, SEPA: SEPA, mapUrl: mapUrl, landfillWales: landfillWales, floodSource: floodSource,
     merc: merc, tileBox: tileBox, staticBox: staticBox, unmerc: unmerc, wmsBox: wmsBox, legendUrl: legendUrl
