@@ -618,9 +618,16 @@
   }
 
   async function floodSource(net, src, lat, lng, readPixels) {
-    var box = boxAround(lat, lng, 60), info;
-    if (src.type === 'arcgis') info = await arcgisBand(net, src, lat, lng);
-    else info = parseFloodInfo(parseJson(await net({ url: wmsUrl(src, 'GetFeatureInfo', box, 101, '&query_layers=' + src.layer + '&i=50&j=50&info_format=application/json&feature_count=10') }), src.name + ' flood risk'));
+    var box = boxAround(lat, lng, 60), info, refused = null;
+    try {
+      if (src.type === 'arcgis') info = await arcgisBand(net, src, lat, lng);
+      else info = parseFloodInfo(parseJson(await net({ url: wmsUrl(src, 'GetFeatureInfo', box, 101, '&query_layers=' + src.layer + '&i=50&j=50&info_format=application/json&feature_count=10') }), src.name + ' flood risk'));
+    } catch (e) {
+      // the question was refused (the surface water service limits requests): the map picture still shows the house
+      if (!readPixels || src.type === 'arcgis') throw e;
+      refused = e;
+      info = { band: null, features: 0, props: null };
+    }
     var out = { source: src.name, band: info.band, at: info.features > 0, props: info.props, by: src.by };
     if (readPixels) {
       try {
@@ -630,11 +637,17 @@
           out.image = 'data:image/png;base64,' + img.base64;
           var px = await readPixels(out.image, size);
           if (px) out.map = analyseFloodPixels(px, size, size, 300 / size);
+          if (refused && out.map) {
+            out.band = out.map.atHouse ? 'At risk (band not read: see the official map)' : 'Very low or none';
+            out.at = out.map.atHouse;
+            out.fromPicture = true;
+          }
         }
       } catch (e) {
         out.mapError = String(e.message || e);
       }
     }
+    if (refused && !out.fromPicture) throw refused;
     return out;
   }
 
@@ -1416,14 +1429,26 @@
     return 'nwr["leisure"~"^(park|recreation_ground|nature_reserve|common|village_green|playground|garden)$"](around:2000,' + ll + ');' +
       'nwr["landuse"~"^(recreation_ground|village_green)$"](around:2000,' + ll + ');nwr["boundary"="national_park"](around:2000,' + ll + ');';
   }
-  async function overpass(net, clauses) {
-    var res = await net({ url: OVERPASS + encodeURIComponent('[out:json][timeout:40];(' + clauses + ');out tags bb;'), timeout: 60 });
+  // the main public server, then a public mirror of it when the main one is full
+  var OVERPASS_MIRROR = 'https://overpass.kumi.systems/api/interpreter?data=';
+  var overpassPause = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
+  async function overpass(net, clauses, pause) {
+    var q = encodeURIComponent('[out:json][timeout:40];(' + clauses + ');out tags bb;'), res = null;
+    var tries = [[OVERPASS, 0], [OVERPASS, 3000], [OVERPASS_MIRROR, 0], [OVERPASS, 8000]];
+    for (var t = 0; t < tries.length; t++) {
+      if (tries[t][1]) await (pause || overpassPause)(tries[t][1]);
+      try { res = await net({ url: tries[t][0] + q, timeout: 60 }); } catch (e) { res = null; }
+      // 429, 502, 503 and 504 mean "busy, try again"
+      if (res && !/^(429|502|503|504)$/.test(String(res.status))) break;
+    }
+    if (!res) throw new Error('OpenStreetMap: no answer');
+    if (/^(429|502|503|504)$/.test(String(res.status))) throw new Error('OpenStreetMap is busy just now (error ' + res.status + '): run the check again later');
     return parseJson(res, 'OpenStreetMap').elements || [];
   }
   /** Shops, stations and parks around the house in one request (OpenStreetMap allows few at once per user). */
-  async function osmArea(net, lat, lng) {
+  async function osmArea(net, lat, lng, pause) {
     var ll = lat.toFixed(6) + ',' + lng.toFixed(6);
-    return overpass(net, amenityClauses(ll) + transportClauses(ll) + greenClauses(ll));
+    return overpass(net, amenityClauses(ll) + transportClauses(ll) + greenClauses(ll), pause);
   }
 
   /* ------------------------------------------------------------------ amenities (OpenStreetMap, one query) */
@@ -1888,12 +1913,12 @@
    * input: {house: {number, name, street}, postcode}. opts: {net, readPixels, onStep(id, state, text)}.
    * Every check is tried; one that fails is reported and the others carry on.
    */
-  /** Requests to busy public servers: at most two at a time each, and a refusal for too many requests tried again. */
+  /** Requests to busy public servers: one at a time each, and a refusal for too many requests tried again after a pause. */
   var POLITE = [/^https:\/\/environment\.data\.gov\.uk\//];
   function politeNet(net, pause) {
     var busy = {}, waiting = {};
     function hostOf(u) { for (var i = 0; i < POLITE.length; i++) if (POLITE[i].test(u)) return String(i); return null; }
-    function take(h) { return new Promise(function (r) { busy[h] = busy[h] || 0; if (busy[h] < 2) { busy[h]++; r(); } else (waiting[h] = waiting[h] || []).push(r); }); }
+    function take(h) { return new Promise(function (r) { busy[h] = busy[h] || 0; if (busy[h] < 1) { busy[h]++; r(); } else (waiting[h] = waiting[h] || []).push(r); }); }
     function give(h) { var next = (waiting[h] || []).shift(); if (next) next(); else busy[h]--; }
     return async function (o) {
       var h = hostOf(o.url || '');
@@ -1903,7 +1928,7 @@
         var res;
         try { res = await net(o); } finally { give(h); }
         if (!res || res.status !== 429 || t >= 3) return res;
-        await pause(1500 * (t + 1));
+        await pause(3000 * Math.pow(2, t));   // 3, 6 then 12 seconds
       }
     };
   }
@@ -2126,6 +2151,7 @@
       async function one(key, fn) { try { hz[key] = await fn(net, lat, lng); } catch (e) { hz[key] = null; hz.errors.push(key + ': ' + (e.message || e)); } }
       await one('radon', radonAt); await one('clay', clayAt); await one('coal', coalAt);
       if (hz.coal) diag('Coal mining map: answered by route ' + (['reporting areas service', 'planning constraints service', 'WMS'][hz.coal.route] || '?'));
+      else if (nation !== 'Northern Ireland') hz.coalNote = { text: 'Not checked: the Mining Remediation Authority\'s map service did not answer. Check the house on its free map viewer.', url: 'https://datamine-cauk.hub.arcgis.com/' };
       if (!hz.radon && !hz.clay && !hz.coal) throw new Error(hz.errors.join('; ') || 'no answer');
       if (hz.errors.length) diag('Ground hazards: ' + hz.errors.join('; '));
       note('hazards', 'ok', [hz.radon ? 'radon band ' + hz.radon.band + ' of 6' : '', hz.clay ? 'clay ' + hz.clay.class.toLowerCase() : '', hz.coal ? (hz.coal.reporting ? 'coal mining area' : 'outside the coalfield') : ''].filter(Boolean).join(', '));
@@ -2163,7 +2189,7 @@
 
     // OpenStreetMap: one request for shops, stations and parks; the three results are then worked out side by side
     var osm = null;
-    var osmOnce = function () { return osm || (osm = osmArea(net, lat, lng)); };
+    var osmOnce = function () { return osm || (osm = osmArea(net, lat, lng, pause)); };
     area.push(attempt('amenities', 'Shops, GP and cafés nearby…', async function () {
       var am = await amenitiesAt(net, lat, lng, await osmOnce());
       note('amenities', 'ok', am.walkable + ' of ' + am.items.length + ' everyday amenities within a 10-minute walk');
@@ -2189,7 +2215,8 @@
     area.push(attempt('neighbourhood', 'The neighbourhood: deprivation and Census…', async function () {
       var nb = await nhoodAt(net, nhoodCode(data.location, nation));
       if (!nb) { note('neighbourhood', 'ok', 'No neighbourhood figures for this postcode'); return null; }
-      note('neighbourhood', 'ok', nhoodLines(nb).head);
+      var nl = nhoodLines(nb);
+      note('neighbourhood', 'ok', nl.head || nl.rows.map(function (r) { return r[1]; }).join('; '));
       return nb;
     }).then(function (v) { data.neighbourhood = v; }));
 

@@ -631,7 +631,7 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
 
     var s = data.sales;
     if (s) {
-      d.sub('This house');
+      d.sub('Sales of this house', 'HM Land Registry');
       if (s.house.length) d.table([{ title: 'Date', w: 0.2 }, { title: 'Details', w: 0.58 }, { title: 'Price', w: 0.22, align: 'right' }],
         s.house.map(function (x) { return [day(x.date), [x.type, x.tenure, x.newBuild ? 'new build' : '', x.standard ? '' : 'not a standard sale'].filter(Boolean).join(', '), { text: money(x.price), bold: true }]; }));
       else d.para('No sale matched. The house may not have sold since 1995, or its address is recorded differently.', { color: GREY, size: 9 });
@@ -711,6 +711,7 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
     if (hz.radon) rows.push([{ text: 'Radon (1 km square)', color: GREY }, { text: 'Band ' + hz.radon.band + ' of 6', bold: true, color: hz.radon.band >= 4 ? BAD : hz.radon.band >= 2 ? WARN : GOOD }, hz.radon.homes + ' of homes above the action level. ' + hz.radon.meaning + '.']);
     if (hz.clay) rows.push([{ text: 'Clay subsidence, 2030s', color: GREY }, { text: hz.clay.class, bold: true, color: hz.clay.class === 'Probable' ? BAD : hz.clay.class === 'Possible' ? WARN : GOOD }, hz.clay.meaning + '.']);
     if (hz.coal) rows.push([{ text: 'Coal mining', color: GREY }, { text: hz.coal.highRisk ? 'High risk area' : hz.coal.reporting ? 'Coal mining area' : 'Outside the coalfield', bold: true, color: hz.coal.highRisk ? BAD : hz.coal.reporting ? WARN : GOOD }, hz.coal.meaning + '.']);
+    else if (hz.coalNote) rows.push([{ text: 'Coal mining', color: GREY }, { text: 'Not checked', color: GREY }, { text: hz.coalNote.text, color: BLUE, link: hz.coalNote.url }]);
     return rows;
   }
   function pastFloodData(d, hz) {
@@ -788,6 +789,18 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
     d.table([{ title: 'Amenity', w: 0.24 }, { title: 'Nearest', w: 0.38 }, { title: 'Distance', w: 0.24 }, { title: 'In 10 min', w: 0.14, align: 'right' }],
       aml.rows.map(function (r) { return [{ text: r[0], color: GREY }, r[1], r[2], { text: r[3], bold: true }]; }));
     d.para(aml.note, { size: 8, color: GREY });
+  }
+
+  /** The AI's price history without the sales the HM Land Registry table already shows (same month and price, or any "sold"). */
+  function otherPriceEvents(history, sales) {
+    var digits = function (x) { return String(x || '').replace(/[^0-9]/g, ''); };
+    var sold = ((sales && sales.house) || []).map(function (x) { return { price: String(x.price), month: String(x.date || '').slice(0, 7) }; });
+    return (history || []).filter(function (h) {
+      if (!sold.length) return true;
+      if (/\bsold\b|completion|completed/i.test(h.event || '')) return false;
+      var p = digits(h.price);
+      return !sold.some(function (x) { return p && p === x.price; });
+    });
   }
 
   /** A failed check's reason in plain words: no server replies, codes or web addresses in the report. */
@@ -873,9 +886,11 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
     var TOPICS = [
       { id: 'price', title: 'Price and sales', ai: ['Listing and sale history', 'Market evidence'], tile: tileOf('Last sold'),
         data: function () { if (pics.photo && pics.photo.length) d.picture(pics.photo[0], W - 2 * M, 220);
-          if (r && r.price_history.length) { d.sub('Price history'); d.table([{ title: 'Date', w: 0.2 }, { title: 'Event', w: 0.34 }, { title: 'Price', w: 0.2, align: 'right' }, { title: 'Source', w: 0.26 }], r.price_history.map(function (h) { return [h.date, h.event, { text: h.price || '', bold: true }, { text: h.source || '', color: GREY }]; })); }
-          var pr = data ? priceRows(data, meta.advert, meta.input, true) : [];
-          if (pr.length) { d.sub('Price and advert'); d.table([{ title: 'Item', w: 0.27 }, { title: 'Details', w: 0.73 }], pr); }
+          // each sale once: the HM Land Registry table below has them; the AI's history adds only other events (listed, reduced)
+          var hist = r ? otherPriceEvents(r.price_history, data && data.sales) : [];
+          if (hist.length) { d.sub('Advert history'); d.table([{ title: 'Date', w: 0.2 }, { title: 'Event', w: 0.34 }, { title: 'Price', w: 0.2, align: 'right' }, { title: 'Source', w: 0.26 }], hist.map(function (h) { return [h.date, h.event, { text: h.price || '', bold: true }, { text: h.source || '', color: GREY }]; })); }
+          var pr = data ? priceRows(data, meta.advert, meta.input, true).filter(function (row) { return !(data.sales && data.sales.house && data.sales.house.length && row[0] && row[0].text === 'Last sold'); }) : [];
+          if (pr.length) { d.sub('Advert'); d.table([{ title: 'Item', w: 0.27 }, { title: 'Details', w: 0.73 }], pr); }
           if (data) salesData(d, data); } },
       { id: 'layout', title: 'Layout and floor plan', ai: ['Layout and floor plan'],
         tile: epcL && (epcL.floorArea || epcL.rooms) ? { value: [epcL.floorArea && epcL.floorArea + ' m²', epcL.rooms && epcL.rooms + ' rooms'].filter(Boolean).join(', '), sub: 'Floor area from the energy certificate', color: BLUE } : null,
@@ -987,7 +1002,7 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
     return p.base64();
   }
 
-  var api = { Pdf: Pdf, housePdf: housePdf, newFindings: newFindings, cleanReason: cleanReason, widthOf: widthOf, jpegSize: jpegSize };
+  var api = { Pdf: Pdf, housePdf: housePdf, newFindings: newFindings, cleanReason: cleanReason, otherPriceEvents: otherPriceEvents, widthOf: widthOf, jpegSize: jpegSize };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else window.HousePdf = api;
 })();

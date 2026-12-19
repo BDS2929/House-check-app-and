@@ -339,7 +339,7 @@ test('the PDF adds what the app found, and works for a data-only check', () => {
   const pdf = (r) => Buffer.from(P.housePdf(r, { address: '4 Orchard Way', date: '14 Dec 2026' }, data), 'base64').toString('binary');
   const only = pdf(null);
   assert.ok(only.startsWith('%PDF-1.4') && only.includes('(No AI report yet)'));
-  for (const t of ['(Summary)', '(PRICE AND SALES)', '(See section', '/Dest [', '(THIS HOUSE)', '(22/01903/F)', 'Littlebrook Bridge', 'Not checked in this report: Historic landfill \\(error 500\\)', '/URI (https://planning.example-council.gov.uk/Planning/Display/22/01903/F)']) assert.ok(only.includes(t), t);
+  for (const t of ['(Summary)', '(PRICE AND SALES)', '(See section', '/Dest [', '(SALES OF THIS HOUSE)', '(22/01903/F)', 'Littlebrook Bridge', 'Not checked in this report: Historic landfill \\(error 500\\)', '/URI (https://planning.example-council.gov.uk/Planning/Display/22/01903/F)']) assert.ok(only.includes(t), t);
   const full = pdf(AI.tidyReport({ verdict: 'Looks good', headline: 'h', pros: [{ title: 'Big garden', detail: 'd' }] }));
   assert.ok(full.includes('(Big garden)') && full.includes('(1. Price and sales)') && !full.includes('What the app found'));
   assert.equal((full.match(/\(\d+\. [A-Z][^)]*\) Tj/g) || []).length, 12, 'each topic once');
@@ -1165,4 +1165,41 @@ test('transport: a station 2.4 km away with no bus stop nearby is Limited, not G
   assert.strictEqual(C.transportLines(far).rating, 'Limited');
   assert.strictEqual(C.transportLines(Object.assign({}, far, { bus: { name: 'Green', distanceM: 600, walkMin: 9 } })).rating, 'Good');
   assert.strictEqual(C.transportLines(Object.assign({}, far, { rail: { name: 'X', distanceM: 9000, walkMin: 140 } })).rating, 'Poor');
+});
+
+test('OpenStreetMap busy: tried again, then the public mirror', async () => {
+  const C = require('../app/src/main/assets/checks.js');
+  const hosts = [];
+  const net = async (o) => {
+    hosts.push(o.url.split('/')[2]);
+    if (/overpass-api\.de/.test(o.url)) return { status: 502, body: '# 502 Gateway Timeout This Overpass API server is currently at capacity.' };
+    return { status: 200, body: JSON.stringify({ elements: [{ type: 'node', lat: 51.8355, lon: -1.2963, tags: { shop: 'supermarket', name: 'Co-op' } }] }) };
+  };
+  const els = await C.osmArea(net, 51.835, -1.2963, async () => {});
+  assert.deepStrictEqual(hosts, ['overpass-api.de', 'overpass-api.de', 'overpass.kumi.systems']);
+  assert.strictEqual(els.length, 1);
+  const allBusy = async () => ({ status: 504, body: 'busy' });
+  await assert.rejects(C.osmArea(allBusy, 51.835, -1.2963, async () => {}), /busy just now \(error 504\)/);
+});
+
+test('flood: a refused surface water question is answered from the map picture', async () => {
+  const C = require('../app/src/main/assets/checks.js');
+  const size = 121, px = new Uint8ClampedArray(size * size * 4);   // an empty (transparent) picture: no risk at the house
+  const net = async (o) => /GetFeatureInfo/.test(o.url) ? { status: 429, body: 'You are making too many requests.' } : { status: 200, base64: 'iVBORw0KGgo=' };
+  const f = await C.floodSource(net, { base: 'https://environment.data.gov.uk/spatialdata/nafra2-risk-of-flooding-from-surface-water/wms', layer: 'rofsw', name: 'Surface water', by: 'Environment Agency' }, 51.8, -1.27, async () => px);
+  assert.strictEqual(f.band, 'Very low or none');
+  assert.strictEqual(f.fromPicture, true);
+});
+
+
+test('price and sales: each sale once (no repeat of the Land Registry sales in the AI history or as Last sold)', () => {
+  const P = require('../app/src/main/assets/pdf.js');
+  const sales = { house: [{ date: '2024-10-11', price: 118750 }, { date: '2020-09-18', price: 115000 }] };
+  const hist = [
+    { date: '11 October 2024', event: 'Sold', price: '£118,750', source: 'public sale records' },
+    { date: '18 September 2020', event: 'Completion', price: '£115,000', source: 'public sale records' },
+    { date: 'March 2024', event: 'Listed for sale', price: '£125,000', source: 'the advert' }];
+  const left = P.otherPriceEvents(hist, sales);
+  assert.deepStrictEqual(left.map((h) => h.event), ['Listed for sale']);
+  assert.strictEqual(P.otherPriceEvents(hist, null).length, 3, 'without sale records the AI history is shown whole');
 });

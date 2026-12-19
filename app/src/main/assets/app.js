@@ -1082,6 +1082,7 @@
     if (hz.radon) h += row('Radon (1 km square)', 'Band ' + hz.radon.band + ' of 6', hz.radon.band >= 4 ? 'hz-bad' : hz.radon.band >= 2 ? 'hz-warn' : 'hz-good', hz.radon.homes + ' of homes above the action level. ' + hz.radon.meaning);
     if (hz.clay) h += row('Clay subsidence, 2030s', hz.clay.class, hz.clay.class === 'Probable' ? 'hz-bad' : hz.clay.class === 'Possible' ? 'hz-warn' : 'hz-good', hz.clay.meaning);
     if (hz.coal) h += row('Coal mining', hz.coal.highRisk ? 'High risk area' : hz.coal.reporting ? 'Coal mining area' : 'Outside the coalfield', hz.coal.highRisk ? 'hz-bad' : hz.coal.reporting ? 'hz-warn' : 'hz-good', hz.coal.meaning);
+    else if (hz.coalNote) h += '<tr><td>Coal mining</td><td><b>Not checked</b><div class="src"><a href="' + esc(hz.coalNote.url) + '" data-browse>' + esc(hz.coalNote.text) + '</a></div></td></tr>';
     return h + '</table><p class="src">Public data: Environment Agency, British Geological Survey, UK Health Security Agency, Coal Authority.</p>';
   }
 
