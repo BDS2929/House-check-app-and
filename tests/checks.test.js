@@ -352,10 +352,12 @@ test('the PDF shows the house photo, floor plan and EPC pictures', () => {
   assert.equal(P.jpegSize('not a jpeg'), null);
   const meta = { address: 'x', date: 'd', pictures: { photo: [JPEG_40x20], floorplan: [JPEG_40x20, JPEG_40x20], epc: ['data:image/png;base64,AAAA'] } };
   const withReport = Buffer.from(P.housePdf(AI.tidyReport({ verdict: 'Looks good', sections: [{ title: 'Layout and floor plan', rating: 'Good', summary: 's' }] }), meta), 'base64').toString('binary');
-  assert.equal((withReport.match(/\/Subtype \/Image/g) || []).length, 3, 'photo and two floor plans; the PNG is skipped');
-  assert.ok(withReport.includes('(Floor plan, from your screenshot \\(1 of 2\\))'));
+  assert.equal((withReport.match(/\/Subtype \/Image/g) || []).length, 2, 'photo and one floor plan only; the PNG is skipped');
+  assert.ok(withReport.includes('(Floor plan, from your screenshot)'));
   const dataOnly = Buffer.from(P.housePdf(null, meta, null), 'base64').toString('binary');
-  assert.equal((dataOnly.match(/\/Subtype \/Image/g) || []).length, 3);
+  assert.equal((dataOnly.match(/\/Subtype \/Image/g) || []).length, 2);
+  meta.pictures.planFromAdvert = true;
+  assert.ok(Buffer.from(P.housePdf(null, meta, null), 'base64').toString('binary').includes('(Floor plan, from the advert)'));
 });
 
 test('addresses read well, and only real developments count as larger schemes', () => {
