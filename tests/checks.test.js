@@ -517,45 +517,6 @@ test('flood layers line up with Google maps (Web Mercator)', () => {
 });
 
 
-test('the advert search keeps only web addresses the search returned', () => {
-  const j = AI.jsonIn('Here you go:\n```json\n{"listings":[{"site":"Rightmove","url":"https://www.rightmove.co.uk/properties/999999","price":"£650,000","priceText":"Guide price £650,000","status":"For sale","agent":"Savills, Banbury"},{"site":"Zoopla","url":"https://www.zoopla.co.uk/for-sale/details/123/","price":650000,"status":"For sale"},{"site":"Agent","url":"https://made-up.example/house","price":0}],"notes":"x"}\n```');
-  const out = AI.tidyAdverts(j, [
-    { url: 'https://www.rightmove.co.uk/properties/150912345#/', title: 'rightmove.co.uk' },
-    { url: 'https://www.zoopla.co.uk/for-sale/details/123', title: 'zoopla.co.uk' },
-    { url: 'https://www.rightmove.co.uk/house-prices/details/abc', title: 'rightmove.co.uk' },
-    { url: 'https://news.example.com/story', title: 'news' }
-  ]);
-  // Rightmove: the AI's number was wrong, so the advert the search found on Rightmove is used
-  assert.equal(out.listings[0].url, 'https://www.rightmove.co.uk/properties/150912345#/');
-  assert.equal(out.listings[0].price, 650000);
-  assert.equal(out.listings[1].url, 'https://www.zoopla.co.uk/for-sale/details/123');
-  // the made-up agent page had no matching search result and no price, so it is dropped
-  assert.equal(out.listings.length, 2);
-  assert.deepEqual(out.pages.map((p) => p.site), ['Rightmove']);
-});
-
-test('the advert search uses Gemini with Google Search and follows its links without opening them', async () => {
-  const answer = { candidates: [{ content: { parts: [{ text: '{"listings":[{"site":"Rightmove","url":"https://www.rightmove.co.uk/properties/150912345","price":650000,"status":"Under offer","agent":"Savills"}],"notes":""}' }] },
-    groundingMetadata: { searchEntryPoint: { renderedContent: '<div>chips</div>' }, groundingChunks: [{ web: { uri: 'https://vertexaisearch.cloud.google.com/grounding-api-redirect/AAA', title: 'rightmove.co.uk' } }] } }] };
-  const net = stubNet([
-    [/gemini-3\.5-flash:generateContent/, (spec) => {
-      const b = JSON.parse(spec.body);
-      assert.deepEqual(b.tools, [{ google_search: {} }]);
-      assert.match(b.contents[0].parts[0].text, /The Willows, 4 Orchard Way/);
-      return ok(answer);
-    }],
-    [/grounding-api-redirect/, (spec) => { assert.equal(spec.follow, false); return { status: 302, body: '', location: 'https://www.rightmove.co.uk/properties/150912345' }; }]
-  ]);
-  const a = await AI.findAdvert(net, { geminiKey: 'k' }, { address: 'The Willows, 4 Orchard Way, Middleton, AB1 3FE' });
-  assert.equal(a.listings[0].url, 'https://www.rightmove.co.uk/properties/150912345');
-  assert.equal(a.listings[0].status, 'Under offer');
-  assert.equal(a.searchHtml, '<div>chips</div>');
-  assert.equal(a.by, 'Gemini 3.5 Flash with Google Search', 'the default model when none is chosen');
-  // no page on Rightmove itself was requested
-  assert.ok(!net.calls.some((c) => /rightmove/.test(c.url)));
-});
-
-
 test('only the house number and postcode: the street is found from the records', () => {
   assert.deepEqual(C.parseHouse(' 23 '), { number: '23', name: '', street: '' });
   assert.deepEqual(C.parseHouse('The Willows'), { number: '', name: 'The Willows', street: '' });
@@ -685,7 +646,8 @@ test('the full check: street found, planning by coordinates, 5 years for the pos
   const text = AI.compactData(data, { house: data.house, postcode: 'AB1 3FE' });
   assert.match(text, /CRIME \(public street-level data/);
   assert.match(text, /BROADBAND \(predicted\): at the house up to 1000 Mbit\/s/);
-  assert.match(text, /COUNCIL TAX: Band F: £3,250 a year\. Band from a web search \(confirm it on the official band search\); Mid District charge for 2026\/27/);
+  assert.match(text, /COUNCIL TAX: Band not found yet/);
+  assert.doesNotMatch(text, /web search|found online/i);
   assert.match(text, /Every band, Mid District 2026\/27: A £1,500 · B £1,750/);
   assert.equal(data.steps.counciltax.state, 'ok');
   assert.doesNotMatch(text, /PlanIt|Land Registry|police\.uk|Ofcom|planning\.data|Environment Agency|Gemini/, 'no service names in the AI data');
@@ -702,7 +664,7 @@ test('the full check: street found, planning by coordinates, 5 years for the pos
   assert.match(pdf, /\(8\. Crime\)/);
   assert.match(pdf, /\(11\. Broadband and mobile\)/);
   assert.match(pdf, /\(12\. Running costs\)/);
-  assert.match(pdf, /Band F: \\243?3,250 a year|Band F: .3,250 a year/);
+  assert.match(pdf, /Band not found yet/);
   const named = pdf.match(/.{0,60}(PlanIt|police\.uk|Ofcom Connected|planning\.data|report by Gemini).{0,60}/);
   assert.equal(named && named[0], null, 'no service names in the PDF body');
   assert.doesNotMatch(pdf, /Indicative value/);
@@ -754,7 +716,7 @@ test('the four nations: each uses its own sources, and says where to check when 
   n.advert = { listings: [], pages: [], sales: [{ date: '2019-06', price: 245000, source: 'https://www.propertypal.com/x' }], by: 'x' };
   const pdf = Buffer.from(P.housePdf(null, { address: '1 X Street, Belfast', date: '17 Dec 2026', pictures: {} }, n), 'base64').toString('latin1');
   assert.match(pdf, /NOT AVAILABLE AS OPEN DATA IN NORTHERN IRELAND/i);
-  assert.match(pdf, /PAST SALE PRICES/i);
+  assert.doesNotMatch(pdf, /PAST SALE PRICES|found online/i);
   assert.match(pdf, /Not open data/);
 });
 
@@ -767,12 +729,6 @@ test('schools in each nation link to their own inspectorate', async () => {
   assert.equal(sc.secondary[0].inspector, 'Education Scotland');
   assert.match(sc.secondary[0].inspectUrl, /education\.gov\.scot/);
   assert.equal(sc.inspector, 'Education Scotland');
-});
-
-test('the web search can give past sale prices, only from pages it found', () => {
-  const out = AI.tidyAdverts({ listings: [], sales: [{ date: '2019-06', price: '£245,000', source: 'https://www.propertypal.com/x' }, { date: '2015', price: 180000, source: 'https://made-up.example/y' }] },
-    [{ url: 'https://www.propertypal.com/x', title: 'propertypal' }]);
-  assert.deepEqual(out.sales, [{ date: '2019-06', price: 245000, source: 'https://www.propertypal.com/x' }]);
 });
 
 test('PlanIt answers are fetched in small pages, and a page that is too big is asked for again in halves', async () => {
@@ -789,18 +745,7 @@ test('PlanIt answers are fetched in small pages, and a page that is too big is a
   assert.ok(net.calls.every((c) => /pg_sz=(100|50)&/.test(c.url) || /pg_sz=(100|50)$/.test(c.url) || /pg_sz=\d+/.test(c.url)));
 });
 
-test('a refused web search says why, model by model', async () => {
-  const net = stubNet([
-    [/gemini-2\.5-flash:generateContent/, { status: 404, body: '{"error":{"code":404,"message":"This model models/gemini-2.5-flash is no longer available to new users."}}' }],
-    [/gemini-2\.5-flash-lite:generateContent/, { status: 404, body: '{"error":{"code":404,"message":"no longer available"}}' }],
-    [/gemini-3\.5-flash:generateContent/, { status: 429, body: '{"error":{"code":429,"message":"Quota exceeded for metric: generate_content_free_tier_requests, limit: 0, model: gemini-3.8-flash"}}' }]
-  ]);
-  await assert.rejects(AI.findAdvert(net, { geminiKey: 'k', geminiModel: 'gemini-3.5-flash' }, { address: 'x' }),
-    /Add a free web search key in Settings[\s\S]*Gemini 3\.5 Flash: Google Search not included in the free tier/);
-});
-
-
-test('council tax: the band from the buyer, the advert or the search, and the council\'s charge for it', async () => {
+test('council tax: the band from the buyer or the advert they opened (never a web search), and the council\'s charge for it', async () => {
   const net = stubNet([[/counciltax\.json/, ok(COUNCIL_TAX)]]);
   const t = await C.councilTaxTable(net, 'England', 'E07000999', 'Mid District');
   assert.equal(t.bands.D, 2250); assert.equal(t.bands.A, 1500); assert.equal(t.bands.H, 4500); assert.equal(t.year, '2026/27');
@@ -812,7 +757,7 @@ test('council tax: the band from the buyer, the advert or the search, and the co
   assert.equal(scot.bands.E, 1892, 'Scotland uses its own ratios');
   const data = { nation: 'England', councilTax: t, location: { district: 'Mid District' }, advert: { councilTax: { band: 'C', annual: 1999 } } };
   let v = C.councilTaxView(data, {});
-  assert.equal(v.band, 'C'); assert.equal(v.from, 'a web search'); assert.equal(v.annual, 2000); assert.equal(v.annualFrom, 'council');
+  assert.equal(v.band, '', 'a band from an old web search is not used');
   v = C.councilTaxView(data, { advert: { text: 'Tenure: Freehold\nCouncil Tax Band: E\nEPC: C' } });
   assert.equal(v.band, 'E'); assert.equal(v.from, 'the advert'); assert.equal(v.annual, 2750);
   v = C.councilTaxView(data, { councilBand: 'g', advert: { text: 'Council tax - band E' } });
@@ -901,57 +846,6 @@ test('EPC lookup: the certificate answer is one document under "data", with its 
   assert.ok(!net.calls.some((c) => /recommendations/.test(c.url)), 'no call to an endpoint that does not exist');
 });
 
-
-test('advert search with the free web search key: portals, agents and council tax, read by the AI, addresses checked', async () => {
-  const bodies = [];
-  const net = stubNet([
-    [/api\.tavily\.com\/search/, (spec) => {
-      assert.equal(spec.headers.Authorization, 'Bearer tvly-testkey0123456789');
-      const b = JSON.parse(spec.body); bodies.push(b);
-      if (b.include_domains) return ok({ results: [
-        { url: 'https://www.rightmove.co.uk/properties/123456789', title: '4 bedroom detached house for sale in Orchard Way, Middleton, AB1', content: 'Guide price £650,000. Council Tax Band: F' },
-        { url: 'https://www.zoopla.co.uk/for-sale/details/70000001/', title: '3 bed semi-detached house for sale, Mill Road, AB1', content: '£300,000' }] });
-      if (/council tax/.test(b.query)) return ok({ results: [{ url: 'https://counciltax.example/abc', title: 'Council tax', content: 'Band F' }] });
-      return ok({ results: [{ url: 'https://www.smithandco.example/property/4-orchard-way', title: 'The Willows, 4 Orchard Way - Smith & Co', content: 'Guide price £650,000' }] });
-    }],
-    [/generativelanguage.*gemini-3\.5-flash:generateContent/, (spec) => {
-      const b = JSON.parse(spec.body);
-      assert.equal(b.tools, undefined, 'no paid Google Search tool');
-      assert.match(b.contents[0].parts[0].text, /SEARCH RESULTS:\n\[1\] https:\/\/www\.rightmove\.co\.uk\/properties\/123456789/);
-      return ok({ candidates: [{ content: { parts: [{ text: JSON.stringify({ listings: [
-        { site: 'Rightmove', url: 'https://www.rightmove.co.uk/properties/123456789', price: 650000, status: 'For sale', summary: 'Street, postcode and type match' },
-        { site: 'Smith & Co', url: 'https://www.smithandco.example/property/4-orchard-way', price: 650000 },
-        { site: 'Zoopla', url: 'https://www.zoopla.co.uk/for-sale/details/99999999/', price: 1 }],
-        councilTax: { band: 'F', year: '2026/27' } }) }] } }] });
-    }]
-  ]);
-  const out = await AI.findAdvert(net, { searchKey: 'tvly-testkey0123456789', geminiKey: 'AQ.test', geminiModel: 'gemini-3.5-flash' },
-    { address: 'The Willows, 4 Orchard Way, Middleton, AB1 3FE', street: 'Orchard Way', postcode: 'AB1 3FE', nation: 'England' });
-  assert.equal(bodies.length, 3, 'three searches in England');
-  assert.deepEqual(bodies[0].include_domains, ['rightmove.co.uk', 'zoopla.co.uk', 'onthemarket.com', 'primelocation.com']);
-  assert.ok(bodies[1].exclude_domains.includes('rightmove.co.uk'));
-  assert.deepEqual(out.listings.map((l) => l.url), ['https://www.rightmove.co.uk/properties/123456789', 'https://www.smithandco.example/property/4-orchard-way', 'https://www.zoopla.co.uk/for-sale/details/70000001/'].slice(0, 2).concat(out.listings[2] ? [out.listings[2].url] : []));
-  assert.ok(!out.listings.some((l) => l.url === 'https://www.zoopla.co.uk/for-sale/details/99999999/'), 'a made-up address is never used');
-  assert.equal(out.councilTax.band, 'F');
-  assert.equal(out.by, 'Web search');
-
-  // Scotland adds a search for past prices
-  const n2 = []; const net2 = stubNet([[/tavily/, (spec) => { n2.push(JSON.parse(spec.body)); return ok({ results: [] }); }]]);
-  await AI.findAdvertTavily(net2, { searchKey: 'tvly-testkey0123456789' }, { address: '2 Glen Road, Glen, AB1 2CD', nation: 'Scotland' });
-  assert.equal(n2.length, 4); assert.match(n2[3].query, /sold price$/);
-});
-
-test('advert search: without an AI the street decides; a used-up or wrong key says so; Gemini search refusal points to the free key', async () => {
-  const g = AI.guessAdverts({ street: 'Orchard Way', postcode: 'AB1 3FE' }, [
-    { url: 'https://www.rightmove.co.uk/properties/1', title: 'Detached house, Orchard Way, AB1', content: '£650,000 Council Tax Band: F' },
-    { url: 'https://www.rightmove.co.uk/properties/2', title: 'Flat, High Street, AB1', content: '£200,000' }]);
-  assert.equal(g.listings.length, 1); assert.match(g.listings[0].summary, /Possible match/); assert.equal(g.councilTax.band, 'F');
-  await assert.rejects(AI.findAdvert(stubNet([[/tavily/, { status: 432, body: '{"detail":{"error":"limit"}}' }]]), { searchKey: 'tvly-testkey0123456789' }, { address: 'x' }), /free web searches are used up/);
-  await assert.rejects(AI.findAdvert(stubNet([[/tavily/, { status: 401, body: '{}' }]]), { searchKey: 'tvly-testkey0123456789' }, { address: 'x' }), /key was not accepted/);
-  const refused = stubNet([[/generativelanguage/, { status: 404, body: '{"error":{"message":"models/x is not found"}}' }]]);
-  await assert.rejects(AI.findAdvert(refused, { geminiKey: 'AQ.test', geminiModel: 'gemini-3.5-flash' }, { address: 'x' }), /Add a free web search key in Settings/);
-  assert.ok(AI.isSearchKey('tvly-dev-abcdefghijk1234')); assert.ok(!AI.isSearchKey('AQ.abc'));
-});
 
 test('permitted development: conditions in the house\'s, the estate\'s and neighbours\' records', () => {
   const data = {

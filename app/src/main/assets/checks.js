@@ -1639,23 +1639,22 @@
   }
 
   /**
-   * The council tax for this house: the band (typed by the buyer, else from the advert, else from
-   * the web search) and the council's charge for it this year.
+   * The council tax for this house: the band (typed by the buyer, else from the advert they opened)
+   * and the council's charge for it this year.
    */
   function councilTaxView(data, input) {
     input = input || {};
-    var nation = data.nation || 'England', t = data.councilTax || null, ad = data.advert && data.advert.councilTax;
+    var nation = data.nation || 'England', t = data.councilTax || null;
     var valid = t && t.bands ? Object.keys(t.bands) : (nation === 'Wales' ? 'ABCDEFGHI' : 'ABCDEFGH').split('');
     var band = '', from = '';
-    [[String(input.councilBand || '').toUpperCase(), 'you'], [bandFromText(input.advert && input.advert.text), 'the advert'], [ad && ad.band, 'a web search']].some(function (c) {
+    [[String(input.councilBand || '').toUpperCase(), 'you'], [bandFromText(input.advert && input.advert.text), 'the advert']].some(function (c) {
       if (c[0] && valid.indexOf(c[0]) >= 0) { band = c[0]; from = c[1]; return true; }
       return false;
     });
     var annual = band && t && t.bands[band] ? t.bands[band] : null, annualFrom = annual ? 'council' : '';
-    if (!annual && band && ad && ad.band === band && ad.annual) { annual = ad.annual; annualFrom = 'web search'; }
     return { nation: nation, band: band, from: from, annual: annual, annualFrom: annualFrom, council: (t && t.council) || (data.location && data.location.district) || '',
       year: (t && t.year) || '', bands: (t && t.bands) || null, parishAverage: !!(t && t.parishAverage),
-      rates: nation === 'Northern Ireland' ? (ad && ad.band === 'Rates' ? ad : {}) : null,
+      rates: nation === 'Northern Ireland' ? {} : null,
       lookup: BAND_LOOKUP[nation] || BAND_LOOKUP.England, chimnie: CHIMNIE };
   }
 
@@ -1675,14 +1674,13 @@
     if (v.nation === 'Northern Ireland') {
       var r = v.rates || {};
       return { label: 'Rates', value: r.annual ? 'About ' + money(r.annual) + ' a year' + (r.year ? ' (' + r.year + ')' : '') : 'Domestic rates (no council tax)',
-        detail: r.annual ? 'From a web search: check it on the official valuation search' : 'Northern Ireland has domestic rates: the official valuation search gives the yearly bill for each house',
+        detail: 'Northern Ireland has domestic rates: the official valuation search gives the yearly bill for each house',
         all: '', short: r.annual ? money(r.annual) + ' a year' : 'Rates' };
     }
     var value = v.band ? 'Band ' + v.band + (v.annual ? ': ' + money(v.annual) + ' a year' : '') : 'Band not found yet';
     var detail = [];
     if (v.band) detail.push('Band from ' + v.from + (v.from === 'you' ? '' : ' (confirm it on the official band search)'));
     if (v.annualFrom === 'council') detail.push(v.council + ' charge for ' + v.year + (v.parishAverage ? ', including the average parish charge' : ''));
-    if (v.annualFrom === 'web search') detail.push('yearly amount from a web search');
     if (!v.band) detail.push('Look the band up on the official band search or Chimnie, then add it with "Update this check"');
     var all = v.bands ? Object.keys(v.bands).map(function (b) { return b + ' ' + money(v.bands[b]); }).join(' · ') : '';
     return { label: 'Council tax', value: value, detail: detail.join('; '), all: all ? 'Every band, ' + v.council + ' ' + v.year + ': ' + all : '', short: v.band ? 'Band ' + v.band : '' };
@@ -1949,17 +1947,8 @@
       data.address = { line1: [house.name, [house.number, house.street].filter(Boolean).join(' ')].filter(Boolean).join(', '), town: data.location.town || data.location.parish || data.location.district || '' };
     }
 
-    // Stage 2: the advert search runs on while the house is placed on the map and the area is checked
+    // Stage 2: the house placed on the map (there is no web search for the advert: the buyer gives its link)
     var advertDone = Promise.resolve();
-    if (opts.findAdvert) {
-      advertDone = attempt('advert', 'Looking for the advert…', async function () {
-        var a = await opts.findAdvert(data);
-        var l = (a.listings || [])[0];
-        note('advert', 'ok', (l ? [l.site, l.price ? money(l.price) : l.priceText, l.status].filter(Boolean).join(' · ') + (a.listings.length > 1 ? ' (+' + (a.listings.length - 1) + ' more)' : '') : 'No advert found for this house') +
-          (a.councilTax && a.councilTax.band ? '; council tax band ' + a.councilTax.band : ''));
-        return a;
-      }).then(function (v) { data.advert = v; });
-    }
 
     // the house's exact position from its full address, when a Google Maps key is set; else the postcode's centre
     data.position = { source: 'postcode', lat: lat, lng: lng };

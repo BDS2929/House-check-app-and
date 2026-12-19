@@ -44,12 +44,13 @@
 
   var SYSTEM = [
     'You are a careful UK property analyst writing a pre-offer desk assessment of one house for a home buyer anywhere in the UK.',
+    'PRICES: the asking price comes only from the advert the buyer opened (ADVERT OPENED BY THE BUYER); past prices only from HM Land Registry. If there is no advert, say the asking price is not known. Never state, estimate or recall any other price for this house.',
     'The data says which nation the house is in. Use that nation\'s rules and words: England (stamp duty, Ofsted, council tax bands A to H); Wales (Land Transaction Tax, Estyn, council tax bands A to I); Scotland (offers over and closing dates, the seller\'s Home Report with its survey and EPC, missives, LBTT, Education Scotland, council tax bands A to H); Northern Ireland (domestic rates on the capital value instead of council tax, ETI, LPS). Where the data says a check is not available in that nation, say where to check instead; never apply another nation\'s data or rules.',
     'The buyer is intelligent but not a surveyor or lawyer. Write in British English, plain words, short sentences. No jargon without a few words of explanation.',
     '',
     'WHAT YOU RECEIVE',
     '- Public data the app collected from official records: recorded sale prices, the energy certificate (rating, the rated parts of the house, insulation, running costs, recommended improvements), council planning applications, designations, flood risk maps (rivers and sea; surface water), flood warning areas, historic landfill sites, street crime, schools with their inspection grades, broadband and mobile coverage, and the council\'s council tax for each band.',
-    '- An online search for the advert and the council tax band, and anything taken from the advert itself (photos, floor plan, price, description).',
+    '- If the buyer gave the advert link and opened it: what was taken from that advert (photos, floor plan, price, description). There is no web search.',
     '- Screenshots the buyer added, if any.',
     '- The buyer gave only the house number (or name) and the postcode. Do not assume anything about the buyer, their budget or what they want.',
     '',
@@ -59,7 +60,7 @@
     '',
     'METHOD',
     '1. Identify the house. Confirm the address, type, bedrooms, bathrooms, tenure, council tax band, EPC rating and floor area from the data, the advert and any screenshots. If the advert seems to show a different house from the address, say so first.',
-    '2. Listing and sale history. From the advert, the online search and the public sale records: asking price and qualifier, date first listed, reductions, relistings, agent, every past sale with date and price. Market signals (time on market, reductions, fallen-through sale, change of agent).',
+    '2. Listing and sale history. Only from the advert the buyer opened from their link and the public sale records (HM Land Registry): never from memory, a guess or anything not in the data: asking price and qualifier, date first listed, reductions, relistings, agent, every past sale with date and price. Market signals (time on market, reductions, fallen-through sale, change of agent).',
     '3. Layout and floor plan. Make a room table from the floor plan (room, dimensions, area in m2 you calculate). Check bedroom sizes against the nationally described space standard: single at least 7.5 m2 and 2.15 m wide; double at least 11.5 m2 (main double at least 2.75 m wide, others 2.55 m). Say plainly if the listing overstates bedrooms. Reconcile the floor plan total with the EPC floor area; floor plan totals often include garages and stores. A garage under about 2.6 m inside width is storage, not parking. Comment on practicality, storage, utility, downstairs WC, home office, flow and light, and orientation where the compass or photos show it.',
     '4. Energy and construction. From the EPC breakdown: for each rated part (walls, roof, floor, windows, heating, controls, hot water, lighting) say what it is and whether it is good or bad, and what that means in practice (for example "cavity walls insulated: good"; "solid floor, no insulation: cold floors, hard to improve"). Name the weakest parts first. Then the insulation: walls, loft or roof (with the depth when given), floor and glazing, each insulated or not, and the heating demand each missing insulation adds. Then every improvement the EPC recommends, in its order, with the cost, the yearly saving and the rating it would reach. Give the running costs. EPC entries marked "assumed" were not inspected. Estimate the build period and construction type, and flag anything non-standard for lending and insurance. For LPG or oil, ask whether the tank is owned or leased and for a year of bills. Note what a heat pump or solar panels would involve if relevant.',
     '5. Planning at the house. List every application for this house (from the data and any screenshots): reference, what it was, decision and date. Explain what each means: extensions approved (built or not?), refusals and why, conditions (for example removal of permitted development rights; that does not remove Part 14 rights for solar panels and heat pumps by itself), certificates of lawful use, enforcement, trees. Plot numbers in old permissions often differ from house numbers; say if a record may belong to another house. Say "needs planning permission", not "prohibited".',
@@ -124,22 +125,10 @@
       var l = data.location;
       out.push('LOCATION: ' + [l.parish && 'parish ' + l.parish, l.ward && 'ward ' + l.ward, l.district, l.county, l.region].filter(Boolean).join(', ') + ' (' + l.lat.toFixed(5) + ', ' + l.lng.toFixed(5) + ')');
     }
-    var ad = data.advert;
-    if (ad) {
-      if (ad.listings && ad.listings.length) {
-        out.push('ADVERTS FOUND ONLINE (prices and status come from search results, so confirm them on the advert):');
-        ad.listings.forEach(function (l) {
-          out.push('- ' + [l.site, l.price ? money(l.price) : '', l.priceText, l.status, l.agent && 'agent ' + l.agent, l.listed && 'listed ' + l.listed, l.bedrooms && l.bedrooms + ' bedrooms', l.propertyType, l.summary].filter(Boolean).join(' · ') + (l.url ? ' – ' + l.url : ''));
-        });
-      } else out.push('ADVERT SEARCH: no advert found online for this house.' + (ad.notes ? ' ' + ad.notes : ''));
-    }
     var adv = input.advert;
     if (adv) {
       out.push('ADVERT OPENED BY THE BUYER (' + adv.site + ', ' + adv.url + '): price ' + (adv.price || 'not shown') + '. The house photo, ' + (adv.photos || 0) + ' advert photos and ' + (adv.plans || 0) + ' floor plan(s) from it are attached.');
       if (adv.text) out.push('ADVERT TEXT (from the agent): ' + cut(adv.text, 6000));
-    }
-    if (ad && ad.sales && ad.sales.length) {
-      out.push('PAST SALE PRICES FOUND ONLINE (no official open price data in ' + (data.nation || 'this nation') + '; confirm them): ' + ad.sales.map(function (x) { return x.date + ' ' + money(x.price) + ' (' + x.source + ')'; }).join('; '));
     }
     if (data.location && Checks) {
       var ctv = Checks.councilTaxView(data, input || {}), ctl = Checks.councilTaxLines(ctv);
@@ -344,8 +333,8 @@
     [/\bpolice\.uk\b/gi, 'public crime data'],
     [/\bOfcom(?: Connected Nations)?\b/g, 'the official coverage data'],
     [/\b(?:the )?(?:EA|Environment Agency|Natural Resources Wales|NRW|SEPA) (flood (?:risk )?maps?|data|results)\b/g, 'the public $1'],
-    [/\b(?:Google )?Gemini(?: [\d.]+(?: Flash(?:-Lite)?| Pro)?)?\b/g, 'the online search'],
-    [/\bGoogle Search\b/g, 'an online search']
+    [/\b(?:Google )?Gemini(?: [\d.]+(?: Flash(?:-Lite)?| Pro)?)?\b/g, 'the AI'],
+    [/\bGoogle Search\b/g, 'the advert']
   ];
   function publicWords(t) {
     if (typeof t !== 'string') return t;
@@ -593,292 +582,6 @@
     return Math.min(0.99, before + (0.99 - before) * f);
   }
 
-  /* ------------------------------------------------------------------ finding the advert with a web search */
-
-  var SITES = [
-    { name: 'Rightmove', host: 'rightmove.co.uk', page: /\/properties\/\d+/ },
-    { name: 'Zoopla', host: 'zoopla.co.uk', page: /\/(for-sale|new-homes|to-rent)\/details\/\d+/ },
-    { name: 'OnTheMarket', host: 'onthemarket.com', page: /\/details\/\d+/ },
-    { name: 'PrimeLocation', host: 'primelocation.com', page: /\/details\/\d+/ }
-  ];
-  function hostOf(u) { try { return new URL(u).hostname.replace(/^www\./, '').toLowerCase(); } catch (e) { return ''; } }
-  function siteOf(u) { var h = hostOf(u); return SITES.filter(function (x) { return h === x.host || h.slice(-x.host.length - 1) === '.' + x.host; })[0] || null; }
-  function bareUrl(u) { try { var x = new URL(u); return (x.hostname.replace(/^www\./, '') + x.pathname).replace(/\/$/, '').toLowerCase(); } catch (e) { return ''; } }
-  /** Pages that are about one property (an advert, a sold-price page, an agent's property page). */
-  function propertyPage(u) {
-    var site = siteOf(u);
-    if (site) return site.page.test(new URL(u).pathname) || /\/house-prices\/details\//.test(u) || /\/property-history\//.test(u);
-    return /propert|for-sale|for_sale|details|listing|house|cottage|\/\d{4,}/i.test(u);
-  }
-
-  function advertPrompt(ctx) {
-    return [
-      'Find the estate agent advert for this exact house in the UK' + (ctx.nation ? ' (' + ctx.nation + ')' : '') + ': ' + ctx.address + '.',
-      'Search Rightmove, Zoopla, OnTheMarket and local estate agents\' websites. I want the current advert if the house is on the market (for sale, under offer or sold subject to contract); otherwise the most recent past advert, with what happened to it.',
-      'Only include adverts for this exact house: the house number or name and the street must match. Ignore other houses in the same road or development.',
-      'Reply with JSON only, no other text, in this form:',
-      'Look for the same house on the estate agent\'s own website too, and include it as a separate listing with the agent\'s web address.',
-      ctx.nation === 'Northern Ireland' ? 'Also find the domestic rates for this exact house (capital value and the annual rates bill) from Land & Property Services or the advert; put them in councilTax with band "Rates".' : 'Also find the council tax band of this exact house and the annual council tax for that band this year from the council (including any parish charge if shown).',
-      ctx.nation === 'Scotland' || ctx.nation === 'Northern Ireland' ? 'Also list every past sale price of this exact house that the search results show (sold price pages), with the date and the web address.' : '',
-      '{"listings":[{"site":"Rightmove","url":"the exact address of the advert from the search results","price":650000,"priceText":"Guide price £650,000","status":"For sale","agent":"agent name and branch","listed":"2026-10","bedrooms":4,"propertyType":"Detached house","summary":"one line about the advert"}],"councilTax":{"band":"F","annual":3250,"year":"2026/27","council":"the council","source":"web address where you found it"},"sales":[{"date":"2019-06","price":245000,"source":"web address"}],"notes":"anything useful, e.g. reduced, withdrawn, sold"}',
-      'If nothing is found reply {"listings":[],"councilTax":null,"notes":"what you searched"}. Never make up a web address, a price, a band or an agent.'
-    ].filter(Boolean).join('\n');
-  }
-  function jsonIn(text) {
-    var t = String(text || '').replace(/```(?:json)?/gi, '');
-    var a = t.indexOf('{'), b = t.lastIndexOf('}');
-    if (a < 0 || b <= a) return null;
-    try { return JSON.parse(t.slice(a, b + 1)); } catch (e) { return null; }
-  }
-  function priceOf(v) {
-    var n = typeof v === 'number' ? v : parseInt(String(v || '').replace(/[^\d]/g, ''), 10);
-    return n >= 20000 && n <= 60000000 ? n : null;
-  }
-
-  /**
-   * Keeps only adverts whose address came from the search itself: a web address the AI gives is
-   * used only when the search returned it (or a page on the same site about one property).
-   */
-  function tidyAdverts(j, sources) {
-    var srcs = (sources || []).filter(function (x) { return x && /^https:\/\//.test(x.url); });
-    var used = {};
-    var listings = ((j && j.listings) || []).slice(0, 5).map(function (l) {
-      var want = bareUrl(l.url), site = siteOf(l.url) || SITES.filter(function (x) { return String(l.site || '').toLowerCase().indexOf(x.name.toLowerCase()) >= 0; })[0];
-      var hit = srcs.filter(function (x) { return want && bareUrl(x.url) === want; })[0];
-      if (!hit && site) hit = srcs.filter(function (x) { return siteOf(x.url) === site && site.page.test(new URL(x.url).pathname) && !used[x.url]; })[0];
-      if (!hit && !site && hostOf(l.url)) hit = srcs.filter(function (x) { return hostOf(x.url) === hostOf(l.url) && !used[x.url]; })[0];
-      if (hit) used[hit.url] = 1;
-      return {
-        site: site ? site.name : String(l.site || hostOf(hit && hit.url) || 'Estate agent').slice(0, 40),
-        url: hit ? hit.url : null, price: priceOf(l.price), priceText: String(l.priceText || '').slice(0, 60),
-        status: String(l.status || '').slice(0, 40), agent: String(l.agent || '').slice(0, 80), listed: String(l.listed || '').slice(0, 20),
-        bedrooms: parseInt(l.bedrooms, 10) || null, propertyType: String(l.propertyType || '').slice(0, 40), summary: String(l.summary || '').slice(0, 200)
-      };
-    }).filter(function (l) { return l.url || l.price || l.priceText; });
-    var pages = srcs.filter(function (x) { return !used[x.url] && propertyPage(x.url); }).slice(0, 6)
-      .map(function (x) { return { url: x.url, title: String(x.title || hostOf(x.url)).slice(0, 90), site: (siteOf(x.url) || {}).name || hostOf(x.url) }; });
-    var ct = j && j.councilTax, councilTax = null;
-    if (ct && /^[A-I]$/i.test(String(ct.band || '').trim())) {
-      councilTax = { band: String(ct.band).trim().toUpperCase(), annual: (function (n) { return n >= 200 && n <= 20000 ? Math.round(n) : null; })(typeof ct.annual === 'number' ? ct.annual : parseFloat(String(ct.annual || '').replace(/[^\d.]/g, ''))),
-        year: String(ct.year || '').slice(0, 12), council: String(ct.council || '').slice(0, 60), source: /^https:\/\//.test(ct.source || '') ? String(ct.source).slice(0, 200) : '' };
-    }
-    if (ct && /^rates$/i.test(String(ct.band || '').trim())) councilTax = { band: 'Rates', annual: priceOf(ct.annual) && priceOf(ct.annual) < 20000 ? priceOf(ct.annual) : (parseFloat(String(ct.annual || '').replace(/[^\d.]/g, '')) || null), year: String(ct.year || '').slice(0, 12), council: String(ct.council || '').slice(0, 60), source: '' };
-    // past sale prices found by the search (Scotland and Northern Ireland have no open price data)
-    var sales = ((j && j.sales) || []).map(function (x) {
-      var hit = srcs.filter(function (y) { return bareUrl(y.url) === bareUrl(x.source) || hostOf(y.url) === hostOf(x.source); })[0];
-      return { date: String(x.date || '').slice(0, 10), price: priceOf(x.price), source: hit ? hit.url : '' };
-    }).filter(function (x) { return x.price && /^\d{4}/.test(x.date) && x.source; }).slice(0, 10);
-    return { listings: listings, pages: pages, councilTax: councilTax, sales: sales, notes: String((j && j.notes) || '').slice(0, 400) };
-  }
-
-  /** Gemini with Google Search. Free with the 2.5 models (a daily allowance); the 3.x models need billing for search. */
-  // the Gemini 2.5 models are gone; only the model chosen in Settings is tried (Google Search is rarely in the free tier)
-  var SEARCH_MODELS = [];
-  /** Why Google refused a web search on one model, in a few words. */
-  function searchRefusal(status, body) {
-    var msg = '';
-    try { msg = (JSON.parse(body).error || {}).message || ''; } catch (x) { msg = String(body || ''); }
-    if (status === 404 || /no longer available|not found/i.test(msg)) return 'model not available to this key';
-    if (status === 429 && /limit: ?0|free_tier|FreeTier|grounding|search/i.test(msg)) return 'Google Search not included in the free tier for this model';
-    if (status === 429) return 'refused with 429 (' + (msg ? msg.replace(/\s+/g, ' ').slice(0, 140) : 'no message') + ')';
-    if (status === 400 && /search|grounding|tool/i.test(msg)) return 'Google Search not allowed on this model';
-    return 'error ' + status + (msg ? ': ' + msg.slice(0, 90) : '');
-  }
-  async function findAdvertGemini(net, key, ctx, userModel) {
-    userModel = userModel || DEFAULT_GEMINI;
-    var models = SEARCH_MODELS.concat(SEARCH_MODELS.indexOf(userModel) < 0 ? [userModel] : []), last = '', tried = [];
-    for (var i = 0; i < models.length; i++) {
-      var res = await net({
-        url: 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(models[i]) + ':generateContent',
-        method: 'POST', timeout: 120, headers: { 'x-goog-api-key': key, 'content-type': 'application/json' },
-        body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: advertPrompt(ctx) }] }], tools: [{ google_search: {} }], generationConfig: { temperature: 0 } })
-      });
-      if (res.status !== 200) {
-        last = geminiError(res.status, res.body);
-        if (res.status === 401 || /API key not valid/i.test(String(res.body))) throw new Error(last);
-        tried.push(modelName(models[i]) + ': ' + searchRefusal(res.status, res.body));
-        continue;   // model gone, or no search allowance left on it: try the next
-      }
-      var j = JSON.parse(res.body), c = (j.candidates || [])[0] || {}, gm = c.groundingMetadata || {};
-      var text = ((c.content && c.content.parts) || []).map(function (p) { return p.thought ? '' : p.text || ''; }).join('');
-      // the search's links are Google redirects: read where each one goes, without opening the page
-      var chunks = (gm.groundingChunks || []).map(function (g) { return g.web; }).filter(Boolean).slice(0, 10);
-      var sources = await Promise.all(chunks.map(function (w) {
-        if (!/^https:\/\/vertexaisearch\.cloud\.google\.com\//.test(w.uri)) return Promise.resolve({ url: w.uri, title: w.title });
-        return net({ url: w.uri, follow: false, timeout: 20 }).then(function (r) {
-          return { url: r.location && /^https:\/\//.test(r.location) ? r.location : null, title: w.title };
-        }, function () { return { url: null, title: w.title }; });
-      }));
-      var out = tidyAdverts(jsonIn(text), sources);
-      out.searchHtml = gm.searchEntryPoint && gm.searchEntryPoint.renderedContent ? String(gm.searchEntryPoint.renderedContent).slice(0, 20000) : '';
-      out.by = modelName(models[i]) + ' with Google Search';
-      return out;
-    }
-    var e = new Error('Google\'s web search is not available with this Gemini key (' + tried.join('; ') + '). ' +
-      (tried.some(function (t) { return /free tier/.test(t); }) ? 'With billing turned on for the key\'s Google Cloud project, Gemini 3 includes 5,000 searches a month at no charge. ' : '') +
-      'Use "Search Google for the advert" in the report instead.');
-    e.tried = tried;
-    throw e;
-  }
-
-  async function findAdvertClaude(net, key, ctx, model) {
-    var res = await net({
-      url: 'https://api.anthropic.com/v1/messages', method: 'POST', timeout: 180,
-      headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
-      body: JSON.stringify({
-        model: model || 'claude-haiku-5-5', max_tokens: 2000,
-        tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: 4, user_location: { type: 'approximate', country: 'GB' } }],
-        messages: [{ role: 'user', content: advertPrompt(ctx) }]
-      })
-    });
-    if (res.status !== 200) throw new Error(apiError(res.status, res.body));
-    var j = JSON.parse(res.body), sources = [], text = '';
-    (j.content || []).forEach(function (b) {
-      if (b.type === 'web_search_tool_result' && Array.isArray(b.content)) b.content.forEach(function (r) { if (r.url) sources.push({ url: r.url, title: r.title }); });
-      if (b.type === 'text') text += b.text;
-    });
-    var out = tidyAdverts(jsonIn(text), sources);
-    out.by = modelName(model || 'claude-haiku-5-5') + ' with web search';
-    return out;
-  }
-
-  /* ------------------------------------------------------------------ the web search through Tavily
-   * A free key (1,000 searches a month, no card) from app.tavily.com. Three or four searches per
-   * check; the AI then picks out the adverts for this exact house, using only the addresses found. */
-
-  var PORTAL_HOSTS = ['rightmove.co.uk', 'zoopla.co.uk', 'onthemarket.com', 'primelocation.com'];
-  function isSearchKey(k) { return /^tvly-[0-9A-Za-z_-]{10,}$/.test(String(k || '').trim()); }
-
-  async function tavily(net, key, body) {
-    var res = await net({
-      url: 'https://api.tavily.com/search', method: 'POST', timeout: 60,
-      headers: { Authorization: 'Bearer ' + key, 'content-type': 'application/json' },
-      body: JSON.stringify(Object.assign({ search_depth: 'basic', max_results: 10, country: 'united kingdom', include_answer: false }, body))
-    });
-    var msg = '';
-    try { var e = JSON.parse(res.body); msg = (e.detail && (e.detail.error || e.detail)) || e.error || e.message || ''; } catch (x) { msg = ''; }
-    if (res.status === 401 || res.status === 403) { var a = new Error('The web search key was not accepted. Check it in Settings.'); a.fatal = true; throw a; }
-    if (res.status === 432 || res.status === 433) { var q = new Error('This month\'s free web searches are used up (they start again on the 1st).'); q.fatal = true; throw q; }
-    if (res.status === 429) throw new Error('The web search is busy; try again in a minute.');
-    if (res.status !== 200) throw new Error('The web search answered ' + res.status + (msg ? ': ' + String(msg).slice(0, 120) : ''));
-    var j = JSON.parse(res.body);
-    return (j.results || []).filter(function (r) { return r && /^https:\/\//.test(r.url); })
-      .map(function (r) { return { url: r.url, title: String(r.title || '').slice(0, 200), content: String(r.content || '').replace(/\s+/g, ' ').slice(0, 600) }; });
-  }
-
-  /** The searches for one house: the portals, the agents' own sites, the council tax, and past prices where there is no open price data. */
-  function searchQueries(ctx) {
-    var a = ctx.address, out = [
-      { why: 'portals', query: a + ' for sale', include_domains: PORTAL_HOSTS },
-      { why: 'agents', query: a + ' for sale estate agent', exclude_domains: PORTAL_HOSTS },
-      { why: 'tax', query: a + (ctx.nation === 'Northern Ireland' ? ' domestic rates capital value' : ' council tax band') }
-    ];
-    if (ctx.nation === 'Scotland' || ctx.nation === 'Northern Ireland') out.push({ why: 'sold', query: a + ' sold price' });
-    return out;
-  }
-
-  function judgePrompt(ctx, results) {
-    return [advertPrompt(ctx).replace(/^Find the estate agent advert/, 'Below are web search results. From them, find the estate agent advert').replace(/Search Rightmove, Zoopla, OnTheMarket and local estate agents' websites\. /, ''),
-      'Use only these results: every web address in your answer must be one of them. Portal adverts often hide the house number: then match the street, the postcode, the type and the bedrooms, and say in the summary how sure the match is.',
-      '', 'SEARCH RESULTS:'
-    ].concat(results.map(function (r, i) { return '[' + (i + 1) + '] ' + r.url + '\n' + r.title + '\n' + r.content; })).join('\n');
-  }
-
-  /** The AI (no web access needed) reads the results and answers in JSON. */
-  async function judgeResults(net, opts, prompt) {
-    if (opts.geminiKey) {
-      var model = opts.geminiModel || DEFAULT_GEMINI;
-      var res = await net({
-        url: 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent',
-        method: 'POST', timeout: 120, headers: { 'x-goog-api-key': opts.geminiKey, 'content-type': 'application/json' },
-        body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { temperature: 0, responseMimeType: 'application/json' } })
-      });
-      if (res.status !== 200) throw new Error(geminiError(res.status, res.body));
-      var c = (JSON.parse(res.body).candidates || [])[0] || {};
-      return { json: jsonIn(((c.content && c.content.parts) || []).map(function (p) { return p.thought ? '' : p.text || ''; }).join('')), by: modelName(model) };
-    }
-    if (opts.claudeKey) {
-      var r = await net({
-        url: 'https://api.anthropic.com/v1/messages', method: 'POST', timeout: 120,
-        headers: { 'x-api-key': opts.claudeKey, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
-        body: JSON.stringify({ model: opts.claudeModel || 'claude-haiku-5-5', max_tokens: 2000, messages: [{ role: 'user', content: prompt }] })
-      });
-      if (r.status !== 200) throw new Error(apiError(r.status, r.body));
-      return { json: jsonIn((JSON.parse(r.body).content || []).map(function (b) { return b.type === 'text' ? b.text : ''; }).join('')), by: modelName(opts.claudeModel || 'claude-haiku-5-5') };
-    }
-    return null;
-  }
-
-  /** Without an AI: portal and agent pages that name the street, as possible adverts. */
-  function guessAdverts(ctx, results) {
-    var street = String(ctx.street || '').toLowerCase(), pc = String(ctx.postcode || '').toLowerCase().split(' ')[0];
-    var listings = results.filter(function (r) {
-      var t = (r.title + ' ' + r.content).toLowerCase();
-      return propertyPage(r.url) && street && t.indexOf(street) >= 0 && (!pc || t.indexOf(pc) >= 0 || siteOf(r.url));
-    }).slice(0, 3).map(function (r) {
-      var site = siteOf(r.url), price = /£\s?([\d,]{5,})/.exec(r.title + ' ' + r.content);
-      return { site: site ? site.name : hostOf(r.url), url: r.url, priceText: price ? '£' + price[1] : '', summary: 'Possible match (same street): check it is this house. ' + r.title.slice(0, 120) };
-    });
-    var band = null;
-    results.some(function (r) { var m = /council\s*tax\s*band[:\s-]*([A-I])\b/i.exec(r.content); if (m && street && (r.title + r.content).toLowerCase().indexOf(street) >= 0) { band = m[1].toUpperCase(); return true; } return false; });
-    return { listings: listings, councilTax: band ? { band: band } : null, notes: 'Matched by street name only.' };
-  }
-
-  async function findAdvertTavily(net, opts, ctx) {
-    var qs = searchQueries(ctx), results = [], seen = {}, failed = [];
-    for (var i = 0; i < qs.length; i++) {
-      var body = Object.assign({}, qs[i]); delete body.why;
-      try {
-        (await tavily(net, opts.searchKey, body)).forEach(function (r) { var k = bareUrl(r.url); if (!seen[k]) { seen[k] = 1; results.push(r); } });
-      } catch (e) {
-        if (e.fatal) throw e;
-        failed.push(qs[i].why + ': ' + e.message);
-      }
-    }
-    if (!results.length && failed.length) throw new Error('The web search failed (' + failed.join('; ') + ')');
-    var judged = null, why = '';
-    if (results.length) {
-      try { judged = await judgeResults(net, opts, judgePrompt(ctx, results.slice(0, 30))); } catch (e) { why = e.message; }
-    }
-    var out = tidyAdverts(judged && judged.json ? judged.json : guessAdverts(ctx, results), results);
-    if (!judged || !judged.json) out.notes = (out.notes ? out.notes + ' ' : '') + (why ? '(The AI could not check the results: ' + why + ')' : '');
-    // other pages: only those about the same street (a search also returns other houses nearby)
-    var street = String(ctx.street || '').toLowerCase();
-    out.pages = out.pages.filter(function (pg) {
-      var r = results.filter(function (x) { return x.url === pg.url; })[0];
-      return street && r && (r.title + ' ' + r.content + ' ' + r.url).toLowerCase().replace(/-/g, ' ').indexOf(street) >= 0;
-    });
-    out.by = 'Web search';
-    out.searched = qs.length - failed.length;
-    return out;
-  }
-
-  /**
-   * opts: {searchKey, geminiKey, geminiModel, claudeKey, claudeModel}; ctx: {address, street, postcode, nation}.
-   * The free web search key first; then Gemini's own Google Search (free only where Google still allows it); then Claude.
-   */
-  async function findAdvert(net, opts, ctx) {
-    var out, first = null;
-    if (opts.searchKey) {
-      try { out = await findAdvertTavily(net, opts, ctx); } catch (e) { first = e; }
-    }
-    if (!out) {
-      try {
-        if (opts.geminiKey) out = await findAdvertGemini(net, opts.geminiKey, ctx, opts.geminiModel);
-        else if (opts.claudeKey) out = await findAdvertClaude(net, opts.claudeKey, ctx, opts.claudeModel);
-      } catch (e) {
-        if (first) throw first;
-        if (opts.geminiKey && e.tried) throw new Error('Google\'s search is not free with this Gemini key. Add a free web search key in Settings (1,000 searches a month, no card) and the check will find the advert. (' + e.tried.join('; ') + ')');
-        throw e;
-      }
-      if (!out && first) throw first;
-      if (!out) throw new Error('Add a free web search key or a Gemini key in Settings to search for the advert.');
-    }
-    out.address = ctx.address;
-    out.checkedAt = new Date().toISOString();
-    return out;
-  }
-
   function modelName(id) {
     var m = MODELS.concat(GEMINI_MODELS).filter(function (x) { return x.id === id; })[0];
     if (m) return m.name;
@@ -893,7 +596,6 @@
     MODELS: MODELS, DEFAULT_MODEL: DEFAULT_MODEL, SECTIONS: SECTIONS, SYSTEM: SYSTEM, REPORT_TOOL: REPORT_TOOL,
     compactData: compactData, buildRequest: buildRequest, parseResponse: parseResponse, tidyReport: tidyReport, publicWords: publicWords,
     apiError: apiError, writeReport: writeReport, money: money,
-    findAdvert: findAdvert, findAdvertTavily: findAdvertTavily, searchQueries: searchQueries, guessAdverts: guessAdverts, isSearchKey: isSearchKey, tidyAdverts: tidyAdverts, searchRefusal: searchRefusal, jsonIn: jsonIn, advertPrompt: advertPrompt, siteOf: siteOf
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.AI = api;

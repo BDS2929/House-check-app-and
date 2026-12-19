@@ -502,7 +502,7 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
       if (st && st.state === 'na') return { label: label, value: 'Not open data', sub: 'Not available in ' + data.nation + ': where to check is at the end of the report', color: NONE };
       return { label: label, value: 'Not checked', sub: 'This check failed: see the app', color: NONE };
     };
-    var s = data.sales, ws = data.advert && data.advert.sales;
+    var s = data.sales, ws = null;   // prices found by a web search (older versions) are never shown
     if (!s && data.steps && data.steps.sales && data.steps.sales.state === 'na') {
       out.push(ws && ws.length ? { label: 'Last sold', value: money(ws[0].price), sub: ws[0].date + ' · found online (no open price records in ' + data.nation + ')', color: BLUE }
         : { label: 'Last sold', value: 'Not open data', sub: 'No open sale price records in ' + data.nation, color: NONE });
@@ -623,7 +623,7 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
 
   /* ------------------------------------------------------------------ the data under each topic */
   function salesData(d, data) {
-    var ws = data.advert && data.advert.sales;
+    var ws = null;
     if (!data.sales && ws && ws.length) {
       d.sub('Past sale prices (found online)');
       d.table([{ title: 'Date', w: 0.25 }, { title: 'Price', w: 0.25, align: 'right' }, { title: 'Found on', w: 0.5 }], ws.map(function (x) { return [x.date, { text: money(x.price), bold: true }, { text: x.source.replace(/^https:\/\/(www\.)?/, '').slice(0, 60), link: x.source, color: BLUE }]; }));
@@ -810,7 +810,7 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
 
   /** Asking price, last sale, council tax and the adverts found, with links. */
   function priceRows(data, adv, inp, noTax) {
-    var rows = [], a = data.advert, top = a && a.listings && a.listings[0];
+    var rows = [], a = null, top = null;   // only the advert the buyer opened, never search results
     if (adv && adv.price) rows.push([{ text: 'Asking price', color: GREY }, { text: adv.price + ' (from the ' + adv.site + ' advert)', bold: true, link: adv.url }]);
     else if (top && (top.price || top.priceText)) rows.push([{ text: 'Asking price', color: GREY }, { text: (top.price ? money(top.price) : top.priceText) + (top.status ? ' · ' + top.status : '') + ' (found online: confirm on the advert)', bold: true }]);
     var last = data.sales && data.sales.house && data.sales.house[0];

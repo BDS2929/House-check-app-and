@@ -408,6 +408,7 @@
     msg.innerHTML = '';
     var key = useAi ? aiKey() : '';
     var epcKey = getPref('epcKey');
+    delete input.advertSearch;   // web search results kept by older versions
     var bbKey = getPref('broadbandKey'), mobKey = getPref('mobileKey');
     var shown = Object.keys(STEP_LABELS).filter(function (k) {
       return (k !== 'ai' || key) && (k !== 'epc' || epcKey) && k !== 'advert' && k !== 'agent' && (k !== 'broadband' || bbKey) && (k !== 'mobile' || mobKey);
@@ -657,7 +658,7 @@
   }
   function searchLinks(address, postcode) {
     var L = Checks.links(postcode);
-    return '<div class="links"><a href="' + esc(Checks.googleSearch(address)) + '" data-browse>Search Google for the advert</a><a href="' + esc(L.rightmoveSold) + '" data-browse>Rightmove sold prices</a><a href="' + esc(L.zoopla) + '" data-browse>Zoopla</a><a href="' + esc(L.onthemarket) + '" data-browse>OnTheMarket</a></div>';
+    return '<div class="links"><a href="' + esc(L.rightmoveSold) + '" data-browse>Rightmove sold prices</a><a href="' + esc(L.zoopla) + '" data-browse>Zoopla</a><a href="' + esc(L.onthemarket) + '" data-browse>OnTheMarket</a></div>';
   }
   /** Google asks for its search suggestions to be shown with results from its search. */
   function showSearchChips(el, htmlText) {
@@ -675,7 +676,8 @@
   }
 
   function advertCard(saved) {
-    var d = saved.data || {}, a = d.advert, adv = saved.input && saved.input.advert;
+    // search results saved by older versions are ignored: only the advert the buyer opened counts
+    var d = saved.data || {}, a = null, adv = saved.input && saved.input.advert;
     var h = '<div class="card" id="advertCard"><h2>Price and advert</h2>';
     var rows = [];
     var top = a && a.listings && a.listings[0];
@@ -704,7 +706,7 @@
   function wireAdvertCard(saved) {
     $$('#advertCard [data-open-advert]').forEach(function (b) { b.addEventListener('click', function () { browse(b.getAttribute('data-open-advert'), saved.id); }); });
     $$('#advertCard [data-browse]').forEach(function (b) { b.addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation(); browse(b.getAttribute('href'), saved.id); }, true); });
-    var a = saved.data && saved.data.advert;
+    var a = null;
     if (a && a.searchHtml) showSearchChips($('#advertCard .gchips'), a.searchHtml);
   }
 
@@ -750,22 +752,6 @@
   };
   var pendingRewrite = null;
 
-  /**
-   * The estate agent's own advert, found by the web search, is read during the check: one page,
-   * then its pictures. Rightmove, Zoopla and the other portals are never opened by the app.
-   */
-  async function agentAdvert(search, inp) {
-    if (inp.advert && !inp.advert.auto) return 'Already taken from the advert you opened';
-    // only an advert the search names as this house's listing, on a site that is not a portal
-    var pages = (search.listings || []).filter(function (l) { return l.url && !AI.siteOf(l.url); }).map(function (l) { return l.url; });
-    if (!pages.length) return 'Not on an estate agent\'s own site in the search (Rightmove and Zoopla need your tap: see the report)';
-    var res = await net({ url: pages[0], timeout: 40 });
-    if (res.status !== 200 || !res.body) throw new Error('the agent\'s page did not open (' + res.status + ')');
-    var doc = new DOMParser().parseFromString(res.body, 'text/html');
-    var a = window.readAdvertPage(doc, pages[0], null);
-    if (!a.photos.length && !a.plans.length && !a.price) return 'Nothing could be read from ' + a.site;
-    return 'From ' + a.site + ': ' + await addAdvertPictures(a, inp, true);
-  }
 
   /** A Rightmove, Zoopla or OnTheMarket advert link from what was pasted (a shared text often has words around it). */
   function advertLink(text) {
