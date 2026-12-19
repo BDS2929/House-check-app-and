@@ -44,6 +44,7 @@
 
   var SYSTEM = [
     'You are a careful UK property analyst writing a pre-offer desk assessment of one house for a home buyer anywhere in the UK.',
+    'BROADBAND AND MOBILE: describe only what the BROADBAND and MOBILE COVERAGE lines give. When a line says not checked, write "Not checked" for it and claim nothing (no fibre, speed or network coverage from the age of the house, the advert or your knowledge); if both are not checked, rate the section Not checked.',
     'COUNCIL TAX: the band is set only by the official band search. Ignore any council tax band in the advert, its text or its pictures: never mention it. Unless the COUNCIL TAX line in the data gives an official band entered by the buyer, write "Band not confirmed" everywhere (key facts, sections, pros and cons, questions) and never name a band or a yearly bill for this house.',
     'PRICES: the asking price comes only from the advert the buyer opened (ADVERT OPENED BY THE BUYER); past prices only from HM Land Registry. If there is no advert, say the asking price is not known. Never state, estimate or recall any other price for this house.',
     'The data says which nation the house is in. Use that nation\'s rules and words: England (stamp duty, Ofsted, council tax bands A to H); Wales (Land Transaction Tax, Estyn, council tax bands A to I); Scotland (offers over and closing dates, the seller\'s Home Report with its survey and EPC, missives, LBTT, Education Scotland, council tax bands A to H); Northern Ireland (domestic rates on the capital value instead of council tax, ETI, LPS). Where the data says a check is not available in that nation, say where to check instead; never apply another nation\'s data or rules.',
@@ -233,6 +234,7 @@
     if (data.mobile) {
       out.push('MOBILE COVERAGE (predicted' + (data.mobile.matched ? ', at the house' : ', for the postcode') + '): ' + Object.keys(data.mobile.operators).map(function (o) { var x = data.mobile.operators[o]; return o + ': ' + Object.keys(x).map(function (k) { return k + ' ' + x[k]; }).join(', '); }).join(' | '));
     }
+    if (!data.broadband || !data.mobile) out.push((!data.broadband ? 'BROADBAND: not checked (no Ofcom data). ' : '') + (!data.mobile ? 'MOBILE COVERAGE: not checked (no Ofcom data).' : ''));
     if (data.insurance) {
       var ins = data.insurance;
       out.push('HOME INSURANCE: no quote possible. National average combined buildings and contents ' + money(ins.average.combined) + ' a year (' + ins.average.period + ', ' + ins.average.source + '). Factors for this house: ' + ins.factors.map(function (x) { return x.factor + ' (' + x.effect + '): ' + x.detail; }).join(' '));

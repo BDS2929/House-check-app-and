@@ -748,9 +748,10 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
       if (bb) d.para(bb.house ? 'Broadband at the house: ' + bb.house.tier + ', up to ' + bb.house.down + ' Mbit/s download and ' + bb.house.up + ' Mbit/s upload.' : 'Broadband (house not matched): up to ' + bb.postcodeBest + ' Mbit/s in the postcode; slowest ' + bb.postcodeWorst + ' Mbit/s.', { size: 9.5 });
       var mo = data.mobile;
       if (mo) {
-        var ops = mo.operators, mcols = ['4G indoor', '4G outdoor', '5G outdoor', 'Calls indoor'].filter(function (c) { return Object.keys(ops).some(function (o) { return ops[o][c]; }); });
+        var ops = mo.operators, mcols = ['Coverage', '4G indoor', '4G outdoor', '5G outdoor', 'Calls indoor'].filter(function (c) { return Object.keys(ops).some(function (o) { return ops[o][c]; }); });
         if (mcols.length) d.table([{ title: mo.matched ? 'At the house' : 'In the postcode', w: 0.24 }].concat(mcols.map(function (c) { return { title: c, w: 0.76 / mcols.length }; })),
-          Object.keys(ops).map(function (o) { return [{ text: o, bold: true }].concat(mcols.map(function (c) { var v = ops[o][c] || '-'; return { text: v, color: v === 'Likely' ? GOOD : v === 'Limited' ? WARN : v === 'None' || v === 'Weak' ? BAD : GREY }; })); }));
+          Object.keys(ops).map(function (o) { return [{ text: o, bold: true }].concat(mcols.map(function (c) { var v = ops[o][c] || '-'; return { text: v, color: v === 'Likely' || /^Good indoors/.test(v) ? GOOD : v === 'Limited' || /^Good outdoors/.test(v) ? WARN : v === 'None' || v === 'Weak' || /^(Variable|Poor)/.test(v) ? BAD : GREY }; })); }));
+        if (mo.headline) d.para(mo.headline + '. Ofcom scores 4G and 5G together for each network.', { size: 8.5, color: GREY });
       }
       d.para('Predicted coverage from public data.', { size: 8, color: GREY });
     }
@@ -1032,7 +1033,7 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
           color: aml ? (am.walkable >= 4 ? GOOD : am.walkable >= 1 ? WARN : BAD) : BLUE } : null,
         data: function () { if (aml) amenitiesData(d, aml); if (trl) transportData(d, trl); if (grl) livingTable(d, 'Parks and green space', grl); if (nol) livingTable(d, 'Noise', nol); if (nbl) livingTable(d, 'The neighbourhood', nbl); } },
       { id: 'broadband', title: 'Broadband and mobile', ai: ['Broadband and mobile'], tile: bb ? { value: 'Up to ' + (bb.house ? bb.house.down : bb.postcodeBest) + ' Mbit/s', sub: bb.house ? bb.house.tier : 'Best in the postcode', color: BLUE } : null,
-        data: function () { if (data && (data.broadband || data.mobile)) broadbandData(d, data); } },
+        data: function () { if (data && (data.broadband || data.mobile)) broadbandData(d, data); else d.para('Not checked: add the Ofcom broadband and mobile keys in Settings to check this house. Until then, use the official Ofcom coverage checker.', { size: 9, color: GREY }); } },
       { id: 'costs', title: 'Running costs', ai: ['Running costs and insurance'], keepSub: true, tile: ctl ? { value: ctl.value, sub: 'Council tax · ' + cap(ctl.detail, 80), color: BLUE } : null,
         data: function () { if (data) costsData(d, data, meta.input); } }
     ];

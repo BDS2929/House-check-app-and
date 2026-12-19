@@ -629,7 +629,7 @@ test('the full check: street found, planning by coordinates, 5 years for the pos
     [/raw\.githubusercontent\.com.*index\.json/, ok({ built: '2026-12-17' })],
     [/raw\.githubusercontent\.com.*counciltax\.json/, ok(COUNCIL_TAX)], [/raw\.githubusercontent/, { status: 404, body: '' }],
     [/broadband\/coverage\/AB13FE/, (spec) => { assert.equal(spec.headers['Ocp-Apim-Subscription-Key'], 'bb'); return ok({ Availability: [{ AddressShortDescription: '4 Orchard Way', MaxUfbbPredictedDown: 1000, MaxUfbbPredictedUp: 1000 }] }); }],
-    [/mobile\/coverage\/AB13FE/, ok({ Availability: [{ AddressShortDescription: '4 Orchard Way', EEData4GIndoor: 4, EEData5GOutdoor: 3 }] })]
+    [/mobilechecker\/UPRN\/AB13FE/, ok([{ PostCode: 'AB13FE', Availability: [{ ' uprn ': '1', ' address_short_description ': '4 Orchard Way', Mc_EE: 4, Mc_TH: 2, Mc_O2: 3, Mc_VO: 0 }] }])]
   ]);
   const data = await C.runAll({ house: { number: '4' }, postcode: 'AB1 3FE' },
     { net, pause: async () => {}, now: Date.parse('2026-12-14'), broadbandKey: 'bb', mobileKey: 'mob', findAdvert: async () => ({ listings: [], pages: [], councilTax: { band: 'F', annual: 3251, year: '2026/27' }, by: 'Gemini 2.5 Flash with Google Search' }) });
@@ -641,7 +641,7 @@ test('the full check: street found, planning by coordinates, 5 years for the pos
   assert.equal(data.planning.nearby, undefined);
   assert.equal(data.planning.register, 'https://planning.example-council.gov.uk/');
   assert.equal(data.broadband.tier, 'Gigabit');
-  assert.equal(data.mobile.operators.EE['4G indoor'], 'Likely');
+  assert.equal(data.mobile.operators.EE.Coverage, 'Good indoors and outdoors'); assert.equal(data.mobile.operators.Vodafone.Coverage, 'Poor or none');
   assert.equal(data.crime.burglary, 1);
   assert.deepEqual(data.schools.primary, []);
   assert.ok(data.insurance.factors.some((f) => f.factor === 'Subsidence'));
@@ -1295,4 +1295,17 @@ test('rooms are judged for their type, money given as an object reads, and landf
   assert.strictEqual(l[0].years, '1937 to 1978'); assert.strictEqual(l[0].waste, 'inert, household'); assert.strictEqual(l[0].outline[0].length, 4);
   const box = C.staticBox(51.8, -1.4, 14, 640, 480), px = C.staticPixel(box, 51.8, -1.4, 2);
   assert.ok(Math.abs(px.x - 640) < 0.01 && Math.abs(px.y - 480) < 0.01, 'the house is at the centre of the picture');
+});
+
+test('mobile: Ofcom\'s new 0-4 score per network, at the house or as a range in the postcode', () => {
+  const C = require('../app/src/main/assets/checks.js');
+  const rows = [{ ' uprn ': '1', ' address_short_description ': '2 RENOWN COURT', Mc_EE: 4, Mc_TH: 3, Mc_O2: 4, Mc_VO: 2 }, { ' uprn ': '2', ' address_short_description ': '4 RENOWN COURT', Mc_EE: 3, Mc_TH: 1, Mc_O2: 4, Mc_VO: 2 }]
+    .map((e) => { const o = {}; Object.keys(e).forEach((k) => { o[k.trim()] = e[k]; }); return o; });
+  const at = C.mobileSummary(rows, { number: '2', street: 'Renown Court' });
+  assert.strictEqual(at.matched, true);
+  assert.strictEqual(at.operators.EE.Coverage, 'Good indoors and outdoors');
+  assert.strictEqual(at.headline, 'Good indoors on 2 of 4 networks (EE, O2); good outdoors on 4');
+  const pc = C.mobileSummary(rows, { number: '9', street: 'Elsewhere' });
+  assert.strictEqual(pc.matched, false);
+  assert.strictEqual(pc.operators.Three.Coverage, 'Variable outdoors to good outdoors, variable indoors');
 });

@@ -1231,18 +1231,24 @@
   /* ------------------------------------------------------------------ broadband and mobile (Ofcom) */
 
   var OFCOM = 'https://api-proxy.ofcom.org.uk';
+  // mobile moved in 2025-26 to Ofcom's new portal: one 0-4 score per network (4G and 5G together)
+  var OFCOM_MOBILE = 'https://apim-cnapi-shared-prod.azure-api.net/mobilechecker/UPRN/';
   async function ofcom(net, kind, key, postcode) {
-    var res = await net({ url: OFCOM + '/' + kind + '/coverage/' + enc(normPostcode(postcode).replace(' ', '')), headers: { 'Ocp-Apim-Subscription-Key': key, Accept: 'application/json' }, timeout: 40 });
+    var pc = enc(normPostcode(postcode).replace(' ', ''));
+    var res = await net({ url: kind === 'mobile' ? OFCOM_MOBILE + pc : OFCOM + '/' + kind + '/coverage/' + pc, headers: { 'Ocp-Apim-Subscription-Key': key, Accept: 'application/json' }, timeout: 40 });
     if (res.status === 401 || res.status === 403) throw new Error('Ofcom did not accept the ' + kind + ' key (' + res.status + '). Ofcom approves each key: check it is approved for ' + (kind === 'mobile' ? 'Mobile' : 'Broadband') + ' Coverage.');
     if (res.status === 404) return [];
     var j = parseJson(res, 'Ofcom ' + kind);
-    return j.Availability || j.availability || (Array.isArray(j) ? j : []);
+    if (Array.isArray(j) && j.length && (j[0].Availability || j[0].availability)) j = j[0];   // the new mobile answer is [{PostCode, Availability}]
+    var list = j.Availability || j.availability || (Array.isArray(j) ? j : []);
+    // the new answer's field names can carry spaces (" uprn ")
+    return list.map(function (e) { var o = {}; Object.keys(e || {}).forEach(function (k) { o[k.trim()] = e[k]; }); return o; });
   }
   function lowerKeys(o) { var r = {}; Object.keys(o || {}).forEach(function (k) { r[k.toLowerCase()] = o[k]; }); return r; }
   function premisesOf(entries, house) {
     var mine = (entries || []).filter(function (e) {
       var l = lowerKeys(e);
-      return matchesHouse(l.addressshortdescription || l.address || '', house);
+      return matchesHouse(l.addressshortdescription || l.address_short_description || l.address || '', house);
     });
     return mine[0] || null;
   }
@@ -1267,8 +1273,13 @@
   }
   var OPS = { EE: 'EE', TF: 'O2', VO: 'Vodafone', H3: 'Three' };
   function signal(v) { var n = parseInt(v, 10); return isNaN(n) ? null : n >= 4 ? 'Likely' : n === 3 ? 'Limited' : n > 0 ? 'Weak' : 'None'; }
+  // the new 0-4 score: 4 good indoors and outdoors, 3 good outdoors and variable indoors, 2 good outdoors, 1 variable outdoors, 0 poor or none
+  var MC = { 4: 'Good indoors and outdoors', 3: 'Good outdoors, variable indoors', 2: 'Good outdoors only', 1: 'Variable outdoors', 0: 'Poor or none' };
+  var MC_OPS = { mc_ee: 'EE', mc_o2: 'O2', mc_vo: 'Vodafone', mc_th: 'Three' };
   function mobileSummary(entries, house) {
-    var e = premisesOf(entries, house) || (entries || [])[0];
+    entries = entries || [];
+    if (entries.length && Object.keys(lowerKeys(entries[0])).some(function (k) { return MC_OPS[k]; })) return mobileScores(entries, house);
+    var e = premisesOf(entries, house) || entries[0];
     if (!e) return null;
     var ops = {};
     Object.keys(e).forEach(function (k) {
@@ -1282,6 +1293,21 @@
       (ops[op] = ops[op] || {})[what + ' ' + where] = signal(e[k]);
     });
     return { matched: !!premisesOf(entries, house), operators: ops };
+  }
+
+  /** The new Ofcom answer: at the house if found, else the weakest and best score in the postcode for each network. */
+  function mobileScores(entries, house) {
+    var mine = premisesOf(entries, house), ops = {}, scores = {};
+    Object.keys(MC_OPS).forEach(function (k) {
+      var vals = (mine ? [mine] : entries).map(function (e) { return parseInt(lowerKeys(e)[k], 10); }).filter(function (n) { return n >= 0 && n <= 4; });
+      if (!vals.length) return;
+      var lo = Math.min.apply(null, vals), hi = Math.max.apply(null, vals);
+      scores[MC_OPS[k]] = mine ? hi : lo;
+      ops[MC_OPS[k]] = { 'Coverage': mine || lo === hi ? MC[hi] : MC[lo] + ' to ' + MC[hi].toLowerCase() };
+    });
+    var indoor = Object.keys(scores).filter(function (o) { return scores[o] >= 4; }), outdoor = Object.keys(scores).filter(function (o) { return scores[o] >= 2; });
+    return { matched: !!mine, operators: ops, scores: scores, version: 2,
+      headline: Object.keys(scores).length ? 'Good indoors on ' + indoor.length + ' of ' + Object.keys(scores).length + ' networks' + (indoor.length ? ' (' + indoor.join(', ') + ')' : '') + '; good outdoors on ' + outdoor.length : '' };
   }
 
   /* ------------------------------------------------------------------ crime (police.uk) */
@@ -2168,6 +2194,7 @@
       early.push(attempt('mobile', '4G and 5G coverage…', async function () {
         var m = mobileSummary(await ofcom(net, 'mobile', opts.mobileKey, data.postcode), house);
         if (!m) { note('mobile', 'ok', 'No data for this postcode'); return null; }
+        if (m.version === 2) { note('mobile', 'ok', (m.matched ? 'At the house: ' : 'In the postcode: ') + m.headline); return m; }
         var good5 = Object.keys(m.operators).filter(function (o) { return /Likely/.test(m.operators[o]['5G outdoor'] || ''); });
         var good4 = Object.keys(m.operators).filter(function (o) { return /Likely/.test(m.operators[o]['4G indoor'] || m.operators[o]['Data indoor'] || ''); });
         note('mobile', 'ok', '4G indoors: ' + (good4.join(', ') || 'none likely') + '; 5G outdoors: ' + (good5.join(', ') || 'none likely'));
@@ -2373,7 +2400,7 @@
     links: links, runAll: runAll, lookupPostcode: lookupPostcode, UA_NOTE: UA_NOTE, titleCase: titleCase, isMajor: isMajor,
     epcRecords: epcRecords, cleanEpc: cleanEpc, epcLookup: epcLookup, bandOf: bandOf, epcBreakdown: epcBreakdown, ratingWord: ratingWord,
     googleSearch: googleSearch, registerOf: registerOf,
-    parseHouse: parseHouse, geocodeHouse: geocodeHouse, floorsText: floorsText, completeEpc: completeEpc, pdSignals: pdSignals, crimeClass: crimeClass, edgeDistance: edgeDistance, amenitiesAt: amenitiesAt, osmArea: osmArea, politeNet: politeNet, amenityLines: amenityLines, transportAt: transportAt, transportLines: transportLines, greenAt: greenAt, greenLines: greenLines, noiseAt: noiseAt, noiseValue: noiseValue, noiseLines: noiseLines, nhoodAt: nhoodAt, nhoodShard: nhoodShard, nhoodLines: nhoodLines, crimeRateOf: crimeRateOf, crimeRateLines: crimeRateLines, residentsWithin: residentsWithin, radonAt: radonAt, clayAt: clayAt, coalAt: coalAt, pastFloods: pastFloods, streetFrom: streetFrom, pickStreet: pickStreet, broadbandSummary: broadbandSummary, mobileSummary: mobileSummary,
+    parseHouse: parseHouse, geocodeHouse: geocodeHouse, floorsText: floorsText, completeEpc: completeEpc, pdSignals: pdSignals, crimeClass: crimeClass, edgeDistance: edgeDistance, amenitiesAt: amenitiesAt, osmArea: osmArea, politeNet: politeNet, amenityLines: amenityLines, transportAt: transportAt, transportLines: transportLines, greenAt: greenAt, greenLines: greenLines, noiseAt: noiseAt, noiseValue: noiseValue, noiseLines: noiseLines, nhoodAt: nhoodAt, nhoodShard: nhoodShard, nhoodLines: nhoodLines, crimeRateOf: crimeRateOf, crimeRateLines: crimeRateLines, residentsWithin: residentsWithin, radonAt: radonAt, clayAt: clayAt, coalAt: coalAt, pastFloods: pastFloods, streetFrom: streetFrom, pickStreet: pickStreet, broadbandSummary: broadbandSummary, mobileSummary: mobileSummary, mobileScores: mobileScores,
     polygonAround: polygonAround, crime: crime, schools: schools, schoolCells: schoolCells, insuranceFactors: insuranceFactors, INSURANCE_AVERAGE: INSURANCE_AVERAGE,
     NATIONS: NATIONS, ELSEWHERE: ELSEWHERE, nationOf: nationOf, floodSources: floodSources, NRW: NRW, SEPA: SEPA, mapUrl: mapUrl, landfillWales: landfillWales, floodSource: floodSource,
     merc: merc, siteOutline: siteOutline, staticPixel: staticPixel, tileBox: tileBox, staticBox: staticBox, unmerc: unmerc, wmsBox: wmsBox, legendUrl: legendUrl

@@ -1240,7 +1240,7 @@
         body2 += '<h3>Broadband</h3><p class="small">' + (bb.house ? '<b>' + esc(bb.house.tier) + '</b>: up to ' + bb.house.down + ' Mbit/s download and ' + bb.house.up + ' Mbit/s upload at the house.' : 'House not matched. In the postcode: up to ' + bb.postcodeBest + ' Mbit/s (slowest ' + bb.postcodeWorst + ').') + '</p>';
       }
       if (d.mobile) {
-        var ops = d.mobile.operators, cols = ['4G indoor', '4G outdoor', '5G outdoor', 'Calls indoor'];
+        var ops = d.mobile.operators, cols = ['Coverage', '4G indoor', '4G outdoor', '5G outdoor', 'Calls indoor'];
         cols = cols.filter(function (c) { return Object.keys(ops).some(function (o) { return ops[o][c]; }); });
         body2 += '<h3>Mobile' + (d.mobile.matched ? ' at the house' : ' in the postcode') + '</h3><table class="t"><tr><th></th>' + cols.map(function (c) { return '<th>' + c + '</th>'; }).join('') + '</tr>' +
           Object.keys(ops).map(function (o) { return '<tr><td>' + esc(o) + '</td>' + cols.map(function (c) { return '<td>' + esc(ops[o][c] || '–') + '</td>'; }).join('') + '</tr>'; }).join('') + '</table>';
