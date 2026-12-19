@@ -493,7 +493,7 @@ def nhood(out_dir):
     # households: one person, with dependent children, all
     head, rows = census_lsoa('ts003')
     one = pick(head, r'One person household$')
-    kids = pick(head, r': Dependent children$')
+    kids = pick(head, r': (With )?dependent children$')
     tot = pick(head, r'Household composition: Total')
     print('  one-person', [head[i] for i in one], '; dependent children', [head[i] for i in kids])
     for code, v in rows.items():
