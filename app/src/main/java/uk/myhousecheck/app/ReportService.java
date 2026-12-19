@@ -23,6 +23,29 @@ public class ReportService extends Service {
     static volatile boolean running;
     private static volatile String title = "Checking the house";
 
+    private static final long[] BUZZ = {0, 180, 120, 180};
+
+    /** The phone's own notification sound and a short double vibration, following the ringer (silent: nothing; vibrate: buzz only). */
+    static void chime(Context c) {
+        android.media.AudioManager am = c.getSystemService(android.media.AudioManager.class);
+        int mode = am == null ? android.media.AudioManager.RINGER_MODE_NORMAL : am.getRingerMode();
+        if (mode == android.media.AudioManager.RINGER_MODE_SILENT) return;
+        if (mode == android.media.AudioManager.RINGER_MODE_NORMAL) {
+            try {
+                android.media.Ringtone tone = android.media.RingtoneManager.getRingtone(c, android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_NOTIFICATION));
+                if (tone != null) tone.play();
+            } catch (Exception e) {
+                // no sound: the report is still there
+            }
+        }
+        try {
+            android.os.Vibrator v = c.getSystemService(android.os.Vibrator.class);
+            if (v != null && v.hasVibrator()) v.vibrate(android.os.VibrationEffect.createWaveform(BUZZ, -1));
+        } catch (Exception e) {
+            // no vibration
+        }
+    }
+
     static void channels(Context c) {
         NotificationManager nm = c.getSystemService(NotificationManager.class);
         if (nm == null) return;
@@ -32,6 +55,8 @@ public class ReportService extends Service {
         nm.createNotificationChannel(p);
         NotificationChannel r = new NotificationChannel(CH_READY, "Report ready", NotificationManager.IMPORTANCE_HIGH);
         r.setDescription("Tells you when a house report is ready");
+        r.enableVibration(true);
+        r.setVibrationPattern(BUZZ);
         nm.createNotificationChannel(r);
     }
 
@@ -81,6 +106,8 @@ public class ReportService extends Service {
         NotificationManager nm = c.getSystemService(NotificationManager.class);
         if (nm == null) return;
         nm.cancel(ID_PROGRESS);
+        // a finished report on screen: the phone's notification sound and a short vibration
+        if (reportId != null && !notify) chime(c);
         if (!notify) return;
         channels(c);
         Notification n = new Notification.Builder(c, CH_READY)

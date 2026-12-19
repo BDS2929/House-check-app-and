@@ -469,7 +469,8 @@
       if (data.councilTax) {
         // the band may have come from the estate agent's page just read
         var ctv = Checks.councilTaxView(data, input), ctt = Checks.councilTaxLines(ctv);
-        var ctText = data.councilTax.council + ' ' + data.councilTax.year + ': ' + (ctv.band ? ctt.value + ' (band from ' + ctv.from + ')' : 'band not found; every band is in the report');
+        var ctText = data.councilTax.council + ' ' + data.councilTax.year + ': ' + (ctv.band ? ctt.value + ' (official band, entered)' :
+          ctv.advertBand ? 'the advert says band ' + ctv.advertBand + ' (not confirmed: check the official band search)' : 'band not found; every band is in the report');
         setStep('counciltax', 'ok', ctText); data.steps.counciltax = { state: 'ok', text: ctText };
       }
       if (key) {
