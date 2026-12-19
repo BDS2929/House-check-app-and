@@ -251,7 +251,7 @@
   </div>
   <div class="card">
     <h2>The house</h2>
-    <div class="hint">Just the house number (or its name if it has no number) and the postcode. The app finds the street, the records and the advert.</div>
+    <div class="hint">Just the house number (or its name if it has no number) and the postcode. The app finds the street and the records; add the advert link below for its floor plan and photos.</div>
     <div class="two">
       <div><label class="f" for="fNumber">House number or name</label><input class="t" id="fNumber" inputmode="text" autocomplete="off" placeholder="e.g. 12 or Rose Cottage"></div>
       <div><label class="f" for="fPostcode">Postcode</label><input class="t" id="fPostcode" autocomplete="off" autocapitalize="characters" placeholder="e.g. SW1A 1AA"></div>
@@ -261,6 +261,11 @@
       <option value="">Not known: look for it in the advert</option><option>A</option><option>B</option><option>C</option><option>D</option><option>E</option><option>F</option><option>G</option><option>H</option><option value="I">I (Wales only)</option>
     </select>
     <div class="hint">With the band, the report gives the yearly council tax for this house. Find it on the official band search for <a href="https://www.tax.service.gov.uk/check-council-tax-band/search" data-browse>England and Wales</a> or <a href="https://www.saa.gov.uk/" data-browse>Scotland</a>.</div>
+    <label class="f" for="fLink" style="margin-top:12px">Advert link (optional): Rightmove, Zoopla or OnTheMarket</label>
+    <input class="t" id="fLink" type="url" inputmode="url" autocomplete="off" placeholder="Paste the advert's link">
+    <div class="hint">In the Rightmove or Zoopla app, tap Share on the advert and copy the link (or share it straight to this app). Then tap <b>Open the advert</b>: at the bottom of the page, tap <b>Take photos, floor plan and price from this advert</b> and they go into the report.</div>
+    <button class="btn small" id="openLink" style="margin-top:8px">Open the advert</button>
+    <div id="advertFound"></div>
   </div>
   <div id="formMsg"></div>
   <button class="btn primary" id="runCheck">Check and write the AI report</button>
@@ -268,10 +273,7 @@
   <p class="footer-note" id="runNote"></p>
 
   <details class="extras">
-    <summary class="card" style="display:block"><h2 style="display:inline">Optional: the advert, floor plan and screenshots</h2></summary>
-    <div class="hint" style="margin-top:10px">Not needed: the check searches for the advert itself. Use this to take the advert's photos and floor plan before the check.</div>
-    <button class="btn" id="findAdvert">Find the advert</button>
-    <div id="advertFound"></div>
+    <summary class="card" style="display:block"><h2 style="display:inline">Optional: screenshots and floor plan</h2></summary>
 
   <div class="card shot" data-kind="photo">
     <h2>House photo <span class="count" hidden></span></h2>
@@ -358,12 +360,6 @@
     <div class="hint">Create one at <a href="https://platform.claude.com/settings/keys">platform.claude.com/settings/keys</a> (add credit under <a href="https://platform.claude.com/settings/billing">Billing</a> first). The key stays on this phone and is only sent to Anthropic.</div>
     <div class="row"><input class="t" id="sKey" type="password" autocomplete="off" placeholder="sk-ant-…"><button class="btn small" data-show="sKey" style="flex:none">Show</button></div>
     <div class="row" style="margin-top:10px"><button class="btn small" id="sKeySave">Save key</button><button class="btn small danger" id="sKeyClear">Remove</button></div>
-  </div>
-  <div class="card">
-    <h2>Web search key (free): finds the advert</h2>
-    <div class="hint">Finds the house's advert, the council tax band and past prices on the web. Free, no card: open <a href="https://app.tavily.com/">app.tavily.com</a>, sign up (Google account or email), and copy the <b>API key</b> that starts with <b>tvly-</b>. It gives 1,000 searches a month; each check uses 3 or 4. The key stays on this phone and is only sent to Tavily. Your Gemini key then reads the results.</div>
-    <div class="row"><input class="t" id="sSearchKey" type="password" autocomplete="off" placeholder="tvly-…"><button class="btn small" data-show="sSearchKey" style="flex:none">Show</button></div>
-    <div class="row" style="margin-top:10px"><button class="btn small" id="sSearchSave">Save key</button><button class="btn small danger" id="sSearchClear">Remove</button></div>
   </div>
   <div class="card">
     <h2>AI model</h2>

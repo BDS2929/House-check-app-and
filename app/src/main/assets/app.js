@@ -135,13 +135,6 @@
   function geminiModel() { var m = getPref('geminiModel'); return AI.GEMINI_MODELS.some(function (x) { return x.id === m; }) ? m : AI.DEFAULT_GEMINI; }
   function aiModel() { return provider() === 'claude' ? (getPref('model') || AI.DEFAULT_MODEL) : geminiModel(); }
   function aiName() { return provider() === 'claude' ? 'Claude' : 'Gemini'; }
-  /** The free web search key, plus the AI that reads its results (or searches itself when there is no search key). */
-  function advertSearchOpts() {
-    var t = getPref('searchKey'), g = getPref('geminiKey'), c = getPref('apiKey'), o = t ? { searchKey: t } : {};
-    if (g) Object.assign(o, { geminiKey: g, geminiModel: geminiModel() });
-    else if (c && provider() === 'claude') Object.assign(o, { claudeKey: c, claudeModel: 'claude-haiku-5-5' });
-    return o.searchKey || o.geminiKey || o.claudeKey ? o : null;
-  }
 
   /* ------------------------------------------------------------------ screens and back */
 
@@ -204,6 +197,7 @@
     $('#fNumber').value = input.house.number || input.house.name || '';
     $('#fPostcode').value = input.postcode || '';
     $('#fBand').value = input.councilBand || '';
+    $('#fLink').value = input.link || '';
     $('#formMsg').innerHTML = '';
     $('#runNote').textContent = (!aiKey() ? 'No ' + aiName() + ' key yet: add one in Settings for the AI report (pros and cons, questions to ask). '
       : provider() === 'claude' ? 'With the AI report: two to four minutes, using your Claude credit. ' : 'With the AI report: two to four minutes, free with Google Gemini (a limited number a day). ') +
@@ -220,6 +214,7 @@
     input.house = { number: h.number, name: h.name, street: '' };
     input.postcode = $('#fPostcode').value.trim();
     input.councilBand = $('#fBand').value;
+    input.link = advertLink($('#fLink').value);
   }
 
   function renderFormLinks() {
@@ -350,7 +345,7 @@
     if (!imgs.length && !text) return;
     if (!input || !$('#form').classList.contains('on')) openForm(null);
     var url = (/https?:\/\/\S+/.exec(text) || [])[0];
-    if (url) { input.link = url; browse(url); }
+    if (url) { input.link = url; $('#fLink').value = url; browse(url); }
     if (!imgs.length) { if (!url) toast('Only links and screenshots can be shared into the app.'); return; }
     sheet('<h2 style="margin:0">' + imgs.length + ' screenshot' + (imgs.length > 1 ? 's' : '') + ' received</h2><p class="muted small" style="margin:6px 0 0">What do they show?</p>' +
       '<div class="grid">' + KINDS.map(function (k) { return '<button class="btn" data-kind="' + k + '">' + KIND_NAME[k] + '</button>'; }).join('') + '</div>');
@@ -413,9 +408,9 @@
     msg.innerHTML = '';
     var key = useAi ? aiKey() : '';
     var epcKey = getPref('epcKey');
-    var searchOpts = advertSearchOpts(), bbKey = getPref('broadbandKey'), mobKey = getPref('mobileKey');
+    var bbKey = getPref('broadbandKey'), mobKey = getPref('mobileKey');
     var shown = Object.keys(STEP_LABELS).filter(function (k) {
-      return (k !== 'ai' || key) && (k !== 'epc' || epcKey) && (k !== 'advert' && k !== 'agent' || searchOpts) && (k !== 'broadband' || bbKey) && (k !== 'mobile' || mobKey);
+      return (k !== 'ai' || key) && (k !== 'epc' || epcKey) && k !== 'advert' && k !== 'agent' && (k !== 'broadband' || bbKey) && (k !== 'mobile' || mobKey);
     });
     $('#steps').innerHTML = shown.map(function (k) {
       return '<li id="st-' + k + '"><span class="ic"></span><div><div class="lbl">' + STEP_LABELS[k] + '</div><div class="txt"></div></div></li>';
@@ -427,7 +422,7 @@
     running = true;
     LOG = [];
     log('My House Check ' + (A && A.version ? A.version() : '') + ' · check of number/name "' + (input.house.number || input.house.name) + '", postcode ' + Checks.normPostcode(input.postcode) +
-      ' · AI ' + (key ? aiName() + ' ' + aiModel() : 'none') + ' · keys: search ' + (getPref('searchKey') ? 'yes' : 'no') + ', EPC ' + (epcKey ? 'yes' : 'no') + ', Ofcom ' + (bbKey ? 'yes' : 'no') + '/' + (mobKey ? 'yes' : 'no') + ', Maps ' + (getPref('googleKey') ? 'yes' : 'no'));
+      ' · AI ' + (key ? aiName() + ' ' + aiModel() : 'none') + ' · advert link ' + (input.link ? 'yes' : 'no') + (input.advert ? ' (taken)' : '') + ' · keys: EPC ' + (epcKey ? 'yes' : 'no') + ', Ofcom ' + (bbKey ? 'yes' : 'no') + '/' + (mobKey ? 'yes' : 'no') + ', Maps ' + (getPref('googleKey') ? 'yes' : 'no'));
     $('#runLog').hidden = false;
     var data = null, result = null, aiError = '';
     // Progress: the data checks take the first 38% (40% before the AI), the AI the rest
@@ -455,22 +450,9 @@
       setPct(Object.keys(finished).filter(function (k) { return dataSteps.indexOf(k) >= 0; }).length / Math.max(1, dataSteps.length) * (dataEnd - 2), label);
     }
     try {
-      var findAdvert = null;
-      if (searchOpts) findAdvert = function (d) {
-        var addr = addressOf(input, d);
-        // a search from the last few days for the same address is reused
-        var old = input.advertSearch;
-        if (old && old.address === addr && Date.now() - Date.parse(old.checkedAt) < 3 * 864e5) return Promise.resolve(old);
-        return AI.findAdvert(net, searchOpts, { address: addr, nation: d.nation, street: (d.house && d.house.street) || '', postcode: d.postcode || input.postcode }).then(function (a) { input.advertSearch = a; return a; });
-      };
-      data = await Checks.runAll({ house: input.house, postcode: input.postcode, councilBand: input.councilBand, advert: input.advert }, { net: net, readPixels: readPixels, onStep: onStep, epcKey: epcKey, findAdvert: findAdvert, broadbandKey: bbKey, mobileKey: mobKey, googleKey: getPref('googleKey') });
+      data = await Checks.runAll({ house: input.house, postcode: input.postcode, councilBand: input.councilBand, advert: input.advert }, { net: net, readPixels: readPixels, onStep: onStep, epcKey: epcKey, broadbandKey: bbKey, mobileKey: mobKey, googleKey: getPref('googleKey') });
       (data.diag || []).forEach(function (d) { log('note: ' + d); });
       if (!data.location) throw new Error((data.steps.postcode && data.steps.postcode.text) || 'The postcode could not be found.');
-      if (searchOpts && data.advert) {
-        setStep('agent', 'run', 'Reading the estate agent\'s page…');
-        try { var got = await agentAdvert(data.advert, input); setStep('agent', 'ok', got); data.steps.agent = { state: 'ok', text: got }; }
-        catch (e) { var why = String(e.message || e); setStep('agent', 'fail', why); data.steps.agent = { state: 'fail', text: why }; }
-      }
       if (data.councilTax) {
         // the band may have come from the estate agent's page just read
         var ctv = Checks.councilTaxView(data, input), ctt = Checks.councilTaxLines(ctv);
@@ -711,10 +693,11 @@
       h += '<div class="small muted" style="margin-top:8px">Found online. Prices and status come from search results: confirm them on the advert.</div><div class="gchips"></div>';
     } else if (d.steps && d.steps.advert && d.steps.advert.state === 'fail') {
       h += '<div class="small muted" style="margin:8px 0">The search for the advert failed: ' + esc(d.steps.advert.text) + '</div>';
-    } else if (!advertSearchOpts()) {
-      h += '<div class="small muted" style="margin:8px 0">Add a free web search key in Settings and the check searches the web for the advert.</div>';
     }
-    if (!adv) h += '<div class="hint" style="margin-top:10px">In the advert, tap <b>Take photos, floor plan and price from this advert</b> at the bottom. They are added to this check and the report is rewritten with them.</div>';
+    var link = saved.input && saved.input.link;
+    if (link) h += '<div class="row" style="margin-top:10px"><button class="btn small" data-open-advert="' + esc(link) + '">Open the advert</button><span class="small muted" style="align-self:center">' + esc(link.replace(/^https?:\/\/(www\.)?/, '').slice(0, 40)) + '…</span></div>';
+    else if (!adv) h += '<div class="small muted" style="margin:8px 0">No advert link given. Tap Update this check and paste the Rightmove or Zoopla link to add its floor plan and photos.</div>';
+    if (!adv && link) h += '<div class="hint" style="margin-top:10px">In the advert, tap <b>Take photos, floor plan and price from this advert</b> at the bottom. They are added to this check and the report is rewritten with them.</div>';
     h += searchLinks(saved.address, (saved.input && saved.input.postcode) || d.postcode || '');
     return h + '</div>';
   }
@@ -784,28 +767,21 @@
     return 'From ' + a.site + ': ' + await addAdvertPictures(a, inp, true);
   }
 
-  /** On the form: search for the advert straight away, so its photos can be taken before the check. */
-  async function findAdvertNow() {
-    readForm();
-    var out = $('#advertFound'), opts = advertSearchOpts();
-    if (!opts) { out.innerHTML = '<div class="warn" style="margin:8px 0 0">Add a free web search key or a Gemini key in Settings first.</div>'; return; }
-    if (!Checks.normPostcode(input.postcode) || (!input.house.number && !input.house.name)) { out.innerHTML = '<div class="err" style="margin:8px 0 0">Enter the house number or name and the postcode first.</div>'; return; }
-    var btn = $('#findAdvert'); btn.disabled = true; btn.textContent = 'Searching the web…';
-    try {
-      var loc = null; try { loc = await Checks.lookupPostcode(net, input.postcode); } catch (e) { /* the address is still usable */ }
-      var addr = addressOf(input, loc ? { location: loc } : null);
-      var a = await AI.findAdvert(net, opts, { address: addr, nation: loc ? Checks.nationOf(loc) : '', street: input.house.street || '', postcode: input.postcode });
-      input.advertSearch = a;
-      out.innerHTML = (a.listings.length ? listingRows(a, false) : '<div class="small muted" style="margin:8px 0">No advert found for this house' + (a.notes ? ': ' + esc(a.notes) : '.') + '</div>') + otherPages(a) + '<div class="gchips"></div>';
-      showSearchChips($('#advertFound .gchips'), a.searchHtml);
-      $$('#advertFound [data-open-advert]').forEach(function (b) { b.addEventListener('click', function () { browse(b.getAttribute('data-open-advert')); }); });
-      var first = a.listings.filter(function (l) { return l.url; })[0];
-      if (first && !input.link) input.link = first.url;
-    } catch (e) {
-      out.innerHTML = '<div class="err" style="margin:8px 0 0">' + esc(e.message || e) + '</div>';
-    } finally { btn.disabled = false; btn.textContent = 'Find the advert'; }
+  /** A Rightmove, Zoopla or OnTheMarket advert link from what was pasted (a shared text often has words around it). */
+  function advertLink(text) {
+    var m = /https?:\/\/[^\s"'<>]+/.exec(String(text || '').trim());
+    return m ? m[0].replace(/[).,;]+$/, '') : '';
   }
-  $('#findAdvert').addEventListener('click', findAdvertNow);
+  function isPortal(url) { return /^https?:\/\/([a-z0-9-]+\.)*(rightmove\.co\.uk|zoopla\.co\.uk|onthemarket\.com)\//i.test(url || ''); }
+  /** On the form: open the advert the buyer pasted, so its photos and floor plan can be taken before the check. */
+  $('#openLink').addEventListener('click', function () {
+    var url = advertLink($('#fLink').value), out = $('#advertFound');
+    if (!url) { out.innerHTML = '<div class="err" style="margin:8px 0 0">Paste the advert\'s link first.</div>'; return; }
+    if (!isPortal(url)) out.innerHTML = '<div class="warn" style="margin:8px 0 0">This is not a Rightmove, Zoopla or OnTheMarket link: it opens, but the photos may not be readable.</div>';
+    input.link = url;
+    $('#fLink').value = url;
+    browse(url);
+  });
 
   /* ------------------------------------------------------------------ flood map on Google Maps */
 
@@ -1335,7 +1311,6 @@
   function openSettings() {
     $('#sKey').value = getPref('apiKey');
     $('#sGemKey').value = getPref('geminiKey');
-    $('#sSearchKey').value = getPref('searchKey');
     $$('[data-show]').forEach(function (b) { $('#' + b.getAttribute('data-show')).type = 'password'; b.textContent = 'Show'; });
     $('#sBbKey').value = getPref('broadbandKey');
     $('#sMobKey').value = getPref('mobileKey');
@@ -1370,13 +1345,6 @@
     toast(k ? 'Gemini key saved.' : 'Key removed.');
   });
   $('#sGemClear').addEventListener('click', function () { $('#sGemKey').value = ''; setPref('geminiKey', ''); toast('Key removed.'); });
-  $('#sSearchSave').addEventListener('click', function () {
-    var k = $('#sSearchKey').value.trim();
-    if (k && !AI.isSearchKey(k)) { toast('That does not look like a Tavily key (they start with tvly-).'); return; }
-    setPref('searchKey', k);
-    toast(k ? 'Web search key saved.' : 'Key removed.');
-  });
-  $('#sSearchClear').addEventListener('click', function () { $('#sSearchKey').value = ''; setPref('searchKey', ''); toast('Key removed.'); });
   $('#sOfcomSave').addEventListener('click', function () {
     setPref('broadbandKey', $('#sBbKey').value.trim()); setPref('mobileKey', $('#sMobKey').value.trim());
     toast('Ofcom keys saved.');

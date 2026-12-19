@@ -823,6 +823,9 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
       if (!(a.listings || []).length) rows.push([{ text: 'Advert', color: GREY }, { text: 'No advert found online' + (a.notes ? ': ' + a.notes : '.'), color: GREY }]);
       (a.pages || []).slice(0, 3).forEach(function (pg) { rows.push([{ text: pg.site, color: GREY }, { text: pg.title, color: BLUE, link: pg.url }]); });
     }
+    if (inp && inp.link && !(a && (a.listings || []).some(function (l) { return l.url === inp.link; }))) {
+      rows.push([{ text: 'Advert', color: GREY }, { text: inp.link.replace(/^https?:\/\/(www\.)?/, '').slice(0, 70) + '  (open the advert)', color: BLUE, link: inp.link }]);
+    }
     return rows;
   }
 
