@@ -1443,8 +1443,10 @@
       return j.elements;
     } catch (e) { return null; }
   }
-  async function overpass(net, clauses, pause) {
-    var q = encodeURIComponent('[out:json][timeout:40];(' + clauses + ');out tags bb;'), last = null;
+  async function overpass(net, clauses, pause, outlineClauses) {
+    // shops and stations: a point each; parks: their outline, to measure to the real edge
+    var text = '[out:json][timeout:40];' + (clauses ? '(' + clauses + ');out tags center;' : '') + (outlineClauses ? '(' + outlineClauses + ');out tags geom;' : '');
+    var q = encodeURIComponent(text), last = null;
     var tries = [[OVERPASS, 0], [OVERPASS, 3000], [OVERPASS_MIRRORS[0], 0], [OVERPASS_MIRRORS[1], 0], [OVERPASS, 8000]];
     for (var t = 0; t < tries.length; t++) {
       if (tries[t][1]) await (pause || overpassPause)(tries[t][1]);
@@ -1461,7 +1463,7 @@
   /** Shops, stations and parks around the house in one request (OpenStreetMap allows few at once per user). */
   async function osmArea(net, lat, lng, pause) {
     var ll = lat.toFixed(6) + ',' + lng.toFixed(6);
-    return overpass(net, amenityClauses(ll) + transportClauses(ll) + greenClauses(ll), pause);
+    return overpass(net, amenityClauses(ll) + transportClauses(ll), pause, greenClauses(ll));
   }
 
   /* ------------------------------------------------------------------ amenities (OpenStreetMap, one query) */
@@ -1553,10 +1555,39 @@
       note: 'From OpenStreetMap: stops and stations only, not how often services run; check timetables (Traveline or National Rail). Straight-line distances.' };
   }
 
+  /**
+   * A park's outline from an Overpass "geom" answer: way points, or the outer ways of a relation.
+   * Returns the distance (m) from the house to its edge (0 inside) and its area (ha), or null without an outline.
+   */
+  function outlineOf(e) {
+    var lines = [];
+    if (e.geometry && e.geometry.length) lines.push(e.geometry);
+    (e.members || []).forEach(function (m) { if (m.geometry && m.geometry.length && m.role !== 'inner') lines.push(m.geometry); });
+    return lines.length ? lines : null;
+  }
+  function edgeDistance(e, lat, lng) {
+    var lines = outlineOf(e);
+    if (!lines) return null;
+    var kx = 111320 * Math.cos(lat * Math.PI / 180), ky = 110540, inside = false, best = Infinity, area = 0;
+    lines.forEach(function (pts) {
+      var xy = pts.map(function (p) { return [(p.lon - lng) * kx, (p.lat - lat) * ky]; });
+      for (var i = 0; i < xy.length - 1; i++) {
+        var a = xy[i], b = xy[i + 1];
+        // the house is at (0, 0): crossings of a ray to the east say whether it is inside (counted over every edge piece)
+        if ((a[1] > 0) !== (b[1] > 0) && 0 < (b[0] - a[0]) * (0 - a[1]) / (b[1] - a[1]) + a[0]) inside = !inside;
+        var dx = b[0] - a[0], dy = b[1] - a[1], len = dx * dx + dy * dy, t = len ? Math.max(0, Math.min(1, -(a[0] * dx + a[1] * dy) / len)) : 0;
+        var px = a[0] + t * dx, py = a[1] + t * dy;
+        best = Math.min(best, Math.sqrt(px * px + py * py));
+        area += a[0] * b[1] - b[0] * a[1];
+      }
+    });
+    return { distanceM: inside ? 0 : Math.round(best), areaHa: Math.round(Math.abs(area) / 2 / 10000 * 10) / 10 };
+  }
+
   /* ------------------------------------------------------------------ green space (OpenStreetMap, one query) */
   /** Parks, playing fields, nature reserves and play areas near the house (distance to the edge of their outline box). */
   async function greenAt(net, lat, lng, els) {
-    els = els || await overpass(net, greenClauses(lat.toFixed(6) + ',' + lng.toFixed(6)));
+    els = els || await overpass(net, '', null, greenClauses(lat.toFixed(6) + ',' + lng.toFixed(6)));
     var kind = function (t) {
       // the shared answer also holds shops and stations: only parks, open spaces and play areas here
       if (!/^(park|recreation_ground|nature_reserve|common|village_green|playground|garden)$/.test(t.leisure || '') && !/^(recreation_ground|village_green)$/.test(t.landuse || '') && t.boundary !== 'national_park') return '';
@@ -1567,8 +1598,9 @@
     var list = els.map(function (e) {
       var t = e.tags || {}, k = kind(t);
       if (!k || /^(private|no)$/.test(t.access || '')) return null;
-      var d, areaHa = 0;
-      if (e.bounds) {
+      var d, areaHa = 0, edge = edgeDistance(e, lat, lng);
+      if (edge) { d = edge.distanceM; areaHa = edge.areaHa; }
+      else if (e.bounds) {
         var b = e.bounds, clat = Math.max(b.minlat, Math.min(lat, b.maxlat)), clng = Math.max(b.minlon, Math.min(lng, b.maxlon));
         d = distanceM(lat, lng, clat, clng);
         areaHa = distanceM(b.minlat, b.minlon, b.maxlat, b.minlon) * distanceM(b.minlat, b.minlon, b.minlat, b.maxlon) / 10000;
@@ -2259,7 +2291,7 @@
     links: links, runAll: runAll, lookupPostcode: lookupPostcode, UA_NOTE: UA_NOTE, titleCase: titleCase, isMajor: isMajor,
     epcRecords: epcRecords, cleanEpc: cleanEpc, epcLookup: epcLookup, bandOf: bandOf, epcBreakdown: epcBreakdown, ratingWord: ratingWord,
     googleSearch: googleSearch, registerOf: registerOf,
-    parseHouse: parseHouse, geocodeHouse: geocodeHouse, floorsText: floorsText, completeEpc: completeEpc, pdSignals: pdSignals, crimeClass: crimeClass, amenitiesAt: amenitiesAt, osmArea: osmArea, politeNet: politeNet, amenityLines: amenityLines, transportAt: transportAt, transportLines: transportLines, greenAt: greenAt, greenLines: greenLines, noiseAt: noiseAt, noiseValue: noiseValue, noiseLines: noiseLines, nhoodAt: nhoodAt, nhoodShard: nhoodShard, nhoodLines: nhoodLines, crimeRateOf: crimeRateOf, crimeRateLines: crimeRateLines, residentsWithin: residentsWithin, radonAt: radonAt, clayAt: clayAt, coalAt: coalAt, pastFloods: pastFloods, streetFrom: streetFrom, pickStreet: pickStreet, broadbandSummary: broadbandSummary, mobileSummary: mobileSummary,
+    parseHouse: parseHouse, geocodeHouse: geocodeHouse, floorsText: floorsText, completeEpc: completeEpc, pdSignals: pdSignals, crimeClass: crimeClass, edgeDistance: edgeDistance, amenitiesAt: amenitiesAt, osmArea: osmArea, politeNet: politeNet, amenityLines: amenityLines, transportAt: transportAt, transportLines: transportLines, greenAt: greenAt, greenLines: greenLines, noiseAt: noiseAt, noiseValue: noiseValue, noiseLines: noiseLines, nhoodAt: nhoodAt, nhoodShard: nhoodShard, nhoodLines: nhoodLines, crimeRateOf: crimeRateOf, crimeRateLines: crimeRateLines, residentsWithin: residentsWithin, radonAt: radonAt, clayAt: clayAt, coalAt: coalAt, pastFloods: pastFloods, streetFrom: streetFrom, pickStreet: pickStreet, broadbandSummary: broadbandSummary, mobileSummary: mobileSummary,
     polygonAround: polygonAround, crime: crime, schools: schools, schoolCells: schoolCells, insuranceFactors: insuranceFactors, INSURANCE_AVERAGE: INSURANCE_AVERAGE,
     NATIONS: NATIONS, ELSEWHERE: ELSEWHERE, nationOf: nationOf, floodSources: floodSources, NRW: NRW, SEPA: SEPA, mapUrl: mapUrl, landfillWales: landfillWales, floodSource: floodSource,
     merc: merc, tileBox: tileBox, staticBox: staticBox, unmerc: unmerc, wmsBox: wmsBox, legendUrl: legendUrl

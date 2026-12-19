@@ -1234,3 +1234,19 @@ test('OpenStreetMap: a mirror answering a busy page (not map data) is skipped fo
   assert.deepStrictEqual(hosts, ['overpass-api.de', 'overpass-api.de', 'overpass.private.coffee', 'overpass.kumi.systems']);
   assert.strictEqual(els[0].tags.name, 'The Lamb');
 });
+
+test('parks: measured to the real boundary, not the outline box (a big park beside a village)', async () => {
+  const C = require('../app/src/main/assets/checks.js');
+  const lat = 51.8344, lng = -1.3472;
+  // an L-shaped park: its box covers the house, but the house is outside it (about 220 m to the west edge)
+  const park = { type: 'relation', bounds: { minlat: 51.82, minlon: -1.36, maxlat: 51.86, maxlon: -1.33 }, tags: { leisure: 'park', name: 'Big Park' },
+    members: [{ type: 'way', role: 'outer', geometry: [{ lat: 51.86, lon: -1.36 }, { lat: 51.86, lon: -1.33 }, { lat: 51.84, lon: -1.33 }, { lat: 51.84, lon: -1.344 }, { lat: 51.82, lon: -1.344 }, { lat: 51.82, lon: -1.36 }, { lat: 51.86, lon: -1.36 }] }] };
+  const inPark = { type: 'way', tags: { leisure: 'park', name: 'Green' }, geometry: [{ lat: 51.834, lon: -1.348 }, { lat: 51.834, lon: -1.346 }, { lat: 51.835, lon: -1.346 }, { lat: 51.835, lon: -1.348 }, { lat: 51.834, lon: -1.348 }] };
+  const e1 = C.edgeDistance(park, lat, -1.340);
+  assert.ok(e1.distanceM > 150 && e1.distanceM < 300, 'outside the L: ' + e1.distanceM + ' m');
+  assert.ok(e1.areaHa > 500, 'a big park: ' + e1.areaHa + ' ha');
+  assert.strictEqual(C.edgeDistance(inPark, lat, lng).distanceM, 0, 'inside a park is 0 m');
+  const net = async () => ({ status: 200, body: JSON.stringify({ elements: [park] }) });
+  const g = await C.greenAt(net, lat, -1.340);
+  assert.ok(g.nearest.distanceM > 150, 'no more "0 m" from the box');
+});
