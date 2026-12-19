@@ -1795,8 +1795,14 @@
 
   /** "Council Tax Band: E", "Council tax band - E", "Council Tax: Band E" in an advert's text. */
   function bandFromText(t) {
-    var m = /council\s*tax(?:\s*band)?\s*(?:[:\-–]\s*)?(?:band\s*)?([A-I])\b/i.exec(String(t || ''));
-    return m ? m[1].toUpperCase() : '';
+    var all = bandsFromText(t);
+    return all.length === 1 ? all[0] : '';
+  }
+  /** Every council tax band an advert mentions (an advert can contradict itself: header A, description F). */
+  function bandsFromText(t) {
+    var re = /council\s*tax(?:\s*band)?\s*(?:[:\-–]\s*)?(?:band\s*)?([A-I])\b/gi, m, out = [];
+    while ((m = re.exec(String(t || '')))) { var b = m[1].toUpperCase(); if (out.indexOf(b) < 0) out.push(b); }
+    return out;
   }
 
   /**
@@ -1810,9 +1816,10 @@
     // only the official band counts (entered by the buyer from the official search); an advert's band is a claim to confirm
     var mine = String(input.councilBand || '').toUpperCase(), band = '', from = '';
     if (mine && valid.indexOf(mine) >= 0) { band = mine; from = 'you'; }
-    var adv = bandFromText(input.advert && input.advert.text), advertBand = adv && valid.indexOf(adv) >= 0 ? adv : '';
+    var advertBands = bandsFromText(input.advert && input.advert.text).filter(function (b) { return valid.indexOf(b) >= 0; });
+    var advertBand = advertBands.join(' and ');
     var annual = band && t && t.bands[band] ? t.bands[band] : null, annualFrom = annual ? 'council' : '';
-    return { nation: nation, band: band, from: from, advertBand: advertBand, annual: annual, annualFrom: annualFrom, council: (t && t.council) || (data.location && data.location.district) || '',
+    return { nation: nation, band: band, from: from, advertBand: advertBand, advertBands: advertBands, annual: annual, annualFrom: annualFrom, council: (t && t.council) || (data.location && data.location.district) || '',
       year: (t && t.year) || '', bands: (t && t.bands) || null, parishAverage: !!(t && t.parishAverage),
       rates: nation === 'Northern Ireland' ? {} : null,
       lookup: BAND_LOOKUP[nation] || BAND_LOOKUP.England, chimnie: CHIMNIE };
@@ -1840,11 +1847,12 @@
     var value = v.band ? 'Band ' + v.band + (v.annual ? ': ' + money(v.annual) + ' a year' : '') : v.advertBand ? 'Band not confirmed' : 'Band not found yet';
     var detail = [];
     if (v.band) detail.push('Official band, entered from the band search');
-    if (v.advertBand && v.advertBand !== v.band) detail.push(v.band ? 'The advert says band ' + v.advertBand + ': the official band is used' : 'The advert says band ' + v.advertBand + ': not confirmed. The official band search is always right: check it there and add it with "Update this check"');
+    var says = v.advertBands && v.advertBands.length > 1 ? 'The advert gives two different bands (' + v.advertBands.join(' and ') + ')' : 'The advert says band ' + v.advertBand;
+    if (v.advertBand && v.advertBand !== v.band) detail.push(v.band ? says + ': the official band is used' : says + ': not confirmed. The official band search is always right: check it there and add it with "Update this check"');
     if (v.annualFrom === 'council') detail.push(v.council + ' charge for ' + v.year + (v.parishAverage ? ', including the average parish charge' : ''));
     if (!v.band && !v.advertBand) detail.push('Look the band up on the official band search, then add it with "Update this check"');
     var all = v.bands ? Object.keys(v.bands).map(function (b) { return b + ' ' + money(v.bands[b]); }).join(' · ') : '';
-    return { label: 'Council tax', value: value, detail: detail.join('; '), all: all ? 'Every band, ' + v.council + ' ' + v.year + ': ' + all : '', short: v.band ? 'Band ' + v.band : v.advertBand ? 'Advert says ' + v.advertBand + ' (unconfirmed)' : '' };
+    return { label: 'Council tax', value: value, detail: detail.join('; '), all: all ? 'Every band, ' + v.council + ' ' + v.year + ': ' + all : '', short: v.band ? 'Band ' + v.band : v.advertBand ? 'Advert says ' + v.advertBand + ' (unconfirmed)' : '', confirmed: !!v.band };
   }
 
   /* ------------------------------------------------------------------ schools (Get Information about Schools, built monthly into the app's data branch) */
@@ -2319,7 +2327,7 @@
     sparqlSales: sparqlSales, parseSales: parseSales, saleAddress: saleAddress, summariseSales: summariseSales, median: median,
     cleanApp: cleanApp, planitSearch: planitSearch, groupPlanning: groupPlanning, planitUrl: planitUrl, cleanEntity: cleanEntity, LABELS: LABELS,
     bandFrom: bandFrom, parseFloodInfo: parseFloodInfo, parseLandfill: parseLandfill, wmsUrl: wmsUrl, EA: EA,
-    licences: licences, councilTaxTable: councilTaxTable, councilTaxView: councilTaxView, councilTaxLines: councilTaxLines, bandFromText: bandFromText,
+    licences: licences, councilTaxTable: councilTaxTable, councilTaxView: councilTaxView, councilTaxLines: councilTaxLines, bandFromText: bandFromText, bandsFromText: bandsFromText,
     links: links, runAll: runAll, lookupPostcode: lookupPostcode, UA_NOTE: UA_NOTE, titleCase: titleCase, isMajor: isMajor,
     epcRecords: epcRecords, cleanEpc: cleanEpc, epcLookup: epcLookup, bandOf: bandOf, epcBreakdown: epcBreakdown, ratingWord: ratingWord,
     googleSearch: googleSearch, registerOf: registerOf,

@@ -1255,3 +1255,22 @@ test('parks: measured to the real boundary, not the outline box (a big park besi
   const g = await C.greenAt(net, lat, -1.340);
   assert.ok(g.nearest.distanceM > 150, 'no more "0 m" from the box');
 });
+
+test('council tax: an advert giving two bands is not confirmed, and every council tax line comes from the app', () => {
+  const C = require('../app/src/main/assets/checks.js');
+  const P = require('../app/src/main/assets/pdf.js');
+  assert.deepStrictEqual(C.bandsFromText('Council Tax Band: A\nTenure: Freehold\n... the house is in council tax band F with West Oxfordshire'), ['A', 'F']);
+  assert.strictEqual(C.bandFromText('Council Tax Band: A ... council tax band F'), '', 'two bands: neither is taken');
+  const t = { council: 'West Oxfordshire', year: '2026/27', bandD: 2567, bands: { A: 1711, B: 1997, C: 2282, D: 2567, E: 3137, F: 3708, G: 4278, H: 5134 } };
+  const data = { nation: 'England', councilTax: t, location: { district: 'West Oxfordshire' } };
+  const two = C.councilTaxLines(C.councilTaxView(data, { advert: { text: 'Council Tax Band: A ... council tax band F' } }));
+  assert.strictEqual(two.value, 'Band not confirmed');
+  assert.match(two.detail, /^The advert gives two different bands \(A and F\): not confirmed/);
+  const facts = [{ label: 'Council Tax Band', value: 'Band F (£3,708/yr 2026/27)', source: 'the advert text' }, { label: 'Tenure', value: 'Freehold', source: 'the advert' }];
+  const fixed = P.councilFacts(facts, two);
+  assert.deepStrictEqual(fixed[0], { label: 'Council tax', value: 'Band not confirmed', source: 'not confirmed: official band search' });
+  assert.strictEqual(fixed[1].value, 'Freehold');
+  const mine = C.councilTaxLines(C.councilTaxView(data, { councilBand: 'F', advert: { text: 'Council Tax Band: A ... council tax band F' } }));
+  assert.strictEqual(P.councilFacts(facts, mine)[0].value, 'Band F: £3,708 a year');
+  assert.strictEqual(P.councilFacts(facts, mine)[0].source, 'official band, entered');
+});

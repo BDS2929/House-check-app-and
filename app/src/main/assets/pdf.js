@@ -812,6 +812,15 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
     });
   }
 
+  /** Key facts with the council tax row from the app (the official band or "not confirmed"), never the AI's own reading. */
+  function councilFacts(facts, ctl) {
+    if (!ctl || ctl.label !== 'Council tax') return facts || [];
+    return (facts || []).map(function (f) {
+      if (!/council\s*tax/i.test(f.label || '')) return f;
+      return { label: 'Council tax', value: ctl.value, source: ctl.confirmed ? 'official band, entered' : 'not confirmed: official band search' };
+    });
+  }
+
   /** A failed check's reason in plain words: no server replies, codes or web addresses in the report. */
   function cleanReason(step, text) {
     var t = String(text || '');
@@ -933,7 +942,7 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
         data: function () { if (aml) amenitiesData(d, aml); if (trl) transportData(d, trl); if (grl) livingTable(d, 'Parks and green space', grl); if (nol) livingTable(d, 'Noise', nol); if (nbl) livingTable(d, 'The neighbourhood', nbl); } },
       { id: 'broadband', title: 'Broadband and mobile', ai: ['Broadband and mobile'], tile: bb ? { value: 'Up to ' + (bb.house ? bb.house.down : bb.postcodeBest) + ' Mbit/s', sub: bb.house ? bb.house.tier : 'Best in the postcode', color: BLUE } : null,
         data: function () { if (data && (data.broadband || data.mobile)) broadbandData(d, data); } },
-      { id: 'costs', title: 'Running costs', ai: ['Running costs and insurance'], tile: ctl ? { value: ctl.value, sub: 'Council tax · ' + cap(ctl.detail, 80), color: BLUE } : null,
+      { id: 'costs', title: 'Running costs', ai: ['Running costs and insurance'], keepSub: true, tile: ctl ? { value: ctl.value, sub: 'Council tax · ' + cap(ctl.detail, 80), color: BLUE } : null,
         data: function () { if (data) costsData(d, data, meta.input); } }
     ];
 
@@ -941,7 +950,7 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
     d.heading('Summary');
     d.tiles(TOPICS.map(function (t) {
       var a = aiFor(t)[0], rt = ratingOf(t), base = t.tile || {};
-      return { label: t.title, anchor: t.id, value: base.value || rt || 'See section', sub: a ? firstSentence(a.summary) : (base.sub || ''), color: rt ? RATING[rt] || NONE : base.color || NONE };
+      return { label: t.title, anchor: t.id, value: base.value || rt || 'See section', sub: t.keepSub && base.sub ? base.sub : a ? firstSentence(a.summary) : (base.sub || ''), color: rt ? RATING[rt] || NONE : base.color || NONE };
     }));
     d.para('Tap a tile to go to its section.', { size: 8, color: GREY, after: 4 });
     if (!r) {
@@ -956,7 +965,7 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
         d.need(Math.min(H - 120, 70 + r.key_facts.length * 17));
         d.heading('Key facts');
         d.table([{ title: 'Fact', w: 0.32 }, { title: 'Value', w: 0.43 }, { title: 'Source', w: 0.25 }],
-          r.key_facts.map(function (f) { return [{ text: f.label, color: GREY }, { text: f.value, bold: true }, { text: f.source || '', color: GREY }]; }));
+          councilFacts(r.key_facts, ctl).map(function (f) { return [{ text: f.label, color: GREY }, { text: f.value, bold: true }, { text: f.source || '', color: GREY }]; }));
       }
       d.heading('Pros', GOOD);
       if (!r.pros.length) d.para('None identified.', { color: GREY });
@@ -1011,7 +1020,7 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
     return p.base64();
   }
 
-  var api = { Pdf: Pdf, housePdf: housePdf, newFindings: newFindings, cleanReason: cleanReason, otherPriceEvents: otherPriceEvents, widthOf: widthOf, jpegSize: jpegSize };
+  var api = { Pdf: Pdf, housePdf: housePdf, newFindings: newFindings, cleanReason: cleanReason, otherPriceEvents: otherPriceEvents, councilFacts: councilFacts, widthOf: widthOf, jpegSize: jpegSize };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else window.HousePdf = api;
 })();

@@ -588,7 +588,8 @@
         return '<li><div class="ttl"><span class="mk">−</span><span style="flex:1">' + esc(p.title) + '</span><span class="chip ' + chipClass(p.severity) + '">' + esc(p.severity) + '</span></div><div class="det">' + esc(p.detail) + (p.source ? ' <span class="src">(' + esc(p.source) + ')</span>' : '') + '</div></li>';
       }) : '<li class="muted">None identified.</li>') + '</ul></div>';
       if (r.key_facts.length) {
-        html += '<div class="card"><h2>Key facts</h2><div class="facts">' + list(r.key_facts, function (f) {
+        var ctlFacts = d && d.location ? Checks.councilTaxLines(Checks.councilTaxView(d, saved.input || {})) : null;
+        html += '<div class="card"><h2>Key facts</h2><div class="facts">' + list(HousePdf.councilFacts(r.key_facts, ctlFacts), function (f) {
           return '<div class="fact"><div class="l">' + esc(f.label) + '</div><div class="v">' + esc(f.value) + '</div>' + (f.source ? '<div class="src">' + esc(f.source) + '</div>' : '') + '</div>';
         }) + '</div></div>';
       }
