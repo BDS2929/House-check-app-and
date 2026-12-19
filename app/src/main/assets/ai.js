@@ -36,7 +36,7 @@
     'Designations',
     'Crime',
     'Schools',
-    'Amenities and transport',
+    'Living here',
     'Broadband and mobile',
     'Running costs and insurance',
     'Market evidence'
@@ -279,6 +279,10 @@
       else if (fl.pastFloodNote) out.push('PAST FLOODING: not open data here. ' + fl.pastFloodNote);
     }
 
+    [['GREEN SPACE (OpenStreetMap)', data.green, 'greenLines'], ['ROAD NOISE (Defra modelled noise maps 2022)', data.noise, 'noiseLines'], ['NEIGHBOURHOOD (deprivation 2025 and Census 2021, compared with England and Wales)', data.neighbourhood, 'nhoodLines']].forEach(function (x) {
+      var l = x[1] && Checks && Checks[x[2]] ? Checks[x[2]](x[1]) : null;
+      if (l) out.push(x[0] + ': ' + l.head + ' ' + l.rows.map(function (r) { return r[0] + ': ' + r[1]; }).join('; ') + '.');
+    });
     var trl = data.transport && Checks && Checks.transportLines ? Checks.transportLines(data.transport) : null;
     if (trl) out.push('TRANSPORT (OpenStreetMap stops and stations, straight-line distance, not service frequency): ' + trl.head + ' ' + trl.rows.map(function (r) { return r[0] + ': ' + r[1]; }).join('; ') + '.');
     var aml = data.amenities && Checks && Checks.amenityLines ? Checks.amenityLines(data.amenities) : null;

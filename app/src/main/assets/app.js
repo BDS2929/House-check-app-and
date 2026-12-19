@@ -372,7 +372,7 @@
   var STEP_LABELS = {
     postcode: 'Postcode', sales: 'Sale history', epc: 'Energy certificate (EPC)', broadband: 'Broadband', mobile: '4G and 5G',
     advert: 'The advert', position: 'The house on the map', agent: 'The estate agent\'s advert (photos, floor plan)', planning: 'Planning applications', designations: 'Designations',
-    flood: 'Flood risk', landfill: 'Historic landfill', hazards: 'Radon, subsidence, coal mining', crime: 'Crime', schools: 'Schools', amenities: 'Shops, GP and cafés', transport: 'Stations and bus stops', counciltax: 'Council tax', ai: 'Writing the report'
+    flood: 'Flood risk', landfill: 'Historic landfill', hazards: 'Radon, subsidence, coal mining', crime: 'Crime', schools: 'Schools', amenities: 'Shops, GP and cafés', transport: 'Stations and bus stops', green: 'Parks and green space', noise: 'Road noise', neighbourhood: 'The neighbourhood', counciltax: 'Council tax', ai: 'Writing the report'
   };
 
   function setStep(id, state, text) {
@@ -431,7 +431,7 @@
     var data = null, result = null, aiError = '';
     // Progress: the data checks take the first 38% (40% before the AI), the AI the rest
     var dataEnd = key ? 38 : 100, pct = 0, lastSent = -1, lastTime = 0, label = 'Starting…';
-    var WEIGHT = { postcode: 2, sales: 7, epc: 10, broadband: 11, mobile: 12, advert: 16, position: 17, planning: 23, designations: 26, flood: 31, landfill: 32, hazards: 33, crime: 35, schools: 37, amenities: 38, transport: 38.5, counciltax: 39 };
+    var WEIGHT = { postcode: 2, sales: 7, epc: 10, broadband: 11, mobile: 12, advert: 16, position: 17, planning: 23, designations: 26, flood: 31, landfill: 32, hazards: 33, crime: 35, schools: 37, amenities: 38, transport: 38.3, green: 38.5, noise: 38.7, neighbourhood: 38.9, counciltax: 39 };
     function setPct(n, text) {
       pct = Math.max(pct, Math.min(100, Math.round(n)));
       if (text) label = text;
@@ -604,7 +604,7 @@
         return '<details class="sec"><summary><span class="ttl">' + esc(s.title) + '</span><span class="chip ' + chipClass(s.rating) + '">' + esc(s.rating) + '</span></summary><div class="body"><p>' + esc(s.summary) + '</p>' +
           (HousePdf.newFindings(s).length ? '<ul class="find">' + list(HousePdf.newFindings(s), function (f) { return '<li>' + esc(f.text) + (f.source ? ' <span class="src">(' + esc(f.source) + ')</span>' : '') + '</li>'; }) + '</ul>' : '') + rooms +
           (s.title === 'Layout and floor plan' ? shotsHtml(pics.floorplan, 'Floor plan') : s.title === 'Energy and construction' ? shotsHtml(pics.epc, 'EPC') : '') +
-          (s.title === 'Crime' && d && d.crime ? '<h3>The figures</h3>' + crimeHtml(d.crime) : '') + (s.title === 'Amenities and transport' && d && (d.amenities || d.transport) ? '<h3>The figures</h3>' + amenityTable(d.amenities) + transportTable(d.transport) : '') + '</div></details>';
+          (s.title === 'Crime' && d && d.crime ? '<h3>The figures</h3>' + crimeHtml(d.crime) : '') + (s.title === 'Living here' && d ? '<h3>The figures</h3>' + livingHtml(d) : '') + '</div></details>';
       });
       var q = r.questions;
       [['Questions for the agent or seller', q.agent], ['Questions for your solicitor', q.solicitor], ['Questions for your surveyor', q.surveyor]].forEach(function (g) {
@@ -1114,6 +1114,17 @@
   }
 
   /** The crime figures and every crime recorded near the house. */
+  /** Amenities, transport, green space, road noise and the neighbourhood. */
+  function livingHtml(d) {
+    var part = function (title, l, good) {
+      if (!l) return '';
+      return '<h3>' + esc(title) + '</h3>' + (l.head ? '<p><b class="' + (good == null ? '' : good ? 'hz-good' : 'hz-warn') + '">' + esc(l.head) + '</b></p>' : '') + '<table class="t">' +
+        l.rows.map(function (r) { return '<tr><td>' + esc(r[0]) + '</td><td>' + esc(r[1]) + '</td></tr>'; }).join('') + '</table><p class="src">' + esc(l.note) + '</p>';
+    };
+    var g = d.green ? Checks.greenLines(d.green) : null, n = d.noise ? Checks.noiseLines(d.noise) : null, nb = d.neighbourhood ? Checks.nhoodLines(d.neighbourhood) : null;
+    return amenityTable(d.amenities) + transportTable(d.transport) + part('Parks and green space', g, g && g.rating !== 'Little mapped nearby' && g.rating !== 'A walk away') +
+      part('Road noise', n, n && (n.rating === 'Quiet' || n.rating === 'Moderate')) + part('The neighbourhood', nb, null);
+  }
   /** Stations and bus stops near the house. */
   function transportTable(tr) {
     var l = tr ? Checks.transportLines(tr) : null;
@@ -1167,7 +1178,7 @@
       body += '<p class="small">Catchment areas are set by the council and change every year: check the council\'s admissions pages for each school\'s last allocation distance. <a href="' + esc(sc.admissionsUrl) + '">How school places are given</a>.</p><p class="src">' + esc(SCHOOL_SOURCE[d.nation] || SCHOOL_SOURCE.England) + (sc.built ? ' (' + esc(sc.built) + ')' : '') + '. Distances are in a straight line.</p>';
       h += sec('Schools', (sc.primary.length + sc.secondary.length) + ' nearby', body);
     } else if (d.steps && d.steps.schools && d.steps.schools.state === 'fail') h += sec('Schools', 'not checked', '<p class="small muted">' + esc(d.steps.schools.text) + '</p>');
-    if ((d.amenities || d.transport) && !(saved.report && (saved.report.sections || []).some(function (s) { return s.title === 'Amenities and transport'; }))) h += sec('Amenities and transport', d.amenities ? d.amenities.walkable + ' of ' + d.amenities.items.length + ' in 10 min' : 'transport', amenityTable(d.amenities) + transportTable(d.transport));
+    if ((d.amenities || d.transport || d.green || d.noise || d.neighbourhood) && !(saved.report && (saved.report.sections || []).some(function (s) { return s.title === 'Living here'; }))) h += sec('Living here', d.amenities ? d.amenities.walkable + ' of ' + d.amenities.items.length + ' in 10 min' : 'the area', livingHtml(d));
     // crime: inside the report's own Crime section when there is one, so it appears once
     var crimeInReport = saved.report && (saved.report.sections || []).some(function (s) { return s.title === 'Crime'; });
     if (d.crime && !crimeInReport) h += sec('Crime', d.crime.total + ' in a year', crimeHtml(d.crime));

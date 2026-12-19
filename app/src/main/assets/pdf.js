@@ -424,7 +424,7 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
     this.y += 6;
   };
 
-  var STEP = { postcode: 'Postcode', sales: 'Sale history', advert: 'Advert search', agent: 'Estate agent\'s page', broadband: 'Broadband', mobile: 'Mobile coverage', crime: 'Crime', schools: 'Schools', amenities: 'Amenities', transport: 'Transport', epc: 'EPC', planning: 'Planning applications', designations: 'Designations', flood: 'Flood risk', landfill: 'Historic landfill', hazards: 'Radon, subsidence and coal mining' };
+  var STEP = { postcode: 'Postcode', sales: 'Sale history', advert: 'Advert search', agent: 'Estate agent\'s page', broadband: 'Broadband', mobile: 'Mobile coverage', crime: 'Crime', schools: 'Schools', amenities: 'Amenities', transport: 'Transport', green: 'Green space', noise: 'Road noise', neighbourhood: 'Neighbourhood', epc: 'EPC', planning: 'Planning applications', designations: 'Designations', flood: 'Flood risk', landfill: 'Historic landfill', hazards: 'Radon, subsidence and coal mining' };
   var EPC_COL = { A: '#008054', B: '#19B459', C: '#8DCE46', D: '#FFD500', E: '#FCAA65', F: '#EF8023', G: '#E9153B' };
 
   /* An EPC rating chart like the certificate's: bands A to G, with the current and potential ratings. */
@@ -766,6 +766,14 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
       }
     }
   }
+  /** One part of Living here: its line, its table and where the figures come from. */
+  function livingTable(d, title, l) {
+    d.sub(title);
+    if (l.head) d.para(l.head, { size: 10, bold: true });
+    d.table([{ title: title, w: 0.38 }, { title: '', w: 0.62 }], l.rows.map(function (r) { return [{ text: r[0], color: GREY }, r[1]]; }));
+    d.para(l.note, { size: 8, color: GREY });
+  }
+
   /** Stations and bus stops near the house. */
   function transportData(d, trl) {
     d.sub('Transport');
@@ -857,7 +865,7 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
     function ratingOf(t) { var a = aiFor(t); if (!a.length) return null; return a.slice().sort(function (x, y) { return (WORST[y.rating] || 0) - (WORST[x.rating] || 0); })[0].rating; }
     function firstSentence(x) { var m = /^(.{20,120}?[.!?])\s/.exec(String(x || '') + ' '); return m ? m[1] : String(x || ''); }
     var hz = data && data.hazards, cr = data && data.crime, sc = data && data.schools, bb = data && data.broadband, rl = restrictionsList(r, data);
-    var tr = data && data.transport, trl = tr && Checks.transportLines ? Checks.transportLines(tr) : null, am = data && data.amenities, aml = am && Checks.amenityLines ? Checks.amenityLines(am) : null, amNear = am && am.items.filter(function (x) { return (x.key === 'supermarket' || x.key === 'shop') && x.nearest; }).sort(function (a, b) { return a.nearest.distanceM - b.nearest.distanceM; })[0];
+    var grl = data && data.green && Checks.greenLines ? Checks.greenLines(data.green) : null, nol = data && data.noise && Checks.noiseLines ? Checks.noiseLines(data.noise) : null, nbl = data && data.neighbourhood && Checks.nhoodLines ? Checks.nhoodLines(data.neighbourhood) : null, tr = data && data.transport, trl = tr && Checks.transportLines ? Checks.transportLines(tr) : null, am = data && data.amenities, aml = am && Checks.amenityLines ? Checks.amenityLines(am) : null, amNear = am && am.items.filter(function (x) { return (x.key === 'supermarket' || x.key === 'shop') && x.nearest; }).sort(function (a, b) { return a.nearest.distanceM - b.nearest.distanceM; })[0];
     var ctl = data && data.location ? Checks.councilTaxLines(Checks.councilTaxView(data, meta.input || {})) : null, epcL = data && data.epc && data.epc.latest;
     var TOPICS = [
       { id: 'price', title: 'Price and sales', ai: ['Listing and sale history', 'Market evidence'], tile: tileOf('Last sold'),
@@ -891,11 +899,11 @@ var HELV_B = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 3
         data: function () { if (cr) crimePdf(d, cr); } },
       { id: 'schools', title: 'Schools', ai: ['Schools'], tile: sc && (sc.primary[0] || sc.secondary[0]) ? (function (o) { return { value: o.ofsted ? cap(o.ofsted, 24) : (o.distanceM >= 1000 ? (o.distanceM / 1000).toFixed(1) + ' km' : o.distanceM + ' m'), sub: 'Nearest: ' + cap(o.name, 60) + ' (' + (o.distanceM >= 1000 ? (o.distanceM / 1000).toFixed(1) + ' km' : o.distanceM + ' m') + ')', color: BLUE }; })(sc.primary[0] || sc.secondary[0]) : null,
         data: function () { if (sc) schoolsData(d, data); } },
-      { id: 'amenities', title: 'Amenities and transport', ai: ['Amenities and transport'], tile: aml || trl ? {
-          value: aml ? aml.rating : trl.rating + ' transport',
-          sub: [aml && am.walkable + ' of ' + am.items.length + ' amenities in 10 min', trl && trl.short].filter(Boolean).join(' · '),
+      { id: 'amenities', title: 'Living here', ai: ['Living here'], tile: aml || trl || grl || nol || nbl ? {
+          value: aml ? aml.rating : trl ? trl.rating + ' transport' : grl ? grl.rating : nol ? nol.rating + ' road noise' : nbl.rating,
+          sub: [aml && am.walkable + '/' + am.items.length + ' amenities in 10 min', trl && trl.short, grl && grl.short, nol && nol.short, nbl && nbl.d && 'deprivation ' + data.neighbourhood.d + '/10'].filter(Boolean).join(' · '),
           color: aml ? (am.walkable >= 4 ? GOOD : am.walkable >= 1 ? WARN : BAD) : BLUE } : null,
-        data: function () { if (aml) amenitiesData(d, aml); if (trl) transportData(d, trl); } },
+        data: function () { if (aml) amenitiesData(d, aml); if (trl) transportData(d, trl); if (grl) livingTable(d, 'Parks and green space', grl); if (nol) livingTable(d, 'Road noise', nol); if (nbl) livingTable(d, 'The neighbourhood', nbl); } },
       { id: 'broadband', title: 'Broadband and mobile', ai: ['Broadband and mobile'], tile: bb ? { value: 'Up to ' + (bb.house ? bb.house.down : bb.postcodeBest) + ' Mbit/s', sub: bb.house ? bb.house.tier : 'Best in the postcode', color: BLUE } : null,
         data: function () { if (data && (data.broadband || data.mobile)) broadbandData(d, data); } },
       { id: 'costs', title: 'Running costs', ai: ['Running costs and insurance'], tile: ctl ? { value: ctl.value, sub: 'Council tax · ' + cap(ctl.detail, 80), color: BLUE } : null,

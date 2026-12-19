@@ -197,7 +197,8 @@
       district: r.admin_district || '', ward: r.admin_ward || '', parish: r.parish || '',
       county: r.admin_county || '', region: r.region || '', country: r.country || '',
       constituency: r.parliamentary_constituency || '', districtCode: (r.codes && r.codes.admin_district) || '',
-      pfa: r.pfa || '', pfaCode: (r.codes && r.codes.pfa) || ''
+      pfa: r.pfa || '', pfaCode: (r.codes && r.codes.pfa) || '',
+      lsoa: (r.codes && (r.codes.lsoa21 || r.codes.lsoa)) || '', lsoaName: r.lsoa21 || r.lsoa || ''
     };
   }
 
@@ -1453,6 +1454,132 @@
       note: 'From OpenStreetMap: stops and stations only, not how often services run; check timetables (Traveline or National Rail). Straight-line distances.' };
   }
 
+  /* ------------------------------------------------------------------ green space (OpenStreetMap, one query) */
+  /** Parks, playing fields, nature reserves and play areas near the house (distance to the edge of their outline box). */
+  async function greenAt(net, lat, lng) {
+    var ll = lat.toFixed(6) + ',' + lng.toFixed(6);
+    var q = '[out:json][timeout:25];(' +
+      'nwr["leisure"~"^(park|recreation_ground|nature_reserve|common|village_green|playground|garden)$"](around:2000,' + ll + ');' +
+      'nwr["landuse"~"^(recreation_ground|village_green)$"](around:2000,' + ll + ');' +
+      'nwr["boundary"="national_park"](around:2000,' + ll + ');' +
+      ');out tags bb;';
+    var res = await net({ url: 'https://overpass-api.de/api/interpreter?data=' + encodeURIComponent(q), timeout: 45 });
+    var els = parseJson(res, 'OpenStreetMap').elements || [];
+    var kind = function (t) {
+      if (t.leisure === 'playground') return 'play';
+      if (t.leisure === 'garden' && !/^(yes|public|permissive)$/.test(t.access || '') && !t.name) return '';   // private gardens are mapped too
+      return 'green';
+    };
+    var list = els.map(function (e) {
+      var t = e.tags || {}, k = kind(t);
+      if (!k || /^(private|no)$/.test(t.access || '')) return null;
+      var d, areaHa = 0;
+      if (e.bounds) {
+        var b = e.bounds, clat = Math.max(b.minlat, Math.min(lat, b.maxlat)), clng = Math.max(b.minlon, Math.min(lng, b.maxlon));
+        d = distanceM(lat, lng, clat, clng);
+        areaHa = distanceM(b.minlat, b.minlon, b.maxlat, b.minlon) * distanceM(b.minlat, b.minlon, b.minlat, b.maxlon) / 10000;
+      } else if (e.lat != null) d = distanceM(lat, lng, e.lat, e.lon);
+      else return null;
+      return { kind: k, name: t.name || '', type: t.leisure || t.landuse || (t.boundary === 'national_park' ? 'national park' : ''), distanceM: Math.round(d), areaHa: Math.round(areaHa * 10) / 10 };
+    }).filter(Boolean).sort(function (a, b) { return a.distanceM - b.distanceM; });
+    var green = list.filter(function (x) { return x.kind === 'green'; }), play = list.filter(function (x) { return x.kind === 'play'; });
+    // a large green space (2 ha or more, about three football pitches) counts for walks and play
+    var big = green.filter(function (x) { return x.areaHa >= 2; });
+    var w = function (x) { return x ? { name: x.name, type: x.type, distanceM: x.distanceM, walkMin: walkMin(x.distanceM), areaHa: x.areaHa } : null; };
+    return { nearest: w(green[0]), large: w(big[0]), play: w(play[0]), within800: green.filter(function (x) { return x.distanceM <= 800; }).length };
+  }
+  function greenLines(g) {
+    if (!g) return null;
+    var n = g.nearest, L = g.large;
+    var rating = n && n.distanceM <= 300 && L && L.distanceM <= 1000 ? 'Plenty nearby' : n && n.distanceM <= 800 ? 'Some nearby' : n ? 'A walk away' : 'Little mapped nearby';
+    var nm = function (x) { return (x.name || 'Unnamed ' + String(x.type).replace(/_/g, ' ')) + ', ' + km(x.distanceM) + ' (about ' + x.walkMin + ' min)'; };
+    var rows = [['Nearest green space', n ? nm(n) : 'None within 2 km']];
+    if (L && (!n || L.distanceM !== n.distanceM)) rows.push(['Nearest large park or open space', nm(L) + (L.areaHa ? ', about ' + L.areaHa + ' ha' : '')]);
+    rows.push(['Play area', g.play ? nm(g.play) : 'None within 2 km']);
+    rows.push(['Green spaces within a 10-minute walk', String(g.within800)]);
+    return { rating: rating, rows: rows, head: rating + ': ' + (n ? 'nearest green space ' + km(n.distanceM) : 'no green space mapped within 2 km') + (L ? ', a large one ' + km(L.distanceM) : '') + '.',
+      short: n ? 'park ' + km(n.distanceM) : 'no park nearby',
+      note: 'From OpenStreetMap: parks, playing fields, commons, nature reserves and play areas; distance to the edge of each. Countryside paths and fields are not counted.' };
+  }
+
+  /* ------------------------------------------------------------------ road noise (Defra strategic noise maps, England) */
+  var NOISE = { base: 'https://environment.data.gov.uk/spatialdata/road-noise-all-metrics-england-round-4/wms', day: 'Road_Noise_LAeq16hr_England_Round_4_All', night: 'Road_Noise_Lnight_England_Round_4_All' };
+  /** The noise level (dB) in a GetFeatureInfo answer: a band such as "55.0-59.9" or a number. */
+  function noiseValue(j) {
+    var best = null;
+    ((j && j.features) || []).forEach(function (f) {
+      var p = f.properties || {};
+      Object.keys(p).forEach(function (k) {
+        var v = p[k];
+        if (typeof v === 'string') { var m = v.match(/(\d{2,3}(?:\.\d+)?)\s*(?:-|–|to)\s*(\d{2,3}(?:\.\d+)?)/) || v.match(/>=?\s*(\d{2,3})/); if (m) v = parseFloat(m[1]); else v = parseFloat(v); }
+        if (typeof v === 'number' && isFinite(v) && v >= 30 && v <= 120 && (best == null || v > best)) best = v;
+      });
+    });
+    return best;
+  }
+  async function noiseAt(net, lat, lng) {
+    var box = boxAround(lat, lng, 25), out = {};
+    for (var k of ['day', 'night']) {
+      var src = { base: NOISE.base, layer: NOISE[k] };
+      var j = parseJson(await net({ url: wmsUrl(src, 'GetFeatureInfo', box, 51, '&query_layers=' + src.layer + '&i=25&j=25&info_format=application/json&feature_count=5'), timeout: 40 }), 'Road noise map');
+      out[k] = noiseValue(j);
+      // a map answer we cannot read is "not checked", never "quiet"
+      if (out[k] == null && ((j && j.features) || []).length) throw new Error('Road noise map: level not read (' + JSON.stringify(j.features[0].properties || {}).slice(0, 120) + ')');
+    }
+    return out;
+  }
+  function noiseLines(n) {
+    if (!n) return null;
+    var d = n.day, rating = d == null ? 'Quiet' : d < 60 ? 'Moderate' : d < 65 ? 'Noisy' : 'Very noisy';
+    var lvl = function (v, floor) { return v == null ? 'below ' + floor + ' dB (outside the mapped noise bands)' : 'about ' + Math.round(v) + ' dB'; };
+    return { rating: rating,
+      head: rating + ' road traffic: ' + (d == null ? 'the house is outside the mapped road noise bands' : lvl(d) + ' on average from 7 am to 11 pm') + '.',
+      rows: [['Daytime average (7 am to 11 pm)', lvl(n.day, 50)], ['Night (11 pm to 7 am)', lvl(n.night, 45)]],
+      short: d == null ? 'road noise: quiet' : 'road noise ' + Math.round(d) + ' dB',
+      note: 'Defra strategic noise maps (2022, England): modelled road traffic noise outside the building, not measured. For scale: 55 dB is where the World Health Organization says road noise starts to harm health; a busy main road is 70 dB or more. Rail and aircraft noise are not included.' };
+  }
+
+  /* ------------------------------------------------------------------ the neighbourhood (deprivation and Census 2021) */
+  function nhoodShard(code) { return code.slice(0, 3) + Math.floor(parseInt(code.slice(3), 10) / 1000); }
+  async function nhoodAt(net, lsoa) {
+    if (!/^[EW]01\d{6}$/.test(lsoa || '')) return null;
+    var res = await net({ url: DATA_URL + 'nhood/' + nhoodShard(lsoa) + '.json', timeout: 40 });
+    if (res.status === 404) return null;
+    var row = parseJson(res, 'Neighbourhood figures')[lsoa];
+    if (!row) return null;
+    var ix = await net({ url: DATA_URL + 'nhood/index.json', timeout: 40 });
+    var nat = ix.status === 200 ? parseJson(ix, 'Neighbourhood figures').national : null;
+    return { lsoa: lsoa, d: row.d || null, r: row.r || null, a: row.a || null, t: row.t || null, h: row.h || null, national: nat };
+  }
+  function pct(x, of) { return of ? Math.round(x / of * 100) : 0; }
+  function nhoodLines(nb) {
+    if (!nb) return null;
+    var rows = [], n = nb.national || {};
+    var dep = nb.d ? (nb.d <= 2 ? 'Among the most deprived 20% of neighbourhoods in England' : nb.d <= 4 ? 'More deprived than average' : nb.d <= 6 ? 'Around the middle' : nb.d <= 8 ? 'Less deprived than average' : 'Among the least deprived 20% in England') : '';
+    if (nb.d) rows.push(['Deprivation (2025)', 'Decile ' + nb.d + ' of 10: ' + dep.charAt(0).toLowerCase() + dep.slice(1) + ' (1 is the most deprived tenth, 10 the least)']);
+    if (nb.a) {
+      var at = nb.a.reduce(function (x, y) { return x + y; }, 0), nt = n.a ? n.a.reduce(function (x, y) { return x + y; }, 0) : 0;
+      var cmp = function (i) { return pct(nb.a[i], at) + '%' + (nt ? ' (England and Wales ' + pct(n.a[i], nt) + '%)' : ''); };
+      rows.push(['Children under 15', cmp(0)]); rows.push(['Aged 15 to 29', cmp(1)]); rows.push(['Aged 30 to 64', cmp(2)]); rows.push(['Aged 65 and over', cmp(3)]);
+    }
+    if (nb.t && nb.t[3]) {
+      var tc = function (i) { return pct(nb.t[i], nb.t[3]) + '%' + (n.t && n.t[3] ? ' (England and Wales ' + pct(n.t[i], n.t[3]) + '%)' : ''); };
+      rows.push(['Homes owned', tc(0)]); rows.push(['Social rented', tc(1)]); rows.push(['Private rented', tc(2)]);
+    }
+    if (nb.h && nb.h[2]) {
+      var hc = function (i) { return pct(nb.h[i], nb.h[2]) + '%' + (n.h && n.h[2] ? ' (England and Wales ' + pct(n.h[i], n.h[2]) + '%)' : ''); };
+      rows.push(['Households with dependent children', hc(1)]); rows.push(['People living alone', hc(0)]);
+    }
+    var bits = [];
+    if (nb.t && nb.t[3]) bits.push(pct(nb.t[0], nb.t[3]) + '% owner-occupied');
+    if (nb.h && nb.h[2]) bits.push(pct(nb.h[1], nb.h[2]) + '% families with children');
+    if (nb.a) bits.push(pct(nb.a[3], nb.a.reduce(function (x, y) { return x + y; }, 0)) + '% aged 65+');
+    return { rating: nb.d ? 'Decile ' + nb.d + ' of 10' : 'Census 2021', dep: dep, rows: rows,
+      head: (dep ? dep + ' (deprivation decile ' + nb.d + ' of 10). ' : '') + (bits.length ? 'The neighbourhood: ' + bits.join(', ') + '.' : ''),
+      short: (nb.d ? 'deprivation ' + nb.d + '/10 · ' : '') + bits.slice(0, 2).join(' · '),
+      note: 'The neighbourhood is the Census area (LSOA) around the postcode, about 1,500 people. Deprivation: English Indices of Deprivation 2025 (income, jobs, health, education, crime, housing and living environment; England only). People and homes: Census 2021.' };
+  }
+
   /* ------------------------------------------------------------------ council tax (each council's Band D, built monthly from public data into the app's data branch) */
 
   var COUNCIL_TAX_URL = 'https://raw.githubusercontent.com/BDS2929/House-check-app-and/data/counciltax.json';
@@ -1516,7 +1643,7 @@
     year = year || new Date().getFullYear();
     return 'Public data used under the Open Government Licence v3.0. Contains HM Land Registry data © Crown copyright and database right ' + year +
       '. © Environment Agency copyright and/or database right ' + year + '. Contains Natural Resources Wales information © Natural Resources Wales and database right. © SEPA. ' +
-      'Contains public sector information on energy certificates, planning, crime, schools, council tax, broadband and mobile coverage. Map data © Google. Amenities and transport © OpenStreetMap contributors, available under the Open Database Licence (ODbL).';
+      'Contains public sector information on energy certificates, planning, crime, schools, council tax, broadband and mobile coverage. Map data © Google. Amenities, transport and green space © OpenStreetMap contributors, available under the Open Database Licence (ODbL). Road noise © Department for Environment, Food & Rural Affairs. Deprivation: English Indices of Deprivation 2025 (MHCLG). Census 2021 (ONS).';
   }
 
   /** The council tax as words, for the report, the PDF and the AI. */
@@ -1942,6 +2069,25 @@
       return tr;
     });
 
+    data.green = await attempt('green', 'Parks and green space nearby…', async function () {
+      var g = await greenAt(net, lat, lng);
+      note('green', 'ok', greenLines(g).head);
+      return g;
+    });
+
+    if (nation === 'England') data.noise = await attempt('noise', 'Road noise at the house…', async function () {
+      var n = await noiseAt(net, lat, lng);
+      note('noise', 'ok', noiseLines(n).head);
+      return n;
+    });
+
+    if (nation === 'England' || nation === 'Wales') data.neighbourhood = await attempt('neighbourhood', 'The neighbourhood: deprivation and Census…', async function () {
+      var nb = await nhoodAt(net, data.location.lsoa);
+      if (!nb) { note('neighbourhood', 'ok', 'No neighbourhood figures for this postcode'); return null; }
+      note('neighbourhood', 'ok', nhoodLines(nb).head);
+      return nb;
+    });
+
     if (nation === 'Northern Ireland') data.councilTax = notHere('counciltax', 'counciltax');
     else data.councilTax = await attempt('counciltax', 'Council tax for this council…', async function () {
       var t = await councilTaxTable(net, nation, data.location.districtCode, data.location.district);
@@ -1966,7 +2112,7 @@
     links: links, runAll: runAll, lookupPostcode: lookupPostcode, UA_NOTE: UA_NOTE, titleCase: titleCase, isMajor: isMajor,
     epcRecords: epcRecords, cleanEpc: cleanEpc, epcLookup: epcLookup, bandOf: bandOf, epcBreakdown: epcBreakdown, ratingWord: ratingWord,
     googleSearch: googleSearch, registerOf: registerOf,
-    parseHouse: parseHouse, geocodeHouse: geocodeHouse, floorsText: floorsText, completeEpc: completeEpc, pdSignals: pdSignals, crimeClass: crimeClass, amenitiesAt: amenitiesAt, amenityLines: amenityLines, transportAt: transportAt, transportLines: transportLines, crimeRateOf: crimeRateOf, crimeRateLines: crimeRateLines, residentsWithin: residentsWithin, radonAt: radonAt, clayAt: clayAt, coalAt: coalAt, pastFloods: pastFloods, streetFrom: streetFrom, pickStreet: pickStreet, broadbandSummary: broadbandSummary, mobileSummary: mobileSummary,
+    parseHouse: parseHouse, geocodeHouse: geocodeHouse, floorsText: floorsText, completeEpc: completeEpc, pdSignals: pdSignals, crimeClass: crimeClass, amenitiesAt: amenitiesAt, amenityLines: amenityLines, transportAt: transportAt, transportLines: transportLines, greenAt: greenAt, greenLines: greenLines, noiseAt: noiseAt, noiseValue: noiseValue, noiseLines: noiseLines, nhoodAt: nhoodAt, nhoodShard: nhoodShard, nhoodLines: nhoodLines, crimeRateOf: crimeRateOf, crimeRateLines: crimeRateLines, residentsWithin: residentsWithin, radonAt: radonAt, clayAt: clayAt, coalAt: coalAt, pastFloods: pastFloods, streetFrom: streetFrom, pickStreet: pickStreet, broadbandSummary: broadbandSummary, mobileSummary: mobileSummary,
     polygonAround: polygonAround, crime: crime, schools: schools, schoolCells: schoolCells, insuranceFactors: insuranceFactors, INSURANCE_AVERAGE: INSURANCE_AVERAGE,
     NATIONS: NATIONS, ELSEWHERE: ELSEWHERE, nationOf: nationOf, floodSources: floodSources, NRW: NRW, SEPA: SEPA, mapUrl: mapUrl, landfillWales: landfillWales, floodSource: floodSource,
     merc: merc, tileBox: tileBox, staticBox: staticBox, unmerc: unmerc, wmsBox: wmsBox, legendUrl: legendUrl

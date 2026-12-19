@@ -1124,3 +1124,43 @@ test('transport: nearest station, tram or metro, and bus stops, without heritage
   assert.match(l.head, /station 1\.0 km.*2 bus stops within a 5-minute walk/);
   assert.match(l.rows[1][1], /^Tackley/);
 });
+
+test('green space: nearest, large and play area, private gardens left out', async () => {
+  const C = require('../app/src/main/assets/checks.js');
+  const net = async () => ({ status: 200, body: JSON.stringify({ elements: [
+    { type: 'way', bounds: { minlat: 51.8352, minlon: -1.2970, maxlat: 51.8356, maxlon: -1.2960 }, tags: { leisure: 'park', name: 'Pocket Park' } },
+    { type: 'way', bounds: { minlat: 51.8380, minlon: -1.3000, maxlat: 51.8420, maxlon: -1.2900 }, tags: { leisure: 'recreation_ground', name: 'Rec' } },
+    { type: 'way', bounds: { minlat: 51.8350, minlon: -1.2964, maxlat: 51.8351, maxlon: -1.2962 }, tags: { leisure: 'garden' } },
+    { type: 'node', lat: 51.8360, lon: -1.2963, tags: { leisure: 'playground' } }] }) });
+  const g = await C.greenAt(net, 51.8350, -1.2963);
+  assert.strictEqual(g.nearest.name, 'Pocket Park');
+  assert.strictEqual(g.large.name, 'Rec');
+  assert.ok(g.large.areaHa >= 2);
+  assert.strictEqual(g.play.distanceM, 111);
+  assert.strictEqual(C.greenLines(g).rating, 'Plenty nearby');
+});
+
+test('road noise: the level from a band or a number, quiet when outside the bands', () => {
+  const C = require('../app/src/main/assets/checks.js');
+  assert.strictEqual(C.noiseValue({ features: [{ properties: { NoiseClass: '60.0-64.9' } }] }), 60);
+  assert.strictEqual(C.noiseValue({ features: [{ properties: { GRAY_INDEX: 57.3 } }] }), 57.3);
+  assert.strictEqual(C.noiseValue({ features: [] }), null);
+  assert.strictEqual(C.noiseLines({ day: null, night: null }).rating, 'Quiet');
+  assert.strictEqual(C.noiseLines({ day: 66, night: 58 }).rating, 'Very noisy');
+});
+
+test('neighbourhood: deprivation decile and Census shares against England and Wales', async () => {
+  const C = require('../app/src/main/assets/checks.js');
+  assert.strictEqual(C.nhoodShard('E01028521'), 'E0128');
+  assert.strictEqual(C.nhoodShard('W01000123'), 'W010');
+  const urls = [];
+  const net = async (o) => { urls.push(o.url); return o.url.endsWith('index.json')
+    ? { status: 200, body: JSON.stringify({ national: { a: [10, 11, 27, 11], t: [61, 17, 20, 100], h: [30, 28, 100] } }) }
+    : { status: 200, body: JSON.stringify({ E01028521: { d: 9, r: 30000, a: [300, 200, 700, 300], t: [400, 50, 50, 500], h: [100, 200, 500] } }) }; };
+  const nb = await C.nhoodAt(net, 'E01028521');
+  assert.match(urls[0], /\/data\/nhood\/E0128\.json$/);
+  const l = C.nhoodLines(nb);
+  assert.match(l.head, /^Among the least deprived 20% in England \(deprivation decile 9 of 10\)\. The neighbourhood: 80% owner-occupied, 40% families with children, 20% aged 65\+\./);
+  assert.ok(l.rows.some((r) => r[0] === 'Homes owned' && r[1] === '80% (England and Wales 61%)'));
+  assert.strictEqual(await C.nhoodAt(net, 'S01000001'), null);
+});
