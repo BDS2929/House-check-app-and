@@ -456,8 +456,7 @@ def pick(head, pattern, required=True):
 WIMD_PAGE = 'https://www.gov.wales/welsh-index-multiple-deprivation-2025'
 SIMD_CSV = 'https://www.opendata.nhs.scot/dataset/78d41fa9-1a62-4f7b-9edb-3e8522a93378/resource/acade396-8430-4b34-895a-b3e757fa346e/download/simd2020v2_22062020.csv'
 NIMDM_CSV = 'https://admin.opendatani.gov.uk/dataset/e202fde9-7f0b-4d88-8711-e18a8817cff8/resource/60f31f62-53e7-424c-8fb5-d3b1c66ea277/download/nimdm2017-soa.csv'
-# Scotland's Census 2022 by data zone (2011), from the UK Data Service
-SCOT = {'age': '70f5a213-720d-4461-8180-f0d2e181de56', 'tenure': '4652be48-ac8b-4128-b34a-3c83bc11bb78', 'hh': 'b307f489-2e74-419f-9cd7-460f3e7e783e'}
+# Scotland's Census 2022 is not included: the UK Data Service refuses automated downloads
 
 
 def decile(rank, total):
@@ -473,7 +472,7 @@ def dep_wales(data):
     book = pd.read_excel(path, sheet_name=None, engine='odf' if url.lower().endswith('.ods') else None, header=None)
     n = 0
     for name, df in book.items():
-        rows = df.astype(str).values.tolist()
+        rows = [[str(c) for c in r] for r in df.values.tolist()]
         hi = next((i for i, r in enumerate(rows[:15]) if any(re.search(r'LSOA code', c, re.I) for c in r)), None)
         if hi is None:
             continue
@@ -519,83 +518,6 @@ def dep_ni(data):
                 data[r[ci].strip()]['r'] = int(num(r[ri]))
                 n += 1
     print('  NIMDM 2017 for', n, 'super output areas')
-
-
-def ukds_rows(resource_id):
-    """A Scotland's Census 2022 table by data zone: (header, rows)."""
-    url = None
-    try:
-        meta = json.loads(get('https://statistics.ukdataservice.ac.uk/api/3/action/resource_show?id=' + resource_id, binary=False))
-        url = meta['result']['url']
-    except Exception as e:  # noqa: BLE001
-        print('  resource_show refused:', repr(e))
-        # the dataset page links the file itself
-        for pkg in ['scotland-s-census-2022-uv102b-age-20-categories-by-sex', 'scotland-s-census-2022-uv404-tenure-households', 'scotland-s-census-2022-uv113-household-composition-households']:
-            try:
-                found = links_in('https://statistics.ukdataservice.ac.uk/dataset/' + pkg + '/resource/' + resource_id, r'download|\.csv')
-                print('  links on the resource page', found[:5])
-                url = next((u for t, u in found if u.lower().endswith('.csv')), None)
-                if url:
-                    break
-            except Exception as e2:  # noqa: BLE001
-                print('  resource page refused:', repr(e2))
-    if not url:
-        raise SystemExit('no file for ' + resource_id)
-    path = get_to_file(url)
-    with open(path, encoding='utf-8-sig', errors='replace') as f:
-        rows = list(csv.reader(f))
-    print('  ', url.rsplit('/', 1)[-1], 'first rows', rows[:4])
-    hi = next(i for i, r in enumerate(rows[:20]) if any(re.search(r'data ?zone|DZ2011|geography', c, re.I) for c in r))
-    return [h.strip() for h in rows[hi]], rows[hi + 1:]
-
-
-def scot_census(data, nat):
-    # each table: columns after the data zone, either one per category (wide) or category and count columns (long)
-    def by_zone(resource_id):
-        head, rows = ukds_rows(resource_id)
-        zi = next(i for i, h in enumerate(head) if re.search(r'data ?zone|DZ2011|geography code|^geography$', h, re.I))
-        out = {}
-        long = [i for i, h in enumerate(head) if re.search(r'^(count|value|observation|number)', h, re.I)]
-        for r in rows:
-            if len(r) <= zi:
-                continue
-            m = re.search(r'S01\d{6}', r[zi])
-            if not m:
-                continue
-            if long:
-                cat = ' '.join(r[i] for i in range(len(r)) if i != zi and i not in long)
-                out.setdefault(m.group(0), {})[cat] = out.get(m.group(0), {}).get(cat, 0) + (num(r[long[0]]) or 0)
-            else:
-                out[m.group(0)] = {head[i]: num(r[i]) or 0 for i in range(len(r)) if i != zi and i < len(head)}
-        sample = next(iter(out.values()), {})
-        print('   categories', list(sample.keys())[:40])
-        return out
-
-    def total(row, pat, exclude=None):
-        return sum(v for k, v in row.items() if re.search(pat, k, re.I) and not (exclude and re.search(exclude, k, re.I)))
-
-    age = by_zone(SCOT['age'])
-    for dz, row in age.items():
-        row = {k: v for k, v in row.items() if not re.search(r'\b(male|female)\b', k, re.I) or re.search(r'all|total', k, re.I)} or row
-        a = [total(row, r'\b(0 to 4|5 to 9|10 to 14)\b'), total(row, r'\b(15 to 19|20 to 24|25 to 29)\b'),
-             total(row, r'\b(30 to 34|35 to 39|40 to 44|45 to 49|50 to 54|55 to 59|60 to 64)\b'), total(row, r'\b(65 to 69|70 to 74|75 to 79|80 to 84|85 to 89|90 and over|85 and over)\b')]
-        if sum(a):
-            data.setdefault(dz, {})['a'] = [int(x) for x in a]
-            nat['a'] = [x + y for x, y in zip(nat['a'], data[dz]['a'])]
-    ten = by_zone(SCOT['tenure'])
-    for dz, row in ten.items():
-        t = [total(row, r'owned', r'shared|all'), total(row, r'social rented|council|housing association', r'all'), total(row, r'private rented', r'all'),
-             max([v for k, v in row.items() if re.search(r'^all|total', k, re.I)] or [0])]
-        if t[3]:
-            data.setdefault(dz, {})['t'] = [int(x) for x in t]
-            nat['t'] = [x + y for x, y in zip(nat['t'], data[dz]['t'])]
-    hh = by_zone(SCOT['hh'])
-    for dz, row in hh.items():
-        h = [total(row, r'one person', r'all'), total(row, r'dependent child', r'non-dependent|no dependent'), max([v for k, v in row.items() if re.search(r'^all|total', k, re.I)] or [0])]
-        if h[2]:
-            data.setdefault(dz, {})['h'] = [int(x) for x in h]
-            nat['h'] = [x + y for x, y in zip(nat['h'], data[dz]['h'])]
-    print('  Scotland', nat)
 
 
 def nhood(out_dir):
@@ -648,12 +570,11 @@ def nhood(out_dir):
         data.setdefault(code, {})['h'] = h
         nat['h'] = [x + y for x, y in zip(nat['h'], h)]
     print('  neighbourhoods', len(data), '; England and Wales', nat)
-    scot = {'a': [0, 0, 0, 0], 't': [0, 0, 0, 0], 'h': [0, 0, 0]}
     for part, fn in [('Wales deprivation', lambda: dep_wales(data)), ('Scotland deprivation', lambda: dep_scotland(data)),
-                     ('Northern Ireland deprivation', lambda: dep_ni(data)), ('Scotland Census', lambda: scot_census(data, scot))]:
+                     ('Northern Ireland deprivation', lambda: dep_ni(data))]:
         try:
             fn()
-        except Exception as e:  # noqa: BLE001 - the rest is still built
+        except BaseException as e:  # noqa: BLE001 - the rest is still built
             import traceback
             print('  ', part, 'FAILED:', repr(e), traceback.format_exc()[-700:].replace('\n', ' | '))
     if len(data) < 30000:
@@ -663,7 +584,7 @@ def nhood(out_dir):
         shards.setdefault(shard(code), {})[code] = v
     for k, v in shards.items():
         write_json(os.path.join(out_dir, 'nhood', k + '.json'), v)
-    write_json(os.path.join(out_dir, 'nhood', 'index.json'), {'national': nat, 'scotland': scot if scot['t'][3] else None, 'imd': 'English Indices of Deprivation 2025', 'census': 'Census 2021', 'built': time.strftime('%Y-%m-%d')})
+    write_json(os.path.join(out_dir, 'nhood', 'index.json'), {'national': nat, 'imd': 'English Indices of Deprivation 2025', 'census': 'Census 2021', 'built': time.strftime('%Y-%m-%d')})
 
 
 def main():
