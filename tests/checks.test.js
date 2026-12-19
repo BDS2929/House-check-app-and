@@ -1176,7 +1176,7 @@ test('OpenStreetMap busy: tried again, then the public mirror', async () => {
     return { status: 200, body: JSON.stringify({ elements: [{ type: 'node', lat: 51.8355, lon: -1.2963, tags: { shop: 'supermarket', name: 'Co-op' } }] }) };
   };
   const els = await C.osmArea(net, 51.835, -1.2963, async () => {});
-  assert.deepStrictEqual(hosts, ['overpass-api.de', 'overpass-api.de', 'overpass.kumi.systems']);
+  assert.deepStrictEqual(hosts, ['overpass-api.de', 'overpass-api.de', 'overpass.private.coffee']);
   assert.strictEqual(els.length, 1);
   const allBusy = async () => ({ status: 504, body: 'busy' });
   await assert.rejects(C.osmArea(allBusy, 51.835, -1.2963, async () => {}), /busy just now \(error 504\)/);
@@ -1215,4 +1215,18 @@ test('advert history: no neighbours\' sales when no sale matched this house; lis
     { date: 'Nov 2026', event: 'Price reduced', price: '£750,000', source: 'the advert' },
     { date: 'Dec 2026', event: 'Sold STC', price: '£750,000', source: 'the advert' }];
   assert.deepStrictEqual(P.otherPriceEvents(hist, sales).map((h) => h.event), ['Listed for sale', 'Price reduced', 'Sold STC']);
+});
+
+test('OpenStreetMap: a mirror answering a busy page (not map data) is skipped for the next server', async () => {
+  const C = require('../app/src/main/assets/checks.js');
+  const hosts = [];
+  const net = async (o) => {
+    const h = o.url.split('/')[2]; hosts.push(h);
+    if (h === 'overpass-api.de') return { status: 502, body: '# 502 Gateway Timeout' };
+    if (h === 'overpass.private.coffee') return { status: 200, body: '<html>Too many requests, slow down</html>' };
+    return { status: 200, body: JSON.stringify({ elements: [{ type: 'node', lat: 51.8, lon: -1.3, tags: { amenity: 'pub', name: 'The Lamb' } }] }) };
+  };
+  const els = await C.osmArea(net, 51.8, -1.3, async () => {});
+  assert.deepStrictEqual(hosts, ['overpass-api.de', 'overpass-api.de', 'overpass.private.coffee', 'overpass.kumi.systems']);
+  assert.strictEqual(els[0].tags.name, 'The Lamb');
 });

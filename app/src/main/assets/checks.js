@@ -1429,21 +1429,34 @@
     return 'nwr["leisure"~"^(park|recreation_ground|nature_reserve|common|village_green|playground|garden)$"](around:2000,' + ll + ');' +
       'nwr["landuse"~"^(recreation_ground|village_green)$"](around:2000,' + ll + ');nwr["boundary"="national_park"](around:2000,' + ll + ');';
   }
-  // the main public server, then a public mirror of it when the main one is full
-  var OVERPASS_MIRROR = 'https://overpass.kumi.systems/api/interpreter?data=';
+  // the main public server, then public mirrors of it when the main one is full
+  var OVERPASS_MIRRORS = ['https://overpass.private.coffee/api/interpreter?data=', 'https://overpass.kumi.systems/api/interpreter?data='];
   var overpassPause = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
+  /** The map features in an Overpass answer, or null when the answer is not map data (a busy or error page). */
+  function overpassElements(res) {
+    if (!res || res.status !== 200) return null;
+    try {
+      var j = JSON.parse(res.body);
+      if (!j || !Array.isArray(j.elements)) return null;
+      // a query stopped early says so in "remark" and its list may be cut short
+      if (!j.elements.length && /runtime error|timed out|out of memory|rate_limited/i.test(j.remark || '')) return null;
+      return j.elements;
+    } catch (e) { return null; }
+  }
   async function overpass(net, clauses, pause) {
-    var q = encodeURIComponent('[out:json][timeout:40];(' + clauses + ');out tags bb;'), res = null;
-    var tries = [[OVERPASS, 0], [OVERPASS, 3000], [OVERPASS_MIRROR, 0], [OVERPASS, 8000]];
+    var q = encodeURIComponent('[out:json][timeout:40];(' + clauses + ');out tags bb;'), last = null;
+    var tries = [[OVERPASS, 0], [OVERPASS, 3000], [OVERPASS_MIRRORS[0], 0], [OVERPASS_MIRRORS[1], 0], [OVERPASS, 8000]];
     for (var t = 0; t < tries.length; t++) {
       if (tries[t][1]) await (pause || overpassPause)(tries[t][1]);
+      var res = null;
       try { res = await net({ url: tries[t][0] + q, timeout: 60 }); } catch (e) { res = null; }
-      // 429, 502, 503 and 504 mean "busy, try again"
-      if (res && !/^(429|502|503|504)$/.test(String(res.status))) break;
+      var els = overpassElements(res);
+      if (els) return els;
+      last = res;
+      // a real refusal of the question (400) is not "busy": no point asking the others
+      if (res && res.status === 400) break;
     }
-    if (!res) throw new Error('OpenStreetMap: no answer');
-    if (/^(429|502|503|504)$/.test(String(res.status))) throw new Error('OpenStreetMap is busy just now (error ' + res.status + '): run the check again later');
-    return parseJson(res, 'OpenStreetMap').elements || [];
+    throw new Error('OpenStreetMap is busy just now' + (last && last.status ? ' (error ' + last.status + ')' : '') + ': run the check again later');
   }
   /** Shops, stations and parks around the house in one request (OpenStreetMap allows few at once per user). */
   async function osmArea(net, lat, lng, pause) {
@@ -2225,7 +2238,7 @@
       var t = await councilTaxTable(net, nation, data.location.districtCode, data.location.district);
       if (!t) { note('counciltax', 'ok', 'No figures for ' + (data.location.district || 'this council') + ' yet: check the band and the council\'s charges by hand'); return null; }
       var v = councilTaxView(data, input);
-      note('counciltax', 'ok', t.council + ' ' + t.year + ': Band D ' + money(t.bandD) + ' a year' + (v.band ? '; band ' + v.band + ' (from ' + v.from + ') ' + money(v.annual) : ''));
+      note('counciltax', 'ok', t.council + ' ' + t.year + ': Band D ' + money(t.bandD) + ' a year' + (v.band ? '; band ' + v.band + ' (from ' + v.from + ')' + (v.annual ? ' ' + money(v.annual) + ' a year' : '') : ''));
       return t;
     }); }).then(function (v) { data.councilTax = v; }));
 
