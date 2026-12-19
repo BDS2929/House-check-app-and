@@ -1778,6 +1778,16 @@
   var CHIMNIE = 'https://www.chimnie.co.uk/';
   function squash(t) { return String(t || '').toLowerCase().replace(/&/g, 'and').replace(/\b(city|county|borough|district|council|of|the)\b/g, '').replace(/[^a-z]/g, ''); }
 
+  /** The council tax progress line: this house's band only from the official band entered; the council's
+   *  Band D charge is shown only as the average reference, never as this house's band. */
+  function councilTaxNote(t, v) {
+    var head = t.council + ' ' + t.year + ': ';
+    var house = v.band ? 'band ' + v.band + ' (official, entered)' + (v.annual ? ' ' + money(v.annual) + ' a year' : '')
+      : v.advertBand ? 'the advert says band ' + v.advertBand + ' (not confirmed: check the official band search)'
+      : 'this house\'s band is not known: check the official band search';
+    return head + house + '. Council average (Band D, not this house\'s band): ' + money(t.bandD) + ' a year';
+  }
+
   /** The council's charge for every band this year: Band D × the legal ratio for each band. */
   async function councilTaxTable(net, nation, code, district) {
     var res = await net({ url: COUNCIL_TAX_URL, timeout: 40 });
@@ -2310,7 +2320,7 @@
       var t = await councilTaxTable(net, nation, data.location.districtCode, data.location.district);
       if (!t) { note('counciltax', 'ok', 'No figures for ' + (data.location.district || 'this council') + ' yet: check the band and the council\'s charges by hand'); return null; }
       var v = councilTaxView(data, input);
-      note('counciltax', 'ok', t.council + ' ' + t.year + ': Band D ' + money(t.bandD) + ' a year' + (v.band ? '; band ' + v.band + ' (official, entered)' + (v.annual ? ' ' + money(v.annual) + ' a year' : '') : v.advertBand ? '; the advert says band ' + v.advertBand + ' (not confirmed)' : ''));
+      note('counciltax', 'ok', councilTaxNote(t, v));
       return t;
     }); }).then(function (v) { data.councilTax = v; }));
 
@@ -2327,7 +2337,7 @@
     sparqlSales: sparqlSales, parseSales: parseSales, saleAddress: saleAddress, summariseSales: summariseSales, median: median,
     cleanApp: cleanApp, planitSearch: planitSearch, groupPlanning: groupPlanning, planitUrl: planitUrl, cleanEntity: cleanEntity, LABELS: LABELS,
     bandFrom: bandFrom, parseFloodInfo: parseFloodInfo, parseLandfill: parseLandfill, wmsUrl: wmsUrl, EA: EA,
-    licences: licences, councilTaxTable: councilTaxTable, councilTaxView: councilTaxView, councilTaxLines: councilTaxLines, bandFromText: bandFromText, bandsFromText: bandsFromText,
+    licences: licences, councilTaxTable: councilTaxTable, councilTaxView: councilTaxView, councilTaxNote: councilTaxNote, councilTaxLines: councilTaxLines, bandFromText: bandFromText, bandsFromText: bandsFromText,
     links: links, runAll: runAll, lookupPostcode: lookupPostcode, UA_NOTE: UA_NOTE, titleCase: titleCase, isMajor: isMajor,
     epcRecords: epcRecords, cleanEpc: cleanEpc, epcLookup: epcLookup, bandOf: bandOf, epcBreakdown: epcBreakdown, ratingWord: ratingWord,
     googleSearch: googleSearch, registerOf: registerOf,
