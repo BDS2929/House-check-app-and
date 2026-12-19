@@ -38,7 +38,19 @@ def get(url, timeout=300, binary=True):
     return data if binary else data.decode('utf-8', errors='replace')
 
 
-def get_to_file(url, timeout=1800):
+def get_to_file(url, timeout=1800, tries=4):
+    """Download to a temporary file, trying again when the connection drops."""
+    for t in range(tries):
+        try:
+            return _get_to_file(url, timeout)
+        except Exception as e:  # noqa: BLE001
+            print('  download failed (' + repr(e) + '), try', t + 1)
+            if t == tries - 1:
+                raise
+            time.sleep(10 * (t + 1))
+
+
+def _get_to_file(url, timeout=1800):
     req = urllib.request.Request(url, headers=UA)
     f = tempfile.NamedTemporaryFile(delete=False, suffix='.bin')
     with urllib.request.urlopen(req, timeout=timeout) as r:
