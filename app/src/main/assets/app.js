@@ -242,6 +242,7 @@
     renderThumbs();
   };
   window.__browserClosed = function () {
+    if (advertWait && !advertBusy) advertWait(false);
     var id = pendingRewrite; pendingRewrite = null; browseFor = null;
     if (!id) { if (input) renderThumbs(); return; }
     var saved = store.load(id);
@@ -410,6 +411,12 @@
     var msg = $('#formMsg');
     if (!Checks.normPostcode(input.postcode)) { msg.innerHTML = '<div class="err">Enter a full postcode, like SW1A 1AA.</div>'; return; }
     if (!input.house.number && !input.house.name) { msg.innerHTML = '<div class="err">Enter the house number or its name.</div>'; return; }
+    if (advertWait) return;   // the advert is already being read
+    if (advertToRead(input)) {
+      msg.innerHTML = '<div class="hint">Reading the advert first (price, photos and floor plan). The check starts by itself once it closes. <button class="btn small" id="skipAdvert" style="margin-top:8px">Run without it</button></div>';
+      $('#skipAdvert').addEventListener('click', function () { if (advertWait) advertWait(false); });
+      await readAdvertFirst(input);
+    }
     msg.innerHTML = '';
     var key = useAi ? aiKey() : '';
     var epcKey = getPref('epcKey');
@@ -737,25 +744,47 @@
     if (photos.length) inp.images.photo = [{ data: photos[0], fromAdvert: true }];
     photos.slice(1).forEach(function (p) { inp.images.listing.push({ data: p, fromAdvert: true }); });
     plans.forEach(function (p) { inp.images.floorplan.push({ data: p, fromAdvert: true }); });
-    inp.advert = { url: a.url, site: site, title: a.title, price: a.price, text: a.text, photos: photos.length, plans: plans.length, takenAt: new Date().toISOString(), auto: !!auto };
+    inp.advert = { url: a.url, link: inp.link || a.url, site: site, title: a.title, price: a.price, text: a.text, photos: photos.length, plans: plans.length, takenAt: new Date().toISOString(), auto: !!auto };
     if (!inp.link) inp.link = a.url;
     return [a.price && 'price ' + a.price, photos.length ? photos.length + ' photo' + (photos.length > 1 ? 's' : '') : 'no photos', plans.length ? plans.length + ' floor plan' + (plans.length > 1 ? 's' : '') : 'no floor plan'].filter(Boolean).join(', ');
   }
 
   /** What advert-reader.js read from the advert the buyer opened: the pictures are downloaded and added. */
   window.__advert = async function (json) {
-    var a; try { a = typeof json === 'string' ? JSON.parse(json) : json; } catch (e) { say('The advert could not be read.'); return; }
+    var a; try { a = typeof json === 'string' ? JSON.parse(json) : json; } catch (e) { say('The advert could not be read.'); if (advertWait) advertWait(false); return; }
     var target = browseFor ? store.load(browseFor) : null;
     var inp = target ? target.input : input;
-    if (!inp) return;
-    say('Getting the pictures from ' + (a.site || 'the advert') + '…');
-    var got = await addAdvertPictures(a, inp, false);
-    say('Added from the advert: ' + got + (/no floor plan/.test(got) ? '. No floor plan found: open the advert again, open its floor plan and tap Floor plan' : '') + '.');
-    if (target) {
-      store.save(target.id, target);
-      pendingRewrite = target.id;
-    } else renderThumbs();
+    if (!inp) { if (advertWait) advertWait(false); return; }
+    advertBusy = true;
+    try {
+      say('Getting the pictures from ' + (a.site || 'the advert') + '…');
+      var got = await addAdvertPictures(a, inp, false);
+      say('Added from the advert: ' + got + (/no floor plan/.test(got) ? '. No floor plan found: open the advert again, open its floor plan and tap Floor plan' : '') + '.');
+      if (target) {
+        store.save(target.id, target);
+        pendingRewrite = target.id;
+      } else renderThumbs();
+    } finally {
+      advertBusy = false;
+      if (advertWait) advertWait(true);
+    }
   };
+
+  /**
+   * A check with an advert link that hasn't been read yet: the advert opens and is read first, so its
+   * price, photos and floor plan go into the check. The check starts once the pictures are in, or
+   * when the advert is closed without being read, or when the buyer taps "Run without it".
+   */
+  var advertWait = null, advertBusy = false;
+  function advertToRead(inp) {
+    return !!(inp.link && A && A.browseRead && !(inp.advert && (inp.advert.link === inp.link || inp.advert.url === inp.link)));
+  }
+  function readAdvertFirst(inp) {
+    return new Promise(function (done) {
+      advertWait = function (ok) { advertWait = null; done(ok); };
+      readAdvertAt(inp.link);
+    });
+  }
   var pendingRewrite = null;
 
 
