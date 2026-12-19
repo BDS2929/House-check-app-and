@@ -1362,6 +1362,35 @@
       note: 'Crimes per 1,000 residents in a year, without anti-social behaviour. The rating compares the rate near the house with each area: Low is under 70% of that area\'s rate, Below average 70 to 100%, Above average 100 to 140%, High over 140%. Near the house: the last 12 months of street-level police data and Census 2021 residents. Areas: police recorded crime excluding fraud' + (r.period ? ', year ending ' + r.period : '') + '. The county figure is the police force area, the nearest county-level figure published. Shops, stations and town centres raise a rate because their visitors are not residents.' };
   }
 
+  /* ------------------------------------------------------------------ OpenStreetMap: one question for shops, transport and green space */
+  var OVERPASS = 'https://overpass-api.de/api/interpreter?data=';
+  /** A map feature's position: a point, or the middle of its outline box. */
+  function osmPoint(e) {
+    if (e.lat != null) return { lat: e.lat, lng: e.lon };
+    if (e.center) return { lat: e.center.lat, lng: e.center.lon };
+    if (e.bounds) return { lat: (e.bounds.minlat + e.bounds.maxlat) / 2, lng: (e.bounds.minlon + e.bounds.maxlon) / 2 };
+    return null;
+  }
+  function amenityClauses(ll) {
+    return AMENITIES.map(function (a) { return 'nwr["' + a.tag + '"~"^(' + a.values.join('|') + ')$"](around:1500,' + ll + ');'; }).join('');
+  }
+  function transportClauses(ll) {
+    return 'nwr["railway"="station"](around:8000,' + ll + ');nwr["railway"~"^(tram_stop|halt)$"](around:3000,' + ll + ');node["highway"="bus_stop"](around:800,' + ll + ');';
+  }
+  function greenClauses(ll) {
+    return 'nwr["leisure"~"^(park|recreation_ground|nature_reserve|common|village_green|playground|garden)$"](around:2000,' + ll + ');' +
+      'nwr["landuse"~"^(recreation_ground|village_green)$"](around:2000,' + ll + ');nwr["boundary"="national_park"](around:2000,' + ll + ');';
+  }
+  async function overpass(net, clauses) {
+    var res = await net({ url: OVERPASS + encodeURIComponent('[out:json][timeout:40];(' + clauses + ');out tags bb;'), timeout: 60 });
+    return parseJson(res, 'OpenStreetMap').elements || [];
+  }
+  /** Shops, stations and parks around the house in one request (OpenStreetMap allows few at once per user). */
+  async function osmArea(net, lat, lng) {
+    var ll = lat.toFixed(6) + ',' + lng.toFixed(6);
+    return overpass(net, amenityClauses(ll) + transportClauses(ll) + greenClauses(ll));
+  }
+
   /* ------------------------------------------------------------------ amenities (OpenStreetMap, one query) */
   var AMENITIES = [
     { key: 'supermarket', label: 'Supermarket', tag: 'shop', values: ['supermarket'] },
@@ -1377,18 +1406,16 @@
   var WALK_M = 800;           // about 10 minutes on foot (straight line × 1.25 at 80 m a minute)
   function walkMin(m) { return Math.max(1, Math.round(m * 1.25 / 80)); }
   /** The nearest of each everyday amenity within 1.5 km, and how many are within a 10-minute walk. */
-  async function amenitiesAt(net, lat, lng) {
-    var R = 1500, q = '[out:json][timeout:25];(' + AMENITIES.map(function (a) {
-      return 'nwr["' + a.tag + '"~"^(' + a.values.join('|') + ')$"](around:' + R + ',' + lat.toFixed(6) + ',' + lng.toFixed(6) + ');';
-    }).join('') + ');out tags center;';
-    var res = await net({ url: 'https://overpass-api.de/api/interpreter?data=' + encodeURIComponent(q), timeout: 45 });
-    var els = parseJson(res, 'OpenStreetMap').elements || [];
+  async function amenitiesAt(net, lat, lng, els) {
+    var R = 1500;
+    els = els || await overpass(net, amenityClauses(lat.toFixed(6) + ',' + lng.toFixed(6)));
     var out = { radiusM: R, walkM: WALK_M, items: [] };
     AMENITIES.forEach(function (a) {
       var found = els.map(function (e) {
-        var t = e.tags || {}, la = e.lat != null ? e.lat : e.center && e.center.lat, lo = e.lon != null ? e.lon : e.center && e.center.lon;
-        if (la == null || a.values.indexOf(t[a.tag]) < 0) return null;
-        return { name: t.name || t.brand || '', distanceM: Math.round(distanceM(lat, lng, la, lo)) };
+        var t = e.tags || {}, pt = osmPoint(e);
+        if (!pt || a.values.indexOf(t[a.tag]) < 0) return null;
+        var d = Math.round(distanceM(lat, lng, pt.lat, pt.lng));
+        return d <= R ? { name: t.name || t.brand || '', distanceM: d } : null;
       }).filter(Boolean).sort(function (x, y) { return x.distanceM - y.distanceM; });
       out.items.push({ key: a.key, label: a.label, count: found.length, within: found.filter(function (x) { return x.distanceM <= WALK_M; }).length,
         nearest: found[0] ? { name: found[0].name, distanceM: found[0].distanceM, walkMin: walkMin(found[0].distanceM) } : null });
@@ -1410,23 +1437,18 @@
 
   /* ------------------------------------------------------------------ transport (OpenStreetMap, one query) */
   /** The nearest railway station, tram, metro or underground stop, and the bus stops near the house. */
-  async function transportAt(net, lat, lng) {
-    var ll = lat.toFixed(6) + ',' + lng.toFixed(6);
-    var q = '[out:json][timeout:25];(' +
-      'nwr["railway"="station"](around:8000,' + ll + ');' +
-      'nwr["railway"~"^(tram_stop|halt)$"](around:3000,' + ll + ');' +
-      'node["highway"="bus_stop"](around:800,' + ll + ');' +
-      ');out tags center;';
-    var res = await net({ url: 'https://overpass-api.de/api/interpreter?data=' + encodeURIComponent(q), timeout: 45 });
-    var els = parseJson(res, 'OpenStreetMap').elements || [];
+  async function transportAt(net, lat, lng, els) {
+    els = els || await overpass(net, transportClauses(lat.toFixed(6) + ',' + lng.toFixed(6)));
     var rail = [], metro = [], bus = [];
     els.forEach(function (e) {
-      var t = e.tags || {}, la = e.lat != null ? e.lat : e.center && e.center.lat, lo = e.lon != null ? e.lon : e.center && e.center.lon;
-      if (la == null) return;
+      var t = e.tags || {}, pt = osmPoint(e);
+      // the shared answer also holds shops and parks: only stations, tram stops and bus stops here
+      if (!pt || !(t.highway === 'bus_stop' || /^(station|tram_stop|halt)$/.test(t.railway || ''))) return;
+      var la = pt.lat, lo = pt.lng;
       // heritage, tourist, disused or proposed lines are not everyday transport
       if (t.usage === 'tourism' || /^(yes|heritage)$/.test(t['railway:preserved'] || '') || t.tourism || t.disused || t['disused:railway'] || t.historic || t.proposed || t.construction) return;
       var x = { name: t.name || '', distanceM: Math.round(distanceM(lat, lng, la, lo)) };
-      if (t.highway === 'bus_stop') bus.push(x);
+      if (t.highway === 'bus_stop') { if (x.distanceM <= 800) bus.push(x); }
       else if (t.railway === 'tram_stop' || /^(subway|light_rail|monorail)$/.test(t.station || '') || (t.subway === 'yes' && t.train !== 'yes') || (t.light_rail === 'yes' && t.train !== 'yes')) metro.push(x);
       else rail.push(x);
     });
@@ -1458,16 +1480,11 @@
 
   /* ------------------------------------------------------------------ green space (OpenStreetMap, one query) */
   /** Parks, playing fields, nature reserves and play areas near the house (distance to the edge of their outline box). */
-  async function greenAt(net, lat, lng) {
-    var ll = lat.toFixed(6) + ',' + lng.toFixed(6);
-    var q = '[out:json][timeout:25];(' +
-      'nwr["leisure"~"^(park|recreation_ground|nature_reserve|common|village_green|playground|garden)$"](around:2000,' + ll + ');' +
-      'nwr["landuse"~"^(recreation_ground|village_green)$"](around:2000,' + ll + ');' +
-      'nwr["boundary"="national_park"](around:2000,' + ll + ');' +
-      ');out tags bb;';
-    var res = await net({ url: 'https://overpass-api.de/api/interpreter?data=' + encodeURIComponent(q), timeout: 45 });
-    var els = parseJson(res, 'OpenStreetMap').elements || [];
+  async function greenAt(net, lat, lng, els) {
+    els = els || await overpass(net, greenClauses(lat.toFixed(6) + ',' + lng.toFixed(6)));
     var kind = function (t) {
+      // the shared answer also holds shops and stations: only parks, open spaces and play areas here
+      if (!/^(park|recreation_ground|nature_reserve|common|village_green|playground|garden)$/.test(t.leisure || '') && !/^(recreation_ground|village_green)$/.test(t.landuse || '') && t.boundary !== 'national_park') return '';
       if (t.leisure === 'playground') return 'play';
       if (t.leisure === 'garden' && !/^(yes|public|permissive)$/.test(t.access || '') && !t.name) return '';   // private gardens are mapped too
       return 'green';
@@ -2078,26 +2095,24 @@
       return sc;
     }).then(function (v) { data.schools = v; }));
 
-    // OpenStreetMap answers one question at a time per user: these three follow each other
-    area.push((async function () {
-      data.amenities = await attempt('amenities', 'Shops, GP and cafés nearby…', async function () {
-        var am = await amenitiesAt(net, lat, lng);
-        note('amenities', 'ok', am.walkable + ' of ' + am.items.length + ' everyday amenities within a 10-minute walk');
-        return am;
-      });
-
-      data.transport = await attempt('transport', 'Stations and bus stops nearby…', async function () {
-        var tr = await transportAt(net, lat, lng), l = transportLines(tr);
-        note('transport', 'ok', l.head);
-        return tr;
-      });
-
-      data.green = await attempt('green', 'Parks and green space nearby…', async function () {
-        var g = await greenAt(net, lat, lng);
-        note('green', 'ok', greenLines(g).head);
-        return g;
-      });
-    })());
+    // OpenStreetMap: one request for shops, stations and parks; the three results are then worked out side by side
+    var osm = null;
+    var osmOnce = function () { return osm || (osm = osmArea(net, lat, lng)); };
+    area.push(attempt('amenities', 'Shops, GP and cafés nearby…', async function () {
+      var am = await amenitiesAt(net, lat, lng, await osmOnce());
+      note('amenities', 'ok', am.walkable + ' of ' + am.items.length + ' everyday amenities within a 10-minute walk');
+      return am;
+    }).then(function (v) { data.amenities = v; }));
+    area.push(attempt('transport', 'Stations and bus stops nearby…', async function () {
+      var tr = await transportAt(net, lat, lng, await osmOnce()), l = transportLines(tr);
+      note('transport', 'ok', l.head);
+      return tr;
+    }).then(function (v) { data.transport = v; }));
+    area.push(attempt('green', 'Parks and green space nearby…', async function () {
+      var g = await greenAt(net, lat, lng, await osmOnce());
+      note('green', 'ok', greenLines(g).head);
+      return g;
+    }).then(function (v) { data.green = v; }));
 
     if (nation === 'England') area.push(attempt('noise', 'Road, rail and aircraft noise…', async function () {
       var n = await noiseAt(net, lat, lng);
@@ -2138,7 +2153,7 @@
     links: links, runAll: runAll, lookupPostcode: lookupPostcode, UA_NOTE: UA_NOTE, titleCase: titleCase, isMajor: isMajor,
     epcRecords: epcRecords, cleanEpc: cleanEpc, epcLookup: epcLookup, bandOf: bandOf, epcBreakdown: epcBreakdown, ratingWord: ratingWord,
     googleSearch: googleSearch, registerOf: registerOf,
-    parseHouse: parseHouse, geocodeHouse: geocodeHouse, floorsText: floorsText, completeEpc: completeEpc, pdSignals: pdSignals, crimeClass: crimeClass, amenitiesAt: amenitiesAt, amenityLines: amenityLines, transportAt: transportAt, transportLines: transportLines, greenAt: greenAt, greenLines: greenLines, noiseAt: noiseAt, noiseValue: noiseValue, noiseLines: noiseLines, nhoodAt: nhoodAt, nhoodShard: nhoodShard, nhoodLines: nhoodLines, crimeRateOf: crimeRateOf, crimeRateLines: crimeRateLines, residentsWithin: residentsWithin, radonAt: radonAt, clayAt: clayAt, coalAt: coalAt, pastFloods: pastFloods, streetFrom: streetFrom, pickStreet: pickStreet, broadbandSummary: broadbandSummary, mobileSummary: mobileSummary,
+    parseHouse: parseHouse, geocodeHouse: geocodeHouse, floorsText: floorsText, completeEpc: completeEpc, pdSignals: pdSignals, crimeClass: crimeClass, amenitiesAt: amenitiesAt, osmArea: osmArea, amenityLines: amenityLines, transportAt: transportAt, transportLines: transportLines, greenAt: greenAt, greenLines: greenLines, noiseAt: noiseAt, noiseValue: noiseValue, noiseLines: noiseLines, nhoodAt: nhoodAt, nhoodShard: nhoodShard, nhoodLines: nhoodLines, crimeRateOf: crimeRateOf, crimeRateLines: crimeRateLines, residentsWithin: residentsWithin, radonAt: radonAt, clayAt: clayAt, coalAt: coalAt, pastFloods: pastFloods, streetFrom: streetFrom, pickStreet: pickStreet, broadbandSummary: broadbandSummary, mobileSummary: mobileSummary,
     polygonAround: polygonAround, crime: crime, schools: schools, schoolCells: schoolCells, insuranceFactors: insuranceFactors, INSURANCE_AVERAGE: INSURANCE_AVERAGE,
     NATIONS: NATIONS, ELSEWHERE: ELSEWHERE, nationOf: nationOf, floodSources: floodSources, NRW: NRW, SEPA: SEPA, mapUrl: mapUrl, landfillWales: landfillWales, floodSource: floodSource,
     merc: merc, tileBox: tileBox, staticBox: staticBox, unmerc: unmerc, wmsBox: wmsBox, legendUrl: legendUrl

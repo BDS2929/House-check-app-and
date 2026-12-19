@@ -1101,3 +1101,21 @@ test('noise: road, rail and aircraft together; unread answers are not checked, n
   assert.match(l.rows[2][1], /night not checked/);
   assert.strictEqual(C.noiseLines({ day: null, night: null }).rating, 'Quiet');
 });
+
+test('shops, stations and parks: one OpenStreetMap request, each check takes only its own features', async () => {
+  const C = require('../app/src/main/assets/checks.js');
+  let calls = 0;
+  const net = async (o) => { calls++; return { status: 200, body: JSON.stringify({ elements: [
+    { type: 'node', lat: 51.8355, lon: -1.2963, tags: { shop: 'supermarket', name: 'Co-op' } },
+    { type: 'way', bounds: { minlat: 51.8352, minlon: -1.2970, maxlat: 51.8356, maxlon: -1.2960 }, tags: { leisure: 'park', name: 'Pocket Park' } },
+    { type: 'node', lat: 51.8440, lon: -1.2963, tags: { railway: 'station', name: 'Oxford Parkway' } },
+    { type: 'node', lat: 51.8356, lon: -1.2963, tags: { highway: 'bus_stop', name: 'High Street' } }] }) }; };
+  const els = await C.osmArea(net, 51.835, -1.2963);
+  const [am, tr, g] = await Promise.all([C.amenitiesAt(net, 51.835, -1.2963, els), C.transportAt(net, 51.835, -1.2963, els), C.greenAt(net, 51.835, -1.2963, els)]);
+  assert.strictEqual(calls, 1, 'one request for all three');
+  assert.strictEqual(am.items.find((x) => x.key === 'supermarket').nearest.name, 'Co-op');
+  assert.strictEqual(tr.rail.name, 'Oxford Parkway');
+  assert.strictEqual(tr.busStops400, 1);
+  assert.strictEqual(g.nearest.name, 'Pocket Park');
+  assert.ok(!g.play, 'a shop or station is never a park');
+});
